@@ -1,9 +1,9 @@
 {
     "package": "kiosk-setup-light",
-    "version": "1:1.0.42",
-    "url": "https://raw.githubusercontent.com/kecajtop/Kiosk/main/releases/kiosk-setup-light_1.0.42_amd64.deb",
-    "sha256": "dcbf0e4f1d0b5dde1492c7a3f3e9dbf2d83269b581ee4e4455e0605608ef3fb2",
-    "size": 455338,
-    "date": "2026-11-01",
-    "notes": "Naprawa: usluga VNC (x11vnc) czasem w ogole nie startowala po wolniejszym rozruchu systemu (systemd ubijal oczekiwanie na gniazdo X11 po domyslnym limicie 90 s). Limit podniesiony do 300 s."
+    "version": "1:1.0.43",
+    "url": "https://raw.githubusercontent.com/kecajtop/Kiosk/main/releases/kiosk-setup-light_1.0.43_amd64.deb",
+    "sha256": "e30cc07cf4becf7478dbf08f29c656164f88666d34269b59785e1372d9407412",
+    "size": 455432,
+    "date": "2026-11-29",
+    "notes": "Automatyczna aktualizacja kiosku takze przy uruchomieniu, nie tylko co noc o 3:30 (kiosk-update.timer dostal drugi wyzwalacz OnBootSec=3min)."
 }
