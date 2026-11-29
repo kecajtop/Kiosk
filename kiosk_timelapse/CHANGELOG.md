@@ -1,3 +1,22 @@
+## 1.2.9
+- **Margines dla okna „dzień”/„noc”**: nowe pole „Margines (min)” (domyślnie 20,
+  zakres 0–180) rozszerza okno dnia o podaną liczbę minut w obie strony — zaczyna
+  łapać klatki jeszcze PRZED faktycznym wschodem i kończy dopiero PO faktycznym
+  zachodzie (symetrycznie dla okna „noc”). Wcześniej granica dzień/noc była sztywno
+  dokładnym momentem przejścia słońca przez horyzont (stan `sun.sun`), co dla kogoś
+  kto chce łapać też pierwsze/ostatnie światło (świt/zmierzch) bez ręcznego liczenia
+  godzin było za ostre.
+  - Implementacja: odczytujemy teraz z atrybutów encji `sun.sun` nie tylko stan
+    (`above_horizon`), ale i `next_rising`/`next_setting` (dokładne, wyliczone przez HA
+    czasy najbliższego wschodu/zachodu). Gdy słońce jest pod horyzontem, sprawdzamy czy
+    do najbliższego wschodu zostało mniej niż margines minut, albo czy od (przybliżonego
+    jako `next_setting - 24h`) ostatniego zachodu minęło mniej niż margines minut.
+  - Pole widoczne w formularzu tylko dla trybu „dzień”/„noc” (jak „Od – do” dla
+    „zakres godzin”), z etykietą okna w liście timelapse'ów pokazującą ustawiony
+    margines (np. „dzień ±20min”).
+  - Bez zmian dla trybów „zawsze”/„zakres godzin” ani dla istniejących timelapse'ów bez
+    jawnie ustawionego marginesu (domyślne 20 min).
+
 ## 1.2.8
 - Usunięty diagnostyczny log `DIAG env: ...` dodany w 1.2.6 - potwierdzone (po pełnej
   reinstalacji z 1.2.7), że `SUPERVISOR_TOKEN` teraz prawidłowo dociera do aplikacji,

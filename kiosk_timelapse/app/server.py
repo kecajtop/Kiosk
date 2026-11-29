@@ -16,6 +16,7 @@ Panel (Ingress) pozwala dodawać/edytować/usuwać timelapse'y, podglądać osta
 wymuszać przechwycenie/render od ręki oraz przeglądać/pobierać/usuwać gotowe pliki mp4.
 """
 import base64
+import datetime
 import json
 import os
 import queue
@@ -47,7 +48,7 @@ ID_RE = re.compile(r"^[a-z0-9]{1,20}$")
 TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 FILE_RE = re.compile(r"^[A-Za-z0-9_.-]{1,120}$")
 CAPTURE_WINDOWS = ("always", "time_range", "night", "day")
-ADDON_VERSION = "1.2.8"          # = version w config.yaml
+ADDON_VERSION = "1.2.9"          # = version w config.yaml
 
 NICE_BIN = shutil.which("nice")
 SUPERVISOR_TOKEN = os.environ.get("SUPERVISOR_TOKEN") or os.environ.get("HASSIO_TOKEN")
@@ -284,13 +285,48 @@ def to_window(v, default):
 # Supervisor sam wstrzykuje do kontenera dodatku, gdy w config.yaml jest `homeassistant_api:
 # true` (bez potrzeby żadnego tokenu wklejanego przez użytkownika, w odróżnieniu od dodatku
 # Dashboard RTSP, który loguje się do samego frontendu, nie tylko odpytuje stan).
-SUN = {"above_horizon": None, "updated": 0, "error": None}
+SUN = {"above_horizon": None, "next_rising": None, "next_setting": None, "updated": 0, "error": None}
 SUN_LOCK = threading.Lock()
 
 
-def sun_above_horizon():
+def _parse_ha_ts(s):
+    """Parsuje timestamp w formacie, jakiego używa HA w atrybutach sun.sun (ISO 8601,
+    zawsze z 'Z' na końcu - UTC) na epoch (sekundy). None gdy brak/błędny format."""
+    if not s:
+        return None
+    try:
+        return datetime.datetime.fromisoformat(str(s).replace("Z", "+00:00")).timestamp()
+    except (ValueError, TypeError):
+        return None
+
+
+def sun_day_extended(margin_min):
+    """Czy 'teraz' mieści się w oknie dnia (wschód→zachód) ROZSZERZONYM o margines w obie
+    strony - tzn. zaczyna się `margin_min` minut PRZED faktycznym wschodem i kończy
+    `margin_min` minut PO faktycznym zachodzie (użytkownik chciał łapać klatki już przy
+    pierwszym świetle, nie dopiero gdy słońce faktycznie przetnie horyzont). Zwraca None,
+    gdy jeszcze nie mamy danych z HA (sun_loop nie zdążył/nie może się połączyć) - wtedy
+    wywołujący ma nie blokować przechwytywania (patrz in_capture_window).
+
+    HA w atrybutach sun.sun daje tylko NAJBLIŻSZE (przyszłe) next_rising/next_setting, nie
+    poprzednie. Gdy słońce jest aktualnie pod horyzontem, przybliżamy czas OSTATNIEGO
+    zachodu jako `next_setting - 24h` - wschody/zachody przesuwają się dzień do dnia
+    zazwyczaj tylko o pojedyncze minuty (poza skrajnymi szerokościami geograficznymi), więc
+    błąd tego przybliżenia jest pomijalnie mały wobec marginesu rzędu kilkunastu-kilkudziesięciu
+    minut, o jaki tu chodzi."""
     with SUN_LOCK:
-        return SUN["above_horizon"]
+        above, next_rising, next_setting = SUN["above_horizon"], SUN["next_rising"], SUN["next_setting"]
+    if above is None:
+        return None
+    if above:
+        return True   # słońce już nad horyzontem - to na pewno "dzień", margines nieistotny
+    now = time.time()
+    margin_s = margin_min * 60
+    if next_rising is not None and (next_rising - now) <= margin_s:
+        return True   # zbliża się wschód - zaczynamy łapać wcześniej
+    if next_setting is not None and (now - (next_setting - 86400)) <= margin_s:
+        return True   # niedawno minął zachód (przybliżony) - jeszcze trochę łapiemy
+    return False
 
 
 def sun_status():
@@ -325,8 +361,11 @@ def sun_loop():
             req = urllib.request.Request(url, headers=headers)
             with urllib.request.urlopen(req, timeout=10) as r:
                 data = json.loads(r.read())
+            attrs = data.get("attributes") or {}
             with SUN_LOCK:
                 SUN["above_horizon"] = (data.get("state") == "above_horizon")
+                SUN["next_rising"] = _parse_ha_ts(attrs.get("next_rising"))
+                SUN["next_setting"] = _parse_ha_ts(attrs.get("next_setting"))
                 SUN["updated"] = time.time()
                 SUN["error"] = None
         except Exception as e:
@@ -350,10 +389,11 @@ def in_capture_window(cur):
     # "night"/"day": brak jeszcze odczytu z HA (np. tuż po starcie dodatku, albo brak
     # SUPERVISOR_TOKEN) - nie blokuj przechwytywania, lepiej złapać klatkę "na wszelki
     # wypadek" niż przegapić całe okno przez chwilową niedostępność stanu słońca.
-    above = sun_above_horizon()
-    if above is None:
+    margin = to_int(cur.get("sun_margin_min"), 0, 180, 20)
+    day = sun_day_extended(margin)
+    if day is None:
         return True
-    return above if mode == "day" else (not above)
+    return day if mode == "day" else (not day)
 
 
 def scrub_creds(text, url):
@@ -1091,6 +1131,7 @@ class Handler(BaseHTTPRequestHandler):
                     "capture_window": to_window(b.get("capture_window"), "always"),
                     "window_start": to_time(b.get("window_start"), "20:00"),
                     "window_end": to_time(b.get("window_end"), "06:00"),
+                    "sun_margin_min": to_int(b.get("sun_margin_min"), 0, 180, 20),
                     "person_detect": bool(b.get("person_detect")),
                     "enabled": True,
                     "last_rendered_ts": 0,
@@ -1197,6 +1238,8 @@ class Handler(BaseHTTPRequestHandler):
                     t["window_start"] = to_time(b.get("window_start"), t.get("window_start", "20:00"))
                 if "window_end" in b:
                     t["window_end"] = to_time(b.get("window_end"), t.get("window_end", "06:00"))
+                if "sun_margin_min" in b:
+                    t["sun_margin_min"] = to_int(b.get("sun_margin_min"), 0, 180, t.get("sun_margin_min", 20))
                 if "person_detect" in b:
                     t["person_detect"] = bool(b["person_detect"])
                 if "enabled" in b:

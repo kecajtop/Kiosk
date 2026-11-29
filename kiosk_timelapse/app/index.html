@@ -110,6 +110,10 @@ odpowiedzi z DOODS nigdy nie przerywa zwykłego przechwytywania.</p>
       <input id="nwinstart" type="time" value="20:00"><input id="nwinend" type="time" value="06:00">
     </div>
   </div>
+  <div class="field" id="nsunmargin" style="display:none">
+    <label>Margines (min)</label>
+    <input id="nsunmarginval" type="number" value="20" min="0" max="180">
+  </div>
   <div class="field"><label>Wykrywanie osób</label>
     <input type="checkbox" id="npersondetect" style="width:auto;margin-top:8px">
   </div>
@@ -122,7 +126,9 @@ związku z interwałem przechwytywania). Renderowanie całego dodatku jest jedno
 priorytetem CPU — na obciążonym komputerze po prostu potrwa dłużej, nie zabierze CPU innym procesom.
 <b>Okno przechwytywania</b> ogranicza łapanie klatek do wybranych godzin — „zakres godzin” to dowolny
 przedział (może przechodzić przez północ, np. 20:00–06:00), a „noc”/„dzień” korzystają z rzeczywistego
-wschodu/zachodu słońca policzonego przez Home Assistant dla Twojej lokalizacji.</p>
+wschodu/zachodu słońca policzonego przez Home Assistant dla Twojej lokalizacji. <b>Margines</b> (tylko
+dla „noc”/„dzień”) rozszerza okno dnia o podaną liczbę minut w obie strony — zaczyna łapać klatki już
+przed wschodem i kończy dopiero po zachodzie (domyślnie 20 min).</p>
 </div>
 
 <div class="card">
@@ -245,6 +251,10 @@ function buildRow(t){
         <input class="ewinstart" type="time"><input class="ewinend" type="time">
       </div>
     </div>
+    <div class="field esunmargin">
+      <label>Margines (min)</label>
+      <input class="esunmarginval" type="number" min="0" max="180">
+    </div>
     <div class="field"><label>Wykrywanie osób</label>
       <input type="checkbox" class="epersondetect" style="width:auto;margin-top:8px">
     </div>
@@ -264,9 +274,14 @@ function buildRow(t){
     eframedays: edit.querySelector('.eframedays'), evideodays: edit.querySelector('.evideodays'),
     ecapwindow: edit.querySelector('.ecapwindow'), ewinstart: edit.querySelector('.ewinstart'),
     ewinend: edit.querySelector('.ewinend'), ewindowrange: edit.querySelector('.ewindowrange'),
+    esunmarginval: edit.querySelector('.esunmarginval'), esunmargin: edit.querySelector('.esunmargin'),
     epersondetect: edit.querySelector('.epersondetect'),
   };
-  entry.ecapwindow.onchange=()=>{ entry.ewindowrange.style.display = entry.ecapwindow.value==='time_range' ? '' : 'none'; };
+  entry.ecapwindow.onchange=()=>{
+    entry.ewindowrange.style.display = entry.ecapwindow.value==='time_range' ? '' : 'none';
+    const sun = entry.ecapwindow.value==='day' || entry.ecapwindow.value==='night';
+    entry.esunmargin.style.display = sun ? '' : 'none';
+  };
   row.querySelectorAll('button').forEach(b=>b.onclick=()=>act(b.dataset.act, t.id, entry));
   edit.querySelectorAll('button').forEach(b=>b.onclick=()=>act(b.dataset.act, t.id, entry));
   return entry;
@@ -294,7 +309,8 @@ function render(){
     e.tag.className='tag '+(st.rendering?'ok':ok?'ok':paused?'paused':'err');
     e.nm.textContent=t.name;
     e.url.textContent=maskUrl(t.rtsp_url);
-    const winLabel={always:'zawsze', time_range:t.window_start+'–'+t.window_end, night:'noc', day:'dzień'}[t.capture_window]||'zawsze';
+    const sunMarginLabel=(t.capture_window==='day'||t.capture_window==='night') ? ' ±'+(t.sun_margin_min==null?20:t.sun_margin_min)+'min' : '';
+    const winLabel=({always:'zawsze', time_range:t.window_start+'–'+t.window_end, night:'noc'+sunMarginLabel, day:'dzień'+sunMarginLabel})[t.capture_window]||'zawsze';
     e.meta.textContent='co '+t.interval_sec+'s ('+winLabel+') · render o '+t.render_time+' · '+t.render_fps+' kl./s wideo · '+
       st.frame_count+' klatek · ostatnia: '+fmtTs(st.last_capture_ts)+(t.person_detect?' · 🧍 wykrywanie osób':'');
     e.img.src='api/snapshot/'+t.id+'?t='+Date.now();
@@ -303,7 +319,9 @@ function render(){
     e.einterval.value=t.interval_sec; e.erendertime.value=t.render_time; e.efps.value=t.render_fps;
     e.eframedays.value=t.frame_days; e.evideodays.value=t.video_days;
     e.ecapwindow.value=t.capture_window||'always'; e.ewinstart.value=t.window_start||'20:00'; e.ewinend.value=t.window_end||'06:00';
+    e.esunmarginval.value=t.sun_margin_min==null?20:t.sun_margin_min;
     e.ewindowrange.style.display = e.ecapwindow.value==='time_range' ? '' : 'none';
+    e.esunmargin.style.display = (e.ecapwindow.value==='day'||e.ecapwindow.value==='night') ? '' : 'none';
     e.epersondetect.checked=!!t.person_detect;
   }
   for(const [id, e] of [...rows]) if(!seen.has(id)){
@@ -378,6 +396,7 @@ async function act(a,id,e){
         interval_sec: +e.einterval.value, render_time: e.erendertime.value,
         render_fps: +e.efps.value, frame_days: +e.eframedays.value, video_days: +e.evideodays.value,
         capture_window: e.ecapwindow.value, window_start: e.ewinstart.value, window_end: e.ewinend.value,
+        sun_margin_min: +e.esunmarginval.value,
         person_detect: e.epersondetect.checked
       });
       editingIds.delete(id);
@@ -385,7 +404,11 @@ async function act(a,id,e){
     }catch(err){ alert(err.message); }
   }
 }
-$('ncapwindow').onchange=()=>{ $('nwindowrange').style.display = $('ncapwindow').value==='time_range' ? '' : 'none'; };
+$('ncapwindow').onchange=()=>{
+  $('nwindowrange').style.display = $('ncapwindow').value==='time_range' ? '' : 'none';
+  const sun = $('ncapwindow').value==='day' || $('ncapwindow').value==='night';
+  $('nsunmargin').style.display = sun ? '' : 'none';
+};
 $('addbtn').onclick=async()=>{
   try{
     await api('api/timelapses','POST',{
@@ -393,6 +416,7 @@ $('addbtn').onclick=async()=>{
       interval_sec:+$('ninterval').value, render_time:$('nrendertime').value, render_fps:+$('nfps').value,
       frame_days:+$('nframedays').value, video_days:+$('nvideodays').value,
       capture_window:$('ncapwindow').value, window_start:$('nwinstart').value, window_end:$('nwinend').value,
+      sun_margin_min:+$('nsunmarginval').value,
       person_detect:$('npersondetect').checked
     });
     $('nname').value=''; $('nurl').value=''; $('npersondetect').checked=false;
