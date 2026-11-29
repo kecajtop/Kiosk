@@ -1,3 +1,21 @@
+## 1.5.0
+- **Harmonogram tygodniowy automatycznego włączania/wyłączania kiosków.** Nowy przycisk
+  „Harmonogram” przy każdym kiosku (obok „Zasilanie…”) — dla każdego dnia tygodnia osobno
+  można zaznaczyć, czy harmonogram ma działać tego dnia, i podać godzinę włączenia oraz
+  wyłączenia. Wymaga wcześniej ustawionego zasilania (przekaźnik i/lub WOL) - bez tego
+  harmonogram nie miałby czym włączyć urządzenia.
+  - Działa dokładnie przez te same mechanizmy co ręczne przyciski „Włącz”/„Wyłącz” - WOL
+    (adres MAC albo encja HA) i/lub przekaźnik (encja `switch`/`light`/`input_boolean`).
+  - Sprawdzane w tle co 30 s; żeby nie odpalić wł./wył. dwa razy w tej samej minucie (albo
+    ponownie po restarcie dodatku akurat w tej minucie), zapamiętywana jest data ostatniego
+    zadziałania osobno dla wł. i wył.
+  - Karta kiosku (gdy jest online) pokazuje teraz też „Harmonogram: najbliższa zmiana”
+    (np. „włączenie: jutro 07:00”), wyliczaną po stronie dodatku z ustawionego harmonogramu.
+  - Każda godzina („wł.”/„wył.”) to niezależny wyzwalacz o konkretnej porze w danym dniu
+    tygodnia — typowo „wł.” rano, „wył.” wieczorem tego samego dnia, ale harmonogram
+    przechodzący przez północ też działa: trzeba włączyć oba sąsiadujące dni (np.
+    poniedziałek z godziną „wł.” wieczorem, wtorek z godziną „wył.” nad ranem).
+
 ## 1.4.1
 - **Naprawa: Sterowanie (VNC) przez panel dodatku nie działało.** Pośrednik dodatku (`/k/<kiosk>/...`)
   przekazywał zwykłe zapytania HTTP, ale nie umiał dogadać WebSocketu (brak nagłówków Upgrade/

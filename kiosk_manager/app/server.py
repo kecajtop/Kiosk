@@ -34,8 +34,10 @@ HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", 
 HOST_RE = re.compile(r"^[A-Za-z0-9.\-]{1,253}$")
 MAC_RE = re.compile(r"^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$")
 ENTITY_RE = re.compile(r"^(switch|light|input_boolean|button|script)\.[a-z0-9_]{1,200}$")
+SCHED_TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+DAY_KEYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]   # kolejność wg time.struct_time.tm_wday (0=pon)
 LOCK = threading.Lock()
-ADDON_VERSION = "1.4.1"          # = version w config.yaml
+ADDON_VERSION = "1.5.0"          # = version w config.yaml
 RAW = "https://raw.githubusercontent.com/kecajtop/Kiosk/main/"
 _LATEST = {"t": 0, "data": None}
 
@@ -295,6 +297,124 @@ def set_power(kid, body):
                 save(ks)
                 return {"output": "Zapisano zasilanie: %s" % k["host"]}
     raise KeyError(kid)
+
+
+def _clean_schedule_days(days_in):
+    """Waliduje i porządkuje słownik dni tygodnia z żądania - nieznane klucze są ignorowane,
+    brakujące dni dostają wartość domyślną (wyłączone), złe godziny są odrzucane (dzień
+    traktowany jak wyłączony, zamiast zgadywać jakąś domyślną porę)."""
+    days_in = days_in if isinstance(days_in, dict) else {}
+    out = {}
+    for key in DAY_KEYS:
+        d = days_in.get(key) if isinstance(days_in.get(key), dict) else {}
+        on = str(d.get("on") or "")
+        off = str(d.get("off") or "")
+        enabled = bool(d.get("enabled")) and SCHED_TIME_RE.match(on) and SCHED_TIME_RE.match(off)
+        out[key] = {"enabled": bool(enabled), "on": on if SCHED_TIME_RE.match(on) else "07:00",
+                    "off": off if SCHED_TIME_RE.match(off) else "22:00"}
+    return out
+
+
+def set_schedule(kid, body):
+    """Zapisuje harmonogram tygodniowy (wł./wył. automatyczne, osobno dla każdego dnia
+    tygodnia) kiosku - wymaga, żeby kiosk miał już ustawione zasilanie (set_power), inaczej
+    harmonogram i tak nie miałby czym włączyć/wyłączyć urządzenia."""
+    with LOCK:
+        ks = load()
+        for k in ks:
+            if k["id"] == kid:
+                if bool(body.get("enabled")) and not (k.get("power") or {}).get("relay") \
+                        and not (k.get("power") or {}).get("wol"):
+                    raise ValueError("ustaw najpierw zasilanie (przekaźnik / WOL) tego kiosku - "
+                                      "harmonogram bez tego nie ma jak włączyć urządzenia")
+                prev = k.get("schedule") or {}
+                k["schedule"] = {"enabled": bool(body.get("enabled")),
+                                  "days": _clean_schedule_days(body.get("days")),
+                                  # daty ostatniego zadziałania - zachowane ze starego harmonogramu,
+                                  # żeby zapis z panelu (np. zmiana jednej godziny) nie spowodował
+                                  # ponownego odpalenia wł./wył. już dziś wykonanego
+                                  "last_on": prev.get("last_on", ""), "last_off": prev.get("last_off", "")}
+                save(ks)
+                return {"output": "Zapisano harmonogram: %s" % k["host"]}
+    raise KeyError(kid)
+
+
+def schedule_next(k):
+    """Najbliższa zaplanowana zmiana (włączenie/wyłączenie) wg harmonogramu tygodniowego tego
+    kiosku - None, gdy harmonogram jest wyłączony albo żaden dzień w nim nie jest aktywny.
+    Przydatne do pokazania w panelu "następna zmiana: ..." (i w przyszłości - do wyświetlenia
+    gdzieś małego licznika czasu do wyłączenia, wyliczonego raz, po stronie serwera, żeby nie
+    liczyć stref czasowych/DST osobno w JS)."""
+    sched = k.get("schedule") or {}
+    if not sched.get("enabled"):
+        return None
+    days = sched.get("days") or {}
+    now_ts = time.time()
+    best = None
+    for add in range(8):   # najbliższe 8 dni - z zapasem na pełny tydzień + dziś
+        t = time.localtime(now_ts + add * 86400)
+        day = days.get(DAY_KEYS[t.tm_wday]) or {}
+        if not day.get("enabled"):
+            continue
+        for action in ("on", "off"):
+            hm = day.get(action) or ""
+            if not SCHED_TIME_RE.match(hm):
+                continue
+            hh, mm = hm.split(":")
+            cand = time.mktime((t.tm_year, t.tm_mon, t.tm_mday, int(hh), int(mm), 0, 0, 0, -1))
+            if cand <= now_ts:
+                continue
+            if best is None or cand < best[1]:
+                best = (action, cand)
+    if best is None:
+        return None
+    return {"action": best[0], "at": int(best[1])}
+
+
+def schedule_loop():
+    """Co 30 s sprawdza harmonogram tygodniowy wszystkich kiosków i odpala power_on/power_off
+    dokładnie raz na dany dzień (strażnik last_on/last_off w konfiguracji - inaczej minutowe
+    okno dopasowania "teraz == ustawiona godzina" przy pętli co 30 s mogłoby trafić dwa razy
+    pod rząd, albo przy restarcie dodatku akurat w tej samej minucie)."""
+    while True:
+        time.sleep(30)
+        try:
+            now = time.localtime()
+            key = DAY_KEYS[now.tm_wday]
+            hm = time.strftime("%H:%M", now)
+            today = time.strftime("%Y-%m-%d", now)
+            with LOCK:
+                ks = load()
+                changed = False
+                for k in ks:
+                    sched = k.get("schedule") or {}
+                    if not sched.get("enabled"):
+                        continue
+                    day = (sched.get("days") or {}).get(key) or {}
+                    if not day.get("enabled"):
+                        continue
+                    if day.get("on") == hm and sched.get("last_on") != today:
+                        sched["last_on"] = today
+                        k["schedule"] = sched
+                        changed = True
+                        try:
+                            r = power_on(k["id"])
+                            log("harmonogram: włączanie %s (%s %s) — %s" % (k["host"], key, hm, r.get("output", "")))
+                        except Exception as e:
+                            log("harmonogram: błąd włączania %s: %r" % (k["host"], e))
+                    if day.get("off") == hm and sched.get("last_off") != today:
+                        sched["last_off"] = today
+                        k["schedule"] = sched
+                        changed = True
+                        try:
+                            r = power_off(k["id"])
+                            log("harmonogram: wyłączanie %s (%s %s) — %s" % (k["host"], key, hm, r.get("output", "")))
+                        except Exception as e:
+                            log("harmonogram: błąd wyłączania %s: %r" % (k["host"], e))
+                if changed:
+                    save(ks)
+        except Exception as e:
+            log("harmonogram: błąd pętli: %r" % e)
 
 
 def _wol(wol):
@@ -708,6 +828,8 @@ class Handler(BaseHTTPRequestHandler):
             if self.command == "GET" and path == "/api/kiosks":
                 return self.send(200, {"kiosks": [{"id": k["id"], "host": k["host"], "port": k.get("port", 8088),
                                                    "power": k.get("power") or {},
+                                                   "schedule": k.get("schedule") or {},
+                                                   "schedule_next": schedule_next(k),
                                                    "calendar_photos": bool(k.get("calendar_photos"))} for k in load()]})
             if self.command == "GET" and path == "/api/ha/entities":
                 return self.send(200, {"entities": ha_power_entities()})
@@ -716,11 +838,13 @@ class Handler(BaseHTTPRequestHandler):
             if self.command == "POST" and path == "/api/media/reindex":
                 media_index(force=True)
                 return self.send(200, {"ok": True, "output": "Indeksowanie /media w tle uruchomione"})
-            mp = re.match(r"^/api/kiosks/([a-z0-9]{1,20})/(power|on|off|calendar)$", path)
+            mp = re.match(r"^/api/kiosks/([a-z0-9]{1,20})/(power|schedule|on|off|calendar)$", path)
             if self.command == "POST" and mp:
                 body = self.body_json()
                 if mp.group(2) == "power":
                     return self.send(200, dict(set_power(mp.group(1), body), ok=True))
+                if mp.group(2) == "schedule":
+                    return self.send(200, dict(set_schedule(mp.group(1), body), ok=True))
                 if mp.group(2) == "calendar":
                     return self.send(200, dict(set_calendar(mp.group(1), bool(body.get("on"))), ok=True))
                 return self.send(200, dict((power_on if mp.group(2) == "on" else power_off)(mp.group(1)), ok=True))
@@ -910,6 +1034,7 @@ def main():
     media_index()   # pierwszy indeks zdjęć /media w tle (jeśli biblioteka Media jest podpięta)
     threading.Thread(target=auto_scan, daemon=True).start()
     threading.Thread(target=calendar_daily, daemon=True).start()
+    threading.Thread(target=schedule_loop, daemon=True).start()
     srv.serve_forever()
 
 

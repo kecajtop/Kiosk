@@ -128,6 +128,14 @@ td{padding:8px 4px;border-bottom:1px solid var(--line)}
 <div class="row" style="justify-content:flex-end;margin-top:16px"><button type="button" id="pcancel">Anuluj</button><button class="primary" id="pok">Zapisz</button></div>
 </form></dialog>
 
+<dialog id="scdlg"><form id="scform" method="dialog">
+<h2>Harmonogram: <span id="schost"></span></h2>
+<label class="row" style="gap:8px"><input type="checkbox" id="scenabled" style="width:auto"> Harmonogram tygodniowy włączony</label>
+<table id="sctable" style="width:100%;margin-top:8px"><tbody></tbody></table>
+<p class="hint">Dla każdego zaznaczonego dnia tygodnia kiosk włączy się automatycznie o godzinie „wł.” i wyłączy o godzinie „wył.” (wymaga wcześniej ustawionego zasilania — przekaźnika i/lub WOL). Zwykle „wył.” jest później niż „wł.” tego samego dnia — ale harmonogram przechodzący przez północ też zadziała, jeśli włączysz oba sąsiadujące dni (np. poniedziałek z „wł.” wieczorem, wtorek z „wył.” nad ranem).</p>
+<div class="row" style="justify-content:flex-end;margin-top:16px"><button type="button" id="sccancel">Anuluj</button><button class="primary" id="scok">Zapisz</button></div>
+</form></dialog>
+
 <div id="toast" role="status" aria-live="polite" hidden></div>
 <script>
 const $=id=>document.getElementById(id);
@@ -140,6 +148,17 @@ const NETN={lan:'LAN', wifi:'Wi-Fi', internet:'Internet', ha:'HA', mqtt:'MQTT'};
 function netVal(n){ if(!n) return null; const keys=Object.keys(NETN).filter(k=>n[k]); if(!keys.length) return null;
   const sp=el('span'); keys.forEach(k=>{ const it=n[k]; sp.append(el('span',{className:'nd'}, el('span',{className:'dot'+(it.state==='bad'?' err':' on'), style:it.state==='warn'?'background:var(--amber)':''}), NETN[k])); }); return sp; }
 const MODES={web:'Strona', rtsp:'Kamery', mix:'Strona + kamery', usb:'Kamera USB'};
+const DAY_KEYS=['mon','tue','wed','thu','fri','sat','sun'];
+const DAY_LABELS={mon:'Pon',tue:'Wt',wed:'Śr',thu:'Czw',fri:'Pt',sat:'Sob',sun:'Niedz'};
+function fmtScheduleNext(n){
+  if(!n) return '';
+  const d=new Date(n.at*1000), now=new Date();
+  const sameDay=d.toDateString()===now.toDateString();
+  const tmrw=new Date(now); tmrw.setDate(tmrw.getDate()+1);
+  const day= sameDay ? 'dziś' : (d.toDateString()===tmrw.toDateString() ? 'jutro' : DAY_LABELS[DAY_KEYS[(d.getDay()+6)%7]]);
+  const hm=String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');
+  return (n.action==='on'?'włączenie':'wyłączenie')+': '+day+' '+hm;
+}
 let KIOSKS=[], STATE={}, LATEST={}, INITOPEN=false;
 
 async function busy(btn, fn){ if(btn) btn.disabled=true; try{ return await fn(); } finally{ if(btn) btn.disabled=false; } }
@@ -160,7 +179,8 @@ function card(k){
     if(np) c.append(el('div',{className:'np'}, '♪', el('span',{textContent:np})));
     const nv=netVal(st.net);
     c.append(el('div',{className:'stats'}, stat('Ekran', (MODES[st.mode]||st.mode)+(st.view?' · '+st.view:'')), stat('Monitor', st.screen==='on'?'włączony':(st.screen==='off'?'wyłączony':'?')),
-      stat('Kamery', String(st.camera_players)), stat('Czas pracy', fmtUp(st.uptime_s||0)), st.ro?stat('Dysk','tylko odczyt'):null, st.shutdown_in_s!=null?stat('Wyłączenie za', fmtUp(st.shutdown_in_s)):null, nv?stat('Sieć', nv, true):null));
+      stat('Kamery', String(st.camera_players)), stat('Czas pracy', fmtUp(st.uptime_s||0)), st.ro?stat('Dysk','tylko odczyt'):null, st.shutdown_in_s!=null?stat('Wyłączenie za', fmtUp(st.shutdown_in_s)):null,
+      k.schedule_next?stat('Harmonogram', fmtScheduleNext(k.schedule_next)):null, nv?stat('Sieć', nv, true):null));
     const sel=el('select',{'aria-label':'Widok','style':'min-height:42px'}); sel.append(el('option',{value:'',textContent:'— widok —'}));
     (s.views||[]).forEach(v=>sel.append(el('option',{value:v,textContent:v,selected:v===st.view})));
     sel.onchange=()=>{ if(sel.value) kpost(k,'/api/view',{name:sel.value},'Widok „'+sel.value+'”'); };
@@ -175,13 +195,13 @@ function card(k){
     const off=el('button',{type:'button', className:'danger', textContent:'Wyłącz'});
     off.onclick=()=>{ if(confirm('Wyłączyć kiosk '+(st.name||k.host)+'?'+(hasPower(k)&&k.power.relay?' Po zamknięciu systemu przekaźnik odetnie prąd.':' Włączysz go przyciskiem albo przez WOL / przekaźnik.'))) busy(off,()=>pwr(k,'off')); };
     open.classList.add('wide'); if(upb) upb.classList.add('wide');
-    c.append(el('div',{className:'acts'}, open, upb, scr, sel), el('details',{className:'more'}, el('summary',{textContent:'Więcej'}), el('div',{className:'acts'}, powerBtn(k), calBtn(k), off, el('div',{className:'wide'}, del))));
+    c.append(el('div',{className:'acts'}, open, upb, scr, sel), el('details',{className:'more'}, el('summary',{textContent:'Więcej'}), el('div',{className:'acts'}, powerBtn(k), scheduleBtn(k), calBtn(k), off, el('div',{className:'wide'}, del))));
   } else {
     const del=el('button',{type:'button', className:'danger', textContent:'Usuń z listy'});
     del.onclick=()=>{ if(confirm('Usunąć '+k.host+' z listy?')) api('api/kiosks/'+k.id,{method:'DELETE'}).then(load); };
     const ed=el('button',{type:'button', textContent:'Zmień token'}); ed.onclick=()=>openAdd(k.host);
     let on=null; if(hasPower(k)){ on=el('button',{type:'button', className:'primary wide', textContent:'Włącz'}); on.onclick=()=>busy(on,()=>pwr(k,'on')); }
-    c.append(el('div',{className:'acts'}, on, ed, powerBtn(k), calBtn(k), del));
+    c.append(el('div',{className:'acts'}, on, ed, powerBtn(k), scheduleBtn(k), calBtn(k), del));
   }
   return c;
 }
@@ -191,6 +211,10 @@ function calBtn(k){ const b=el('button',{type:'button', textContent:k.calendar_p
   b.title='Co dzień: zdjęcia zrobione tego dnia i miesiąca w którymkolwiek roku (z biblioteki Media HA) w galerii kiosku.';
   b.onclick=()=>busy(b, async()=>{ try{ const r=await post('api/kiosks/'+k.id+'/calendar',{on:!k.calendar_photos}); toast(r.output,'good'); load(); } catch(e){ toast(e.message,'bad'); } });
   return b; }
+function scheduleBtn(k){ const on=(k.schedule||{}).enabled;
+  const b=el('button',{type:'button', textContent:'Harmonogram'+(on?': włączony':': wyłączony')});
+  b.title='Automatyczne włączanie/wyłączanie kiosku wg harmonogramu tygodniowego.';
+  b.onclick=()=>openSchedule(k); return b; }
 async function pwr(k, what){ try{ const r=await post('api/kiosks/'+k.id+'/'+what,{}); toast(r.output,'good'); setTimeout(load, what==='on'?60000:30000); } catch(e){ toast('Kiosk '+k.host+': '+e.message,'bad'); } }
 let PK=null;
 async function openPower(k){ PK=k; const pw=k.power||{}; const hw=((STATE[k.id]||{}).status||{}).network_hw||{};
@@ -205,6 +229,30 @@ async function openPower(k){ PK=k; const pw=k.power||{}; const hw=((STATE[k.id]|
   $('prelay').value=pw.relay||''; }
 $('pcancel').onclick=()=>$('pdlg').close();
 $('pform').onsubmit=e=>{ e.preventDefault(); busy($('pok'), async()=>{ try{ const r=await post('api/kiosks/'+PK.id+'/power',{relay:$('prelay').value, wol:$('pwol').value.trim()}); $('pdlg').close(); toast(r.output,'good'); load(); } catch(err){ toast(err.message,'bad'); } }); };
+let SCK=null;
+const scRows={};
+(function buildScheduleTable(){
+  const tbody=$('sctable').querySelector('tbody');
+  DAY_KEYS.forEach(key=>{
+    const cb=el('input',{type:'checkbox', style:'width:auto'});
+    const on=el('input',{type:'time', value:'07:00'});
+    const off=el('input',{type:'time', value:'22:00'});
+    scRows[key]={cb,on,off};
+    tbody.append(el('tr',null, el('td',{textContent:DAY_LABELS[key]}), el('td',null,cb),
+      el('td',null,'wł. ',on), el('td',null,'wył. ',off)));
+  });
+})();
+function openSchedule(k){ SCK=k; const sch=k.schedule||{};
+  $('schost').textContent=k.host; $('scenabled').checked=!!sch.enabled;
+  const days=sch.days||{};
+  DAY_KEYS.forEach(key=>{ const d=days[key]||{}; const r=scRows[key];
+    r.cb.checked=!!d.enabled; r.on.value=d.on||'07:00'; r.off.value=d.off||'22:00'; });
+  $('scdlg').showModal(); }
+$('sccancel').onclick=()=>$('scdlg').close();
+$('scform').onsubmit=e=>{ e.preventDefault(); busy($('scok'), async()=>{
+  const days={}; DAY_KEYS.forEach(key=>{ const r=scRows[key]; days[key]={enabled:r.cb.checked, on:r.on.value, off:r.off.value}; });
+  try{ const r=await post('api/kiosks/'+SCK.id+'/schedule', {enabled:$('scenabled').checked, days});
+    $('scdlg').close(); toast(r.output,'good'); load(); } catch(err){ toast(err.message,'bad'); } }); };
 $('allon').onclick=e=>busy(e.target, async()=>{ const ks=KIOSKS.filter(k=>hasPower(k)&&!(STATE[k.id]||{}).status); if(!ks.length) return toast('Brak wyłączonych kiosków z ustawionym zasilaniem','bad');
   const res=await Promise.all(ks.map(k=>post('api/kiosks/'+k.id+'/on',{}).then(()=>null).catch(e=>'Kiosk '+k.host+': '+e.message))); const bad=res.filter(Boolean);
   toast(bad.length?bad.join('\n'):'Włączam '+ks.length+' kiosk(i) — 1–2 minuty', bad.length?'bad':'good'); setTimeout(load, 60000); });
