@@ -669,7 +669,7 @@ EOF
 systemctl daemon-reload
 systemctl enable kiosk-power.service >/dev/null 2>&1 || true
 
-echo "==> Aktualizacje kiosku (panel → System; automatycznie nocą z podanego adresu)..."
+echo "==> Aktualizacje kiosku (panel → System; automatycznie nocą i przy starcie, z podanego adresu)..."
 mkdir -p /var/lib/kiosk-setup
 chmod 0700 /var/lib/kiosk-setup
 # Zapis przez plik tymczasowy i mv: kiosk-update może właśnie instalować ten pakiet.
@@ -690,10 +690,14 @@ ExecStart=/usr/local/sbin/kiosk-update auto
 EOF
 cat > /etc/systemd/system/kiosk-update.timer <<'EOF'
 [Unit]
-Description=kecaj kiosk — nocne sprawdzanie aktualizacji
+Description=kecaj kiosk — sprawdzanie aktualizacji (nocą i przy starcie kiosku)
 
 [Timer]
 OnCalendar=*-*-* 03:30:00
+# Dodatkowo kilka minut po każdym uruchomieniu/restarcie kiosku — nie tylko nocą. Opóźnienie
+# daje sieci (After=network-online.target w kiosk-update.service) i reszcie usług czas na
+# wstanie, zanim kiosk-update spróbuje się połączyć.
+OnBootSec=3min
 RandomizedDelaySec=20min
 Persistent=true
 

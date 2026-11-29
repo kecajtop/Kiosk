@@ -2,7 +2,7 @@
 # Aktualizacja pakietu kiosk-setup (ustawienia zostają — instalacja bez kreatora).
 #   sudo kiosk-update file /sciezka/kiosk-setup_X_amd64.deb   - zainstaluj ten plik
 #   sudo kiosk-update check                                    - pobierz z adresu z updates.conf, zainstaluj, jeśli nowszy
-#   sudo kiosk-update auto                                     - jak check, ale tylko gdy włączone automatyczne (timer nocą)
+#   sudo kiosk-update auto                                     - jak check, ale tylko gdy włączone automatyczne (timer nocą i po starcie)
 #   sudo kiosk-update latest                                   - tylko pokaż, jaka wersja jest dostępna
 #   sudo kiosk-update github                                   - najnowsze wydanie z GitHuba (bez ustawiania adresu)
 #   sudo kiosk-update git [gałąź]                              - zbuduj i zainstaluj najnowszy kod z gita (domyślnie main)

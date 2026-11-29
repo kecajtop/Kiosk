@@ -3855,7 +3855,7 @@ def write_updates(body):
     os.chmod(UPDATES_CONF, 0o644)
     if os.path.exists("/usr/local/sbin/kiosk-firewall"):
         qrun(["/usr/local/sbin/kiosk-firewall", "refresh"], timeout=60)
-    return "Aktualizacje: %s%s" % (url or "bez adresu", ", automatycznie w nocy" if auto and url else "")
+    return "Aktualizacje: %s%s" % (url or "bez adresu", ", automatycznie w nocy i po starcie" if auto and url else "")
 
 
 class UpdateWatch:
@@ -7796,8 +7796,8 @@ img.shot{display:block;width:100%;border-radius:var(--r);border:1px solid var(--
 <div class="row"><label class="btn" style="cursor:pointer"><input type="file" id="updeb" accept=".deb" hidden> Wgraj nową wersję (.deb)…</label></div>
 <form id="upf"><div class="field"><label for="upurl">Adres aktualizacji</label><input type="text" class="mono" id="upurl" placeholder="https://raw.githubusercontent.com/kecajtop/Kiosk/main/update.json">
 <div class="row"><button type="button" id="upgh">Użyj GitHub (kecajtop/Kiosk)</button></div>
-<div class="hint">Wydania z GitHuba (plik <code>update.json</code> z repozytorium albo API wydań <code>…/releases/latest</code>), albo wprost plik <code>.deb</code>, np. wgrany do folderu <code>www</code> w Home Assistant (<code>http://192.168.0.1:8123/local/kiosk-setup.deb</code>). Kiosk sprawdza adres co noc o 3:30, pobiera pakiet tylko gdy jest nowsza wersja i sprawdza jego sumę SHA-256; ustawienia zostają. Zapora kiosku sama przepuszcza wtedy serwery GitHuba.</div></div>
-<label class="check"><input type="checkbox" id="upauto"> Aktualizuj automatycznie w nocy</label>
+<div class="hint">Wydania z GitHuba (plik <code>update.json</code> z repozytorium albo API wydań <code>…/releases/latest</code>), albo wprost plik <code>.deb</code>, np. wgrany do folderu <code>www</code> w Home Assistant (<code>http://192.168.0.1:8123/local/kiosk-setup.deb</code>). Kiosk sprawdza adres co noc o 3:30 i kilka minut po każdym uruchomieniu/restarcie, pobiera pakiet tylko gdy jest nowsza wersja i sprawdza jego sumę SHA-256; ustawienia zostają. Zapora kiosku sama przepuszcza wtedy serwery GitHuba.</div></div>
+<label class="check"><input type="checkbox" id="upauto"> Aktualizuj automatycznie (w nocy i po starcie kiosku)</label>
 <div class="row"><button type="submit" class="primary">Zapisz</button><button type="button" id="uplatest">Jaka wersja jest dostępna?</button><button type="button" id="upghnow">Aktualizuj z GitHuba (wydanie)</button><button type="button" id="upgit">Aktualizuj z gita (najnowszy kod)</button><button type="button" id="upcheck">Sprawdź i zainstaluj</button></div></form>
 <pre id="uplog" style="max-height:40vh;overflow:auto"></pre>
 <h3>Kopia ustawień</h3>

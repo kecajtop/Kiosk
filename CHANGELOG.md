@@ -1,5 +1,12 @@
 # Zmiany
 
+## 1.0.43 (2026-11-29)
+- **Automatyczna aktualizacja kiosku także przy uruchomieniu**, nie tylko co noc o 3:30.
+  `kiosk-update.timer` dostał drugi wyzwalacz (`OnBootSec=3min`) — kilka minut po każdym
+  starcie/restarcie kiosku sprawdza i instaluje nowszą wersję z ustawionego adresu, dokładnie
+  tak samo jak dotychczasowe nocne sprawdzanie (respektuje przełącznik „Aktualizuj
+  automatycznie” w panelu → System — nic się nie zmienia, jeśli jest wyłączony).
+
 ## 1.0.42 (2026-11-01)
 - **Naprawa:** usługa VNC (x11vnc) czasem w ogóle nie startowała po wolniejszym rozruchu systemu —
   systemd ubijał oczekiwanie na gniazdo X11 po domyślnym limicie 90 s (`start-pre operation timed
