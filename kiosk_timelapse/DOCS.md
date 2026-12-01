@@ -20,9 +20,12 @@ pakietów) albo UDP.
 każdą klatkę (strumień nie jest trzymany otwarty cały czas) — proste i odporne na typowe
 rozłączenia RTSP między kolejnymi przechwyceniami.
 
-**Render o (HH:MM)** — godzina, o której dodatek automatycznie składa wszystkie nowe
-klatki (od ostatniego renderu, niezależnie czy był automatyczny czy ręczny) w jeden plik
-mp4. Przycisk „Renderuj teraz” w panelu robi to samo od ręki, w każdej chwili.
+**Render o (HH:MM)** — godzina, o której dodatek automatycznie składa w jeden plik mp4
+wszystkie klatki z **poprzedniego, już zakończonego dnia** (nie z dnia bieżącego) — zawsze
+dokładnie jeden plik na pełną dobę, nigdy fragment. Przycisk „Renderuj teraz” w panelu robi
+to samo od ręki, w każdej chwili, ale dla dzisiejszych klatek złapanych do tej pory; taki
+niepełny plik zostanie następnego dnia o godzinie z „Render o” automatycznie nadpisany
+pełną wersją tego dnia pod tą samą nazwą pliku.
 
 **kl./s wideo** — tempo odtwarzania gotowego filmu (np. 24 = każda klatka pojawia się na
 1/24 s). Nie ma żadnego związku z interwałem przechwytywania — to on decyduje, ile

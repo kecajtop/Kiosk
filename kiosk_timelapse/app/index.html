@@ -120,9 +120,13 @@ odpowiedzi z DOODS nigdy nie przerywa zwykłego przechwytywania.</p>
   <button id="addbtn" style="align-self:flex-end">Dodaj</button>
 </div>
 <p class="hint">Co <b>interwał</b> sekund dodatek krótko łączy się ze strumieniem RTSP i zapisuje jedną
-klatkę JPEG. O godzinie z pola <b>„Render o”</b> wszystkie nowe klatki od ostatniego renderu są
-automatycznie składane w jeden plik mp4 (<b>kl./s wideo</b> = tempo odtwarzania gotowego filmu, nie ma
-związku z interwałem przechwytywania). Renderowanie całego dodatku jest jedno na raz i działa z niskim
+klatkę JPEG. O godzinie z pola <b>„Render o”</b> dodatek automatycznie składa w jeden plik mp4
+WSZYSTKIE klatki z <b>poprzedniego, już zakończonego dnia</b> (nie z dnia bieżącego - zawsze dokładnie
+jeden plik na pełną dobę, nigdy fragment). Przycisk „Renderuj teraz” robi to samo, ale dla dzisiejszych
+klatek złapanych do tej pory - powstały wtedy plik jest niepełny i następnego dnia o godzinie z „Render o”
+zostanie automatycznie nadpisany pełną wersją tego dnia pod tą samą nazwą (<b>kl./s wideo</b> = tempo
+odtwarzania gotowego filmu, nie ma związku z interwałem przechwytywania). Renderowanie całego dodatku
+jest jedno na raz i działa z niskim
 priorytetem CPU — na obciążonym komputerze po prostu potrwa dłużej, nie zabierze CPU innym procesom.
 <b>Okno przechwytywania</b> ogranicza łapanie klatek do wybranych godzin — „zakres godzin” to dowolny
 przedział (może przechodzić przez północ, np. 20:00–06:00), a „noc”/„dzień” korzystają z rzeczywistego

@@ -1,3 +1,17 @@
+## 1.3.0
+- **Render zawsze na cały dzień - jeden plik na dzień, nigdy fragmenty.** Wcześniej każdy
+  render (automatyczny czy ręczny) brał "nowe klatki od ostatniego renderu" i zapisywał je
+  pod nazwą ze znacznikiem czasu (`<id>_RRRRMMDD-HHMMSS.mp4`) - kliknięcie „Renderuj teraz”
+  w środku dnia dodawało więc dodatkowy plik-fragment obok późniejszego pliku z reszty dnia.
+  Teraz:
+  - Render automatyczny (o godzinie z pola „Render o”) zawsze dotyczy **wczorajszego, już
+    zakończonego dnia** - nigdy dzisiejszego, niepełnego.
+  - Nazwa pliku zależy tylko od dnia (`<id>_RRRRMMDD.mp4`, bez godziny) - render „ręcznie”
+    w środku dnia tworzy plik za dziś (niepełny), a kolejnego dnia render automatyczny pod
+    **tą samą nazwą** nadpisuje go pełną wersją całego dnia.
+  - Efekt: zawsze dokładnie jeden plik wideo na dzień kalendarzowy, niezależnie ile razy i
+    kiedy render się odpalił.
+
 ## 1.2.9
 - **Margines dla okna „dzień”/„noc”**: nowe pole „Margines (min)” (domyślnie 20,
   zakres 0–180) rozszerza okno dnia o podaną liczbę minut w obie strony — zaczyna

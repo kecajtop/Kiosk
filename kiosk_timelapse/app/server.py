@@ -48,7 +48,7 @@ ID_RE = re.compile(r"^[a-z0-9]{1,20}$")
 TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 FILE_RE = re.compile(r"^[A-Za-z0-9_.-]{1,120}$")
 CAPTURE_WINDOWS = ("always", "time_range", "night", "day")
-ADDON_VERSION = "1.2.9"          # = version w config.yaml
+ADDON_VERSION = "1.3.0"          # = version w config.yaml
 
 NICE_BIN = shutil.which("nice")
 SUPERVISOR_TOKEN = os.environ.get("SUPERVISOR_TOKEN") or os.environ.get("HASSIO_TOKEN")
@@ -580,8 +580,8 @@ RENDER_QUEUE = queue.Queue()
 RENDER_LOCK = threading.Lock()   # tylko jeden render na raz w całym dodatku (patrz docstring modułu)
 
 
-def enqueue_render(tid, reason):
-    RENDER_QUEUE.put((tid, reason))
+def enqueue_render(tid, reason, day=None):
+    RENDER_QUEUE.put((tid, reason, day))
 
 
 def _niced(cmd):
@@ -594,21 +594,34 @@ def _niced(cmd):
 
 def render_worker_loop():
     while True:
-        tid, reason = RENDER_QUEUE.get()
+        tid, reason, day = RENDER_QUEUE.get()
         try:
-            do_render(tid, reason)
+            do_render(tid, reason, day)
         except Exception as e:
             rt_log(tid, "renderowanie nie powiodło się: %r" % e)
             rt_set(tid, rendering=False)
 
 
-def do_render(tid, reason):
+def do_render(tid, reason, day=None):
+    """Renderuje JEDEN plik dla całego dnia kalendarzowego `day` (domyślnie dzisiaj - YYYY-MM-DD,
+    czas lokalny), a nie tylko "nowe klatki od ostatniego renderu" jak poprzednio. Nazwa pliku
+    wyjściowego zależy wyłącznie od dnia (nie od godziny renderu), więc:
+    - ręczny render dziś w środku dnia da plik z klatkami złapanymi do tej pory,
+    - harmonogram (patrz _maybe_render - renderuje wczorajszy, już zakończony dzień) pod tą samą
+      nazwą PÓŹNIEJ nadpisze go pełną wersją całego dnia.
+    Dzięki temu zawsze jest dokładnie jeden plik na dzień, nigdy fragmenty w środku dnia."""
     c = load()
     t = next((x for x in c["timelapses"] if x["id"] == tid), None)
     if not t:
         return
     fdir = os.path.join(frames_root(), tid)
-    last_ts = int(t.get("last_rendered_ts") or 0)
+    day = day or time.strftime("%Y-%m-%d")
+    try:
+        day_start = time.mktime(time.strptime(day, "%Y-%m-%d"))
+    except ValueError:
+        rt_log(tid, "renderowanie (%s): zły format dnia %r" % (reason, day))
+        return
+    day_end = day_start + 86400
     now_ts = int(time.time())
     try:
         names = sorted(n for n in os.listdir(fdir) if n.endswith(".jpg"))
@@ -620,14 +633,14 @@ def do_render(tid, reason):
             ts = int(n[:-4])
         except ValueError:
             continue
-        if last_ts < ts <= now_ts:
+        if day_start <= ts < day_end:
             frames.append(n)
     if not frames:
-        rt_log(tid, "renderowanie (%s): brak nowych klatek od ostatniego renderu" % reason)
+        rt_log(tid, "renderowanie (%s, %s): brak klatek dla tego dnia" % (reason, day))
         return
 
     rt_set(tid, rendering=True)
-    rt_log(tid, "renderowanie (%s): %d nowych klatek" % (reason, len(frames)))
+    rt_log(tid, "renderowanie (%s, %s): %d klatek" % (reason, day, len(frames)))
     try:
         vdir = os.path.join(videos_root(), tid)
         os.makedirs(vdir, exist_ok=True)
@@ -644,7 +657,9 @@ def do_render(tid, reason):
             last = os.path.join(fdir, frames[-1]).replace("'", "'\\''")
             f.write("file '%s'\n" % last)
 
-        out_name = "%s_%s.mp4" % (tid, time.strftime("%Y%m%d-%H%M%S"))
+        # Nazwa zależy tylko od dnia (nie od godziny renderu ani "teraz") - celowo, żeby
+        # kolejny render tego samego dnia NADPISAŁ poprzedni plik zamiast dodawać fragment.
+        out_name = "%s_%s.mp4" % (tid, day.replace("-", ""))
         out_path = os.path.join(vdir, out_name)
         tmp_path = out_path + ".tmp.mp4"
         cmd = _niced(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", listfile,
@@ -914,11 +929,16 @@ class Worker:
         rt_set(self.id, status="zatrzymany")
 
     def _maybe_render(self, cur):
+        # Harmonogram renderuje zawsze WCZORAJSZY, już zakończony dzień - nigdy dzisiejszy,
+        # niepełny - żeby zawsze wyszedł dokładnie jeden plik na pełny dzień (patrz do_render).
+        # "render_time" to więc godzina, o której (danego dnia) powstaje plik za dzień POPRZEDNI,
+        # nie godzina końca okna, które ma trafić do pliku.
         rtm = cur.get("render_time") or "00:05"
         today = time.strftime("%Y-%m-%d")
         if today != self.last_render_date and time.strftime("%H:%M") >= rtm:
             self.last_render_date = today
-            enqueue_render(self.id, "harmonogram %s" % rtm)
+            yesterday = time.strftime("%Y-%m-%d", time.localtime(time.time() - 86400))
+            enqueue_render(self.id, "harmonogram %s" % rtm, day=yesterday)
 
 
 def reconcile():

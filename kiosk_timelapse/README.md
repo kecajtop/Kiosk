@@ -7,9 +7,12 @@ RTSP — kamer IP, NVR-ów, albo np. strumieni z dodatku [Dashboard RTSP](../kio
 
 Dla każdego skonfigurowanego timelapse'u dodatek łączy się co ustalony interwał (sekundy —
 od kilku do kilkudziesięciu tysięcy) ze strumieniem RTSP, łapie jedną klatkę JPEG i
-zapisuje ją na dysku. O ustalonej godzinie (albo na żądanie z panelu, przyciskiem
-„Renderuj teraz”) wszystkie nowe klatki od ostatniego renderu są składane `ffmpeg`-em w
-jeden plik mp4. Renderowanie w całym dodatku jest **jedno na raz** i uruchamiane z niskim
+zapisuje ją na dysku. O ustalonej godzinie wszystkie klatki z **poprzedniego, już
+zakończonego dnia** są składane `ffmpeg`-em w jeden plik mp4 — zawsze dokładnie jeden plik
+na pełną dobę, nigdy fragment. Przycisk „Renderuj teraz” w panelu robi to samo od ręki, ale
+dla dzisiejszych klatek złapanych do tej pory; taki niepełny plik zostanie następnego dnia
+automatycznie nadpisany pełną wersją pod tą samą nazwą. Renderowanie w całym dodatku jest
+**jedno na raz** i uruchamiane z niskim
 priorytetem CPU (`nice`) — na obciążonym komputerze (np. gdy jednocześnie działa dużo
 kiosków czy innych strumieni) render po prostu potrwa dłużej, nie zabierze CPU innym
 procesom; na wolnej maszynie przebiegnie szybko. Stare klatki i stare filmy są czyszczone
