@@ -1,5 +1,7 @@
 # Kiosk
 
+[![Odsłony](https://hits.sh/github.com/kecajtop/Kiosk.svg?label=ods%C5%82ony&color=blue)](https://hits.sh/github.com/kecajtop/Kiosk/)
+
 Ubuntu Server jako kiosk z ekranem dla Home Assistant: Chromium na pełnym ekranie, kamery RTSP,
 zegary (flip, analogowy, woltomierz, 7-segmentowy, LCD 1602/2004, C64, BSOD, wąż, platformówka),
 karta „teraz gra”, komunikaty głosowe, lokalne rozpoznawanie twarzy na kamerach, MQTT z auto-wykryciem w HA, panel WWW, dysk tylko do odczytu
