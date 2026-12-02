@@ -1,3 +1,57 @@
+## 1.7.0
+Kolejny przegląd wszystkich widgetów (po 1.6.3/1.6.4), tym razem wywołany prawdziwymi
+przykładami z configów ESPHome (manometr pogodowy z dwoma kolorowymi `arc`, zegar
+analogowy z trzema nakładającymi się `scales`, miernik z gradientowym `tick_style`)
+zamiast samodzielnie wymyślonych testów.
+
+- **Naprawa: `image.src` i `spinner.arc_length`/`spin_time` nigdy nie były wczytywane
+  z YAML** — ten sam wzorzec błędu co wcześniej naprawiony `textarea` (zabrakło całego
+  `case` w `parseWidget()` w `yamlConverter.ts`). W CSS-owym podglądzie `image` zawsze
+  pokazywał placeholder zamiast ścieżki, a w Panelu właściwości pola „Source”/„Arc
+  Length”/„Spin Time” zawsze były puste mimo wczytanego pliku z prawdziwymi wartościami.
+- **Naprawa: widget `line` był niewidoczny w „Prawdziwym LVGL”.** Dwa niezależne braki
+  tego samego typu widgetu: `lvglPreviewSerializer.ts` w ogóle nie miał `case 'line':`
+  (punkty/kolor/grubość linii nigdy nie trafiały do sceny JSON), a `interpreter.c`
+  tworzył pusty `lv_line_create()` bez żadnych wywołanych punktów (`lv_line_set_points()`
+  nigdy nie był wołany) — więc nawet gdyby dane dotarły, linia i tak nic by nie narysowała.
+  Oba naprawione; widget `line` obsługuje teraz `points`/`line_color`/`line_width`/
+  `line_rounded` w realnym podglądzie LVGL tak samo jak w CSS-owym.
+- **Rozszerzenie `meter` o wiele skal na jednym widgecie (`scales[]` z więcej niż jednym
+  wpisem).** Realne configi (zegar analogowy: osobna skala z podziałkami co minutę,
+  osobna z etykietami godzin, osobna „ukryta” 0–720 tylko do policzenia kąta wskazówki
+  godzinowej z rozdzielczością minutową) nakładają kilka `lv_scale` na ten sam obszar —
+  v1/1.6.x budował wyłącznie pierwszą skalę z tablicy, reszta (w tym WSZYSTKIE
+  wskazówki poza pierwszą) była po cichu ignorowana. „Pomocnicze” skale bez własnych
+  podziałek dostają teraz jawnie wyłączone etykiety/podziałki — inaczej `lv_scale`
+  domyślnie rysuje 11 podziałek Z LICZBAMI nawet gdy nikt tego nie skonfigurował, co
+  objawiało się jako przypadkowe cyfry nałożone na właściwą tarczę.
+- **Rozszerzenie `meter` o wskaźniki typu `arc` (kolorowe sekcje tła tarczy, np.
+  czerwona/zielona połówka manometru) i `tick_style` (gradient kolorów wzdłuż
+  podziałek — uproszczony tutaj do JEDNEGO koloru pośredniego między `color_start` i
+  `color_end`, bo `lv_scale` nie ma gotowego gradientu wzdłuż łuku, a jeden kolorowy
+  pasek w tym samym miejscu daje zbliżony efekt bez pisania własnego rysowania pikseli).
+  Wcześniej oba typy wskaźników (co najmniej drugi, powszechny w prawdziwych configach
+  manometrów/mierników pogody) były całkowicie pomijane.
+- **Rozszerzenie wskazówki (`line` w `indicators`) o `radial_offset`/`length`** —
+  realny sposób pozycjonowania krótkich wskazówek NIE dotykających środka tarczy
+  (typowe dla manometrów), obok istniejącego `r_mod` (cała wskazówka od środka, metoda
+  wbudowana w LVGL). Oba pola przyjmują teraz też wartości procentowe promienia
+  (np. `length: 96%`, spotykane w configu zegara analogowego) — konwersję na piksele
+  liczy dopiero `interpreter.c`, bo dopiero tam znany jest faktyczny rozmiar
+  wyrenderowanego widgetu. Domyślny kolor wskazówki zmieniony z czerwonego na czarny
+  (zgodnie z tym, co pokazują rzeczywiste przykłady gauge'y pogodowych/zegarów).
+  Można teraz podać więcej niż jedną wskazówkę na jedną skalę (`needles[]`).
+  - Wszystkie powyższe poprawki meter/line znalezione i zweryfikowane tą samą metodą
+    co w 1.6.4: testowe pliki YAML odtwarzające prawdziwe przykłady (manometr z dwoma
+    `arc`, zegar z trzema `scales`, miernik z `tick_style`), `scripts/extract-scenes.ts`
+    do zrzutu sceny JSON, izolowany render WASM w przeglądarce (Playwright) do PNG i
+    porównanie z oczekiwanym wyglądem.
+  - Znana uproszczona granica v2: procentowe wymiary samego widgetu `meter`
+    (`width: 100%`/`height: 100%`, używane np. gdy miernik wypełnia kontener) nie są
+    jeszcze obsługiwane przez ten podgląd — widget dostaje wtedy domyślny rozmiar
+    100×100px zamiast realnego rozmiaru kontenera. Tak samo `ticks.radial_offset`
+    (przesunięcie samych podziałek od brzegu) nie ma jeszcze odpowiednika w kodzie.
+
 ## 1.6.4
 - **Naprawa: pole `color` widgetu `led` było ignorowane w „Prawdziwym LVGL" — dioda
   zawsze wychodziła czerwona, niezależnie od skonfigurowanego koloru.** Znalezione przy

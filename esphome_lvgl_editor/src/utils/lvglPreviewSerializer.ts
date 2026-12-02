@@ -45,6 +45,32 @@ function numOr(v: unknown, fallback: number): number {
   return typeof v === 'number' && !Number.isNaN(v) ? v : fallback;
 }
 
+/** `radial_offset`/`length` wskazówki miernika bywają procentami promienia tarczy
+ * (np. `length: 96%`, spotykane w prawdziwych configach zegara analogowego) zamiast
+ * pikseli - promień jest znany dopiero w interpreterze C (dopiero tam mamy faktyczny
+ * rozmiar wyrenderowanego widgetu), więc TU tylko przepuszczamy wartość 1:1 (liczbę albo
+ * string "NN%"), a konwersję procent->piksele robi `jnum_or_pct()` w interpreter.c. */
+function passThroughLenOrPct(v: unknown): number | string | undefined {
+  if (typeof v === 'number' && !Number.isNaN(v)) return v;
+  if (typeof v === 'string' && /^-?\d+(\.\d+)?%$/.test(v.trim())) return v.trim();
+  return undefined;
+}
+
+/** Uśrednia dwa kolory #rrggbb - używane do przybliżenia `tick_style` (gradient
+ * color_start -> color_end wzdłuż łuku) jednym kolorem pośrednim, patrz komentarz
+ * przy `case 'meter'`. */
+function averageHex(a: string, b: string): string {
+  const pa = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(a);
+  const pb = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(b);
+  if (!pa || !pb) return a;
+  const mix = (i: number) => {
+    const av = parseInt(pa[i], 16);
+    const bv = parseInt(pb[i], 16);
+    return Math.round((av + bv) / 2).toString(16).padStart(2, '0');
+  };
+  return `#${mix(1)}${mix(2)}${mix(3)}`;
+}
+
 export interface PreviewNode {
   type: string;
   x?: number; y?: number; width?: number; height?: number; align?: string;
@@ -59,14 +85,29 @@ export interface PreviewNode {
   checked?: boolean;
   options?: string;
   children?: PreviewNode[];
-  scale?: {
+  points?: [number, number][];
+  line_color?: string; line_width?: number; line_rounded?: boolean;
+  /** v2: TABLICA skal (ESPHome `meter.scales[]` - jeden widget `meter` może mieć kilka
+   * nakładających się na siebie "tarcz" o różnych zakresach/kątach, np. osobna skala do
+   * cyferblatu zegara i osobna, "zagęszczona" skala tylko do policzenia kąta wskazówki -
+   * patrz prawdziwe przykłady ESPHome z zegarem analogowym). v1 budował tylko `scales[0]`. */
+  scales?: {
     range_from: number; range_to: number; angle_range: number; rotation: number;
     ticks?: {
       count: number; width: number; length: number; color: string;
       major?: { stride: number; width: number; length: number; color: string };
     };
-    needle?: { width: number; color: string; r_mod: number; value: number };
-  };
+    /** `line:` wskaźniki (wskazówki) tej skali - może być ich kilka (godzinowa+minutowa). */
+    needles?: {
+      width: number; color: string; value: number; rounded: boolean;
+      r_mod?: number; radial_offset?: number | string; length?: number | string;
+    }[];
+    /** `arc:` wskaźniki - kolorowe sekcje tła tarczy (np. czerwona/zielona połówka manometru). */
+    arcs?: { start_value: number; end_value: number; color: string; width: number }[];
+    /** `tick_style:` wskaźnik - przebarwia podziałki w zakresie na gradient (uproszczone
+     * tutaj do jednego koloru pośredniego, bo lv_scale nie ma gotowego gradientu wzdłuż łuku). */
+    tick_style?: { start_value: number; end_value: number; color: string; width?: number }[];
+  }[];
 }
 
 export interface PreviewScene {
@@ -176,16 +217,32 @@ function serializeWidget(widget: Widget, config: LVGLConfig, fontRegistry: Retur
     case 'textarea':
       node.text = w.text || '';
       break;
+    case 'line': {
+      // Zgubiony case (błąd v1): parseWidget() w yamlConverter.ts poprawnie wypełnia
+      // widget.points/line_color/line_width, ale ten switch nigdy ich nie przepisywał do
+      // PreviewNode - w realnym podglądzie LVGL widget `line` wychodził jako pusty prostokąt
+      // bez narysowanej linii (interpreter.c też nic z tym nie robił, patrz tam).
+      if (Array.isArray(w.points) && w.points.length) {
+        node.points = w.points.map((p: [number, number]) => [numOr(p?.[0], 0), numOr(p?.[1], 0)]);
+      }
+      node.line_color = toHex(w.line_color) ?? '#000000';
+      node.line_width = numOr(w.line_width, 2);
+      if (w.line_rounded !== undefined) node.line_rounded = Boolean(w.line_rounded);
+      break;
+    }
     case 'meter': {
       // interpreter.c buduje to przez lv_scale (LVGL v9 nie ma już lv_meter - ESPHome samo
-      // tłumaczy `meter:` na lv_scale pod spodem). v1: tylko PIERWSZA skala z `scales` (jedna
-      // "tarcza") i co najwyżej JEDNA wskazówka (pierwszy wpis `indicators` z kluczem `line`)
-      // - w realnym LVGL tyle wystarcza do podglądu typowego zegara/manometru. Dodatkowe
-      // skale, sekcje kolorowe (`tick_style`) i inne typy wskaźników (`arc`, `img`) są na
-      // razie pomijane po cichu, tak jak reszta nieobsługiwanych właściwości w tym pliku.
+      // tłumaczy `meter:` na lv_scale pod spodem). v2: WSZYSTKIE skale z `scales[]` (realne
+      // configi nakładają kilka skal o różnych zakresach/kątach na ten sam widget, np. osobna
+      // skala do cyferblatu zegara i osobna "zagęszczona" skala tylko do policzenia kąta
+      // wskazówki godzinowej), WSZYSTKIE wskaźniki `line` (kilka wskazówek) i `arc` (kolorowe
+      // sekcje tła, np. czerwona/zielona połówka manometru). `tick_style` (przebarwienie
+      // podziałek gradientem) jest tu uproszczone do JEDNEGO koloru pośredniego i dorzucone
+      // do tej samej listy `arcs` - lv_scale nie ma gotowego gradientu wzdłuż łuku, a jeden
+      // kolorowy pasek w tym samym miejscu daje zbliżony efekt wizualny bez pisania
+      // własnego rysowania pikseli.
       const scales = Array.isArray(w.scales) ? w.scales : [];
-      const scale = scales[0];
-      if (scale) {
+      const outScales = scales.map((scale: any) => {
         const s: any = {
           range_from: numOr(scale.range_from, 0),
           range_to: numOr(scale.range_to, 100),
@@ -210,18 +267,57 @@ function serializeWidget(widget: Widget, config: LVGLConfig, fontRegistry: Retur
           }
         }
         const indicators = Array.isArray(scale.indicators) ? scale.indicators : [];
-        const needleEntry = indicators.find((i: any) => i && i.line);
-        if (needleEntry) {
-          const line = needleEntry.line;
-          s.needle = {
-            width: numOr(line.width, 3),
-            color: toHex(line.color) ?? '#ff0000',
-            r_mod: numOr(line.r_mod, -10),
-            value: numOr(line.value, (s.range_from + s.range_to) / 2),
-          };
-        }
-        node.scale = s;
-      }
+        const needles = indicators
+          .filter((i: any) => i && i.line)
+          .map((i: any) => {
+            const line = i.line;
+            const n: any = {
+              width: numOr(line.width, 3),
+              color: toHex(line.color) ?? '#000000',
+              value: numOr(line.value, (s.range_from + s.range_to) / 2),
+              rounded: line.rounded !== false,
+            };
+            // `radial_offset`/`length` (odcinek NIE od środka, typowy dla krótkich
+            // wskazówek blisko brzegu tarczy) mają pierwszeństwo nad starszym `r_mod`
+            // (cała wskazówka od środka) - patrz interpreter.c::add_needle. Oba pola mogą
+            // być liczbą (px) albo procentem promienia (np. "96%").
+            const radialOffset = passThroughLenOrPct(line.radial_offset);
+            const length = passThroughLenOrPct(line.length);
+            if (radialOffset !== undefined) n.radial_offset = radialOffset;
+            if (length !== undefined) n.length = length;
+            if (line.r_mod !== undefined) n.r_mod = numOr(line.r_mod, -10);
+            if (n.radial_offset === undefined && n.length === undefined && n.r_mod === undefined) {
+              n.r_mod = -10;
+            }
+            return n;
+          });
+        if (needles.length) s.needles = needles;
+
+        const arcs = indicators
+          .filter((i: any) => i && i.arc)
+          .map((i: any) => ({
+            start_value: numOr(i.arc.start_value, s.range_from),
+            end_value: numOr(i.arc.end_value, s.range_to),
+            color: toHex(i.arc.color) ?? '#0000ff',
+            width: numOr(i.arc.width, 4),
+          }));
+        const tickStyles = indicators
+          .filter((i: any) => i && i.tick_style)
+          .map((i: any) => {
+            const ts = i.tick_style;
+            const startHex = toHex(ts.color_start) ?? '#0000ff';
+            const endHex = toHex(ts.color_end) ?? startHex;
+            return {
+              start_value: numOr(ts.start_value, s.range_from),
+              end_value: numOr(ts.end_value, s.range_to),
+              color: averageHex(startHex, endHex),
+              width: numOr(ts.width, 6),
+            };
+          });
+        if (arcs.length || tickStyles.length) s.arcs = [...arcs, ...tickStyles];
+        return s;
+      });
+      if (outScales.length) node.scales = outScales;
       break;
     }
   }

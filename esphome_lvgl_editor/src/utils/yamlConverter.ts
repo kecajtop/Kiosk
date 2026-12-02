@@ -816,6 +816,20 @@ const parseWidget = (w: any, index: number, styles: StyleDefinition[] = [], font
             case 'meter':
               if (widgetData.scales) baseWidget.scales = widgetData.scales;
               break;
+            case 'image':
+              // Brakujący case, ten sam wzorzec co wcześniejszy błąd w textarea: `src` z
+              // YAML nigdy nie trafiał do modelu widgetu, więc podgląd zawsze pokazywał
+              // placeholder "image" zamiast ścieżki, a Panel właściwości - puste pole
+              // "Source" mimo wczytanego pliku z prawdziwym obrazkiem.
+              if (widgetData.src !== undefined) baseWidget.src = widgetData.src;
+              break;
+            case 'spinner':
+              // To samo dla spinnera: arc_length/spin_time z YAML nigdy nie trafiały do
+              // modelu - Panel właściwości pokazywał puste pola, a zapis/eksport bez
+              // dotknięcia tych pól po cichu gubił oryginalne wartości z pliku.
+              if (widgetData.arc_length !== undefined) baseWidget.arc_length = widgetData.arc_length;
+              if (widgetData.spin_time !== undefined) baseWidget.spin_time = widgetData.spin_time;
+              break;
           }
 
           return baseWidget as Widget;
