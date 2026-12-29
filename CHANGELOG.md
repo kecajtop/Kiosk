@@ -1,5 +1,9 @@
 # Zmiany
 
+## 1.0.59 (2026-12-29)
+- **Krytyczna naprawa: `kiosk-api` nie startował po aktualizacji do 1.0.58 (`SyntaxError: unterminated triple-quoted string literal`, pętla `activating (auto-restart)`).** Poprzedni commit przez pomyłkę obciął plik `kiosk-api` o ponad 1300 linii (reszta panelu WWW — JS automatyki/harmonogramu/ticker/aktualizacji, zamknięcie literału `PAGE = r"""…"""` i cały kod serwera po nim), a przy okazji usunął obsługę `POST /api/meshtastic/map` (przełącznik mapy Meshtastic). Plik odtworzono z ostatniej poprawnej wersji i ponownie naniesiono na niego tylko zamierzone zmiany z 1.0.58 (tryb ekranu `meshmap` oraz poprawkę uprawnień `/run/kiosk-alert.conf` przez `pwd.getpwnam`), z zachowaniem endpointu `/api/meshtastic/map`.
+  - **Jeśli kiosk już nie odpowiada na porcie 8088 po aktualizacji do 1.0.58:** zaloguj się po SSH i uruchom `sudo kiosk-update git` (pobierze i zbuduje poprawiony kod z `main`) — nie wymaga działającego panelu WWW.
+
 ## 1.0.58 (2026-12-29)
 - **Mapa Meshtastic na ekranie kiosku: natywny pełnoekranowy widok `kiosk-mesh-map` (koniec z pustym ekranem z logo kecaj):**
   - Zastąpiono otwieranie mapy na ekranie kiosku przez `chromium-browser` (który potrafił nie wystartować w trybie RTSP albo po nagłym `kill -KILL` zostawiał blokadę profilu, pokazując samo logo kecaj i małą pigułkę na dole) dedykowanym, natywnym programem **`kiosk-mesh-map`** (Python + Tkinter, ten sam lekki silnik co `kiosk-clock` i `kiosk-photos` — zero zależności od Chromium, start w <0,5 s).
