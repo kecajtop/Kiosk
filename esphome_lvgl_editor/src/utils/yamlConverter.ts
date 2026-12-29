@@ -1480,6 +1480,63 @@ const applySubstitutions = (text: string, subs: Record<string, string>): string 
   return out;
 };
 
+const extractRuntimePreviewBindings = (raw: string): NonNullable<LVGLConfig['runtimePreview']> => {
+  const bindings: NonNullable<LVGLConfig['runtimePreview']> = {};
+  const walk = (node: any) => {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) {
+      node.forEach(walk);
+      return;
+    }
+    if (node['lvgl.indicator.update'] && typeof node['lvgl.indicator.update'] === 'object') {
+      const u = node['lvgl.indicator.update'];
+      const id = typeof u.id === 'string' ? u.id.trim() : '';
+      const valStr = typeof u.value === 'string' ? u.value : '';
+      if (id && valStr) {
+        if (/hour\s*,\s*12|hour\s*%\s*12/i.test(valStr) && /minute/i.test(valStr)) {
+          bindings[id] = { kind: 'hour12_min' };
+        } else if (/\.minute\b/.test(valStr)) {
+          bindings[id] = { kind: 'minute' };
+        } else if (/\.second\b/.test(valStr)) {
+          bindings[id] = { kind: 'second' };
+        } else if (/\.hour\b/.test(valStr)) {
+          bindings[id] = { kind: 'hour24' };
+        }
+      }
+    }
+    if (node['lvgl.label.update'] && typeof node['lvgl.label.update'] === 'object') {
+      const u = node['lvgl.label.update'];
+      const id = typeof u.id === 'string' ? u.id.trim() : '';
+      const txtStr = typeof u.text === 'string' ? u.text : '';
+      if (id && txtStr) {
+        if (/day_of_week|day_names|%a\b/i.test(txtStr)) {
+          bindings[id] = { kind: 'day_name' };
+        } else if ((/mon_names|month/i.test(txtStr) && /day_of_month|day/i.test(txtStr)) || /%b\s*%[de]/i.test(txtStr)) {
+          bindings[id] = { kind: 'date_mon_day' };
+        } else if (/%H:%M:%S/.test(txtStr)) {
+          bindings[id] = { kind: 'time_hms' };
+        } else if (/%H:%M/.test(txtStr)) {
+          bindings[id] = { kind: 'time_hm' };
+        } else if (!txtStr.includes('return ') && !txtStr.includes('id(') && txtStr.length <= 40) {
+          bindings[id] = { kind: 'static_text', text: txtStr };
+        }
+      }
+    }
+    for (const v of Object.values(node)) {
+      if (v && typeof v === 'object') walk(v);
+    }
+  };
+  for (const sec of ['script', 'time', 'interval']) {
+    const block = extractTopLevelSection(raw, sec);
+    if (!block) continue;
+    try {
+      const parsed = yaml.load(block, { schema: ESP_HOME_SCHEMA });
+      walk(parsed);
+    } catch { /* ignore */ }
+  }
+  return bindings;
+};
+
 /**
  * Attempt to parse a full ESPHome YAML file.
  * Extracts only the `lvgl:` section for visual editing; everything else is kept
@@ -1499,6 +1556,7 @@ export const parseFullESPHomeFile = (raw: string): ESPHomeImportResult => {
   const colorMap = extractTopLevelColors(resolvedRaw);
   const imageMap = extractTopLevelImages(resolvedRaw);
   const detectedDisplaySize = detectDisplaySizeFromYaml(resolvedRaw);
+  const runtimePreview = extractRuntimePreviewBindings(resolvedRaw);
   const { lvglYaml } = extractLvglSection(resolvedRaw);
 
   let lvglConfig: LVGLConfig = { pages: [{ id: 'main_page', widgets: [] }] };
@@ -1512,6 +1570,9 @@ export const parseFullESPHomeFile = (raw: string): ESPHomeImportResult => {
       }
       if (Object.keys(imageMap).length > 0) {
         lvglConfig = { ...lvglConfig, images: imageMap };
+      }
+      if (Object.keys(runtimePreview).length > 0) {
+        lvglConfig = { ...lvglConfig, runtimePreview };
       }
     } catch (e) {
       console.warn('Could not parse extracted lvgl section:', e);

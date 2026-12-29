@@ -6,7 +6,7 @@ import { getFontRegistry, ensureGlyphFontsForText } from '../utils/fontRegistry'
 import { measurePreviewText, resolvePreviewFont } from '../utils/textMetrics';
 import { normalizeStyleNames } from '../utils/yamlConverter';
 import { LayoutMode, parseLayoutInfo, computeGridCellCss, resolveDimPx } from '../utils/lvglLayout';
-import { resolveImageUrl, isWidgetInitiallyChecked, computeArcGeometry } from '../emulator/lvglEmulator';
+import { resolveImageUrl, isWidgetInitiallyChecked, computeArcGeometry, resolveRuntimePreviewText, resolveRuntimePreviewValue } from '../emulator/lvglEmulator';
 
 interface CanvasWidgetProps {
   widget: Widget;
@@ -292,7 +292,8 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
 
     switch (targetWidget.type) {
       case 'label': {
-        const metrics = measureTextBlockForWidget(targetWidget, targetWidget.text || '', targetStyles.text_font || targetWidget.text_font, { x: 8, y: 2 });
+        const effTxt = targetWidget.text || resolveRuntimePreviewText(targetWidget.id, config) || '';
+        const metrics = measureTextBlockForWidget(targetWidget, effTxt, targetWidget.text_font || targetStyles.text_font || defaultTextFont, { x: 0, y: 0 });
         return {
           width: explicitWidth ?? measuredWidth ?? metrics.width,
           height: explicitHeight ?? measuredHeight ?? metrics.height,
@@ -400,18 +401,23 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
     }
   };
 
-  const renderMeterPreview = (dialBg: string, dialBorderColor: string, dialBorderWidth: number, dialTextColor: string) => {
+  const renderMeterPreview = (dialBg: string, dialBorderColor: string, dialBorderWidth: number, dialTextColor: string, fontFamily: string, fontSizePx: number) => {
     const meter = widget as any;
     const scales = Array.isArray(meter.scales) ? meter.scales : [];
+    const autoSz = getAutoWidgetSize();
+    const meterW = Math.max(40, resolveDimPx(autoSz.width, boundsWidth, 180));
+    const meterH = Math.max(40, resolveDimPx(autoSz.height, boundsHeight, 180));
+    const cx = meterW / 2;
+    const cy = meterH / 2;
+    const dialR = Math.max(8, Math.min(meterW, meterH) / 2 - 1);
     const labelColor = dialTextColor;
     let hasCenterNeedle = false;
 
     const polar = (angleDeg: number, radius: number) => {
-      // LVGL convention: 0 deg = 3 o'clock, increasing clockwise (matches SVG +x right, +y down)
       const angle = (angleDeg * Math.PI) / 180;
       return {
-        x: 50 + Math.cos(angle) * radius,
-        y: 50 + Math.sin(angle) * radius,
+        x: cx + Math.cos(angle) * radius,
+        y: cy + Math.sin(angle) * radius,
       };
     };
 
@@ -445,26 +451,57 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
       return from + ((to - from) * tickIndex) / (tickCount - 1);
     };
 
-    const renderScale = (scale: any, scaleIndex: number) => {
+    const arcParts: React.ReactNode[] = [];
+    const tickParts: React.ReactNode[] = [];
+    const needleParts: React.ReactNode[] = [];
+
+    const pushArcPath = (key: string, startAngle: number, endAngle: number, radius: number, color: string, width: number) => {
+      const span = Math.abs(endAngle - startAngle);
+      if (span >= 359.5) {
+        arcParts.push(
+          <circle key={key} cx={cx} cy={cy} r={radius} stroke={color} strokeWidth={width} fill="none" />
+        );
+      } else {
+        const a0 = Math.min(startAngle, endAngle);
+        const a1 = Math.max(startAngle, endAngle);
+        const start = polar(a0, radius);
+        const end = polar(a1, radius);
+        const delta = ((a1 - a0) % 360 + 360) % 360;
+        const largeArc = delta > 180 ? 1 : 0;
+        arcParts.push(
+          <path
+            key={key}
+            d={`M ${start.x} ${start.y} A ${radius} ${radius} 0 ${largeArc} 1 ${end.x} ${end.y}`}
+            stroke={color}
+            strokeWidth={width}
+            fill="none"
+            strokeLinecap="butt"
+          />
+        );
+      }
+    };
+
+    scales.forEach((scale: any, scaleIndex: number) => {
       const ticks = scale?.ticks;
       const tickCount = Number(ticks?.count ?? 0);
       const majorStride = Math.max(1, Number(ticks?.major?.stride ?? 1));
-      const minorLength = Number(ticks?.length ?? 5);
-      const majorLength = Number(ticks?.major?.length ?? Math.max(minorLength + 4, 9));
+      const tickRadOffset = parseMeterLen(ticks?.radial_offset, 0, dialR);
+      const minorLength = Number(ticks?.length ?? 6);
+      const majorLength = Number(ticks?.major?.length ?? Math.max(minorLength + 4, 10));
       const minorWidth = Number(ticks?.width ?? 1);
       const majorWidth = Number(ticks?.major?.width ?? Math.max(minorWidth, 2));
       const minorColor = parseHexColor(ticks?.color || '#9da3aa', config.colors);
       const majorColor = parseHexColor(ticks?.major?.color || minorColor, config.colors);
       const labelGap = Number(ticks?.major?.label_gap ?? 12);
-      const parts: React.ReactNode[] = [];
 
       if (tickCount > 0) {
         for (let index = 0; index < tickCount; index += 1) {
           const isMajor = Boolean(ticks?.major) && index % majorStride === 0;
           const angle = getAngle(scale, getValueAtTick(scale, index, tickCount));
-          const outer = polar(angle, 44);
-          const inner = polar(angle, 44 - (isMajor ? majorLength : minorLength));
-          parts.push(
+          const outerR = Math.max(2, dialR - 1 - tickRadOffset);
+          const outer = polar(angle, outerR);
+          const inner = polar(angle, Math.max(0, outerR - (isMajor ? majorLength : minorLength)));
+          tickParts.push(
             <line
               key={`tick-${scaleIndex}-${index}`}
               x1={inner.x}
@@ -473,24 +510,27 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
               y2={outer.y}
               stroke={isMajor ? majorColor : minorColor}
               strokeWidth={isMajor ? majorWidth : minorWidth}
-              strokeLinecap="round"
+              strokeLinecap="butt"
             />
           );
 
           if (isMajor && ticks?.major?.label_gap !== undefined) {
-            const labelPoint = polar(angle, Math.max(6, 44 - majorLength - labelGap * 0.6));
+            const angleRange = Number(scale?.angle_range ?? 360);
+            if (angleRange >= 359 && index === tickCount - 1) continue;
+            const labelPoint = polar(angle, Math.max(6, outerR - majorLength - labelGap));
             const labelValue = getValueAtTick(scale, index, tickCount);
             const labelText = Number.isInteger(labelValue) ? `${labelValue}` : labelValue.toFixed(1);
-            parts.push(
+            tickParts.push(
               <text
                 key={`label-${scaleIndex}-${index}`}
                 x={labelPoint.x}
                 y={labelPoint.y}
                 fill={labelColor}
-                fontSize="7.5"
-                fontWeight="500"
+                fontFamily={fontFamily}
+                fontSize={Math.max(8, fontSizePx)}
+                fontWeight="400"
                 textAnchor="middle"
-                dominantBaseline="middle"
+                dominantBaseline="central"
               >
                 {labelText}
               </text>
@@ -499,78 +539,55 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
         }
       }
 
-      const pushArcPath = (key: string, startAngle: number, endAngle: number, radius: number, color: string, width: number) => {
-        const span = Math.abs(endAngle - startAngle);
-        if (span >= 359.5) {
-          parts.push(
-            <circle key={key} cx={50} cy={50} r={radius} stroke={color} strokeWidth={width} fill="none" />
-          );
-        } else {
-          const a0 = Math.min(startAngle, endAngle);
-          const a1 = Math.max(startAngle, endAngle);
-          const start = polar(a0, radius);
-          const end = polar(a1, radius);
-          const delta = ((a1 - a0) % 360 + 360) % 360;
-          const largeArc = delta > 180 ? 1 : 0;
-          parts.push(
-            <path
-              key={key}
-              d={`M ${start.x} ${start.y} A ${radius} ${radius} 0 ${largeArc} 1 ${end.x} ${end.y}`}
-              stroke={color}
-              strokeWidth={width}
-              fill="none"
-              strokeLinecap="butt"
-            />
-          );
-        }
-      };
-
       (scale?.indicators || []).forEach((indicator: any, indicatorIndex: number) => {
         if (indicator?.arc) {
           const arc = indicator.arc;
+          const aw = Number(arc.width) || 4;
           const startAngle = getAngle(scale, Number(arc.start_value ?? scale?.range_from ?? 0));
           const endAngle = getAngle(scale, Number(arc.end_value ?? arc.value ?? scale?.range_to ?? 100));
-          const radius = Math.max(18, 41 + Number(arc.r_mod ?? 0) * 0.5);
+          const radius = Math.max(6, dialR - aw / 2 - 1 + Number(arc.r_mod ?? 0));
           pushArcPath(
             `arc-indicator-${scaleIndex}-${indicatorIndex}`,
             startAngle,
             endAngle,
             radius,
             parseHexColor(arc.color || '#2f95e9', config.colors),
-            Number(arc.width) || 4
+            aw
           );
         }
 
         if (indicator?.tick_style) {
           const ts = indicator.tick_style;
+          const aw = Number(ts.width) || 6;
           const startAngle = getAngle(scale, Number(ts.start_value ?? scale?.range_from ?? 0));
           const endAngle = getAngle(scale, Number(ts.end_value ?? scale?.range_to ?? 100));
           const cStart = parseHexColor(ts.color_start || '#2f95e9', config.colors);
           const cEnd = parseHexColor(ts.color_end || cStart, config.colors);
           const midAngle = (startAngle + endAngle) / 2;
-          pushArcPath(`ts-a-${scaleIndex}-${indicatorIndex}`, startAngle, midAngle, 41, cStart, Number(ts.width) || 5);
-          pushArcPath(`ts-b-${scaleIndex}-${indicatorIndex}`, midAngle, endAngle, 41, cEnd, Number(ts.width) || 5);
+          const rad = Math.max(6, dialR - aw / 2 - 1);
+          pushArcPath(`ts-a-${scaleIndex}-${indicatorIndex}`, startAngle, midAngle, rad, cStart, aw);
+          pushArcPath(`ts-b-${scaleIndex}-${indicatorIndex}`, midAngle, endAngle, rad, cEnd, aw);
         }
 
         if (indicator?.line) {
           const line = indicator.line;
-          const angle = getAngle(scale, Number(line.value ?? 0));
-          const dialR = 44;
+          const rtVal = resolveRuntimePreviewValue(line.id, config);
+          const val = rtVal !== undefined ? rtVal : Number(line.value ?? 0);
+          const angle = getAngle(scale, val);
           let outerR: number;
           let innerR: number;
           if (line.radial_offset !== undefined || line.length !== undefined) {
-            const radOff = parseMeterLen(line.radial_offset, 0, dialR);
-            const len = parseMeterLen(line.length, dialR * 0.8, dialR);
-            outerR = dialR - radOff;
-            innerR = outerR - len;
+            innerR = Math.max(0, parseMeterLen(line.radial_offset, 0, dialR));
+            const len = parseMeterLen(line.length, dialR * 0.85, dialR);
+            outerR = innerR + len;
           } else {
-            outerR = Math.max(8, dialR + Number(line.r_mod ?? -6) * 0.5);
             innerR = 0;
+            outerR = Math.max(6, dialR + Number(line.r_mod ?? -10));
           }
           if (innerR <= 4) hasCenterNeedle = true;
           const startPt = polar(angle, innerR);
           const endPt = polar(angle, outerR);
-          parts.push(
+          needleParts.push(
             <line
               key={`line-indicator-${scaleIndex}-${indicatorIndex}`}
               x1={startPt.x}
@@ -578,20 +595,15 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
               x2={endPt.x}
               y2={endPt.y}
               stroke={parseHexColor(line.color || '#000000', config.colors)}
-              strokeWidth={Number(line.width) || 2}
-              strokeLinecap={line.rounded === false ? 'butt' : 'round'}
+              strokeWidth={Number(line.width) || 3}
+              strokeLinecap={line.rounded === true ? 'round' : 'butt'}
             />
           );
         }
       });
+    });
 
-      return parts;
-    };
-
-    const renderedScales = scales.map((scale: any, scaleIndex: number) => (
-      <g key={`scale-${scaleIndex}`}>{renderScale(scale, scaleIndex)}</g>
-    ));
-
+    const pivotR = Math.max(5, Math.min(8, dialR * 0.072));
     return (
       <div ref={contentRef} style={{
         width: '100%',
@@ -603,22 +615,24 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
         overflow: 'visible',
         boxSizing: 'border-box'
       }}>
-        <svg viewBox="0 0 100 100" style={{ width: '100%', height: '100%', overflow: 'visible' }}>
+        <svg viewBox={`0 0 ${meterW} ${meterH}`} style={{ width: '100%', height: '100%', overflow: 'visible' }}>
           {dialBg !== 'transparent' && (
             <circle
-              cx="50"
-              cy="50"
-              r="47"
+              cx={cx}
+              cy={cy}
+              r={dialR}
               fill={dialBg}
               stroke={dialBorderWidth > 0 ? dialBorderColor : 'none'}
-              strokeWidth={dialBorderWidth > 0 ? Math.max(1, dialBorderWidth * 0.7) : 0}
+              strokeWidth={dialBorderWidth > 0 ? dialBorderWidth : 0}
             />
           )}
           {dialBg === 'transparent' && dialBorderWidth > 0 && (
-            <circle cx="50" cy="50" r="47" fill="none" stroke={dialBorderColor} strokeWidth={Math.max(1, dialBorderWidth * 0.7)} />
+            <circle cx={cx} cy={cy} r={dialR} fill="none" stroke={dialBorderColor} strokeWidth={dialBorderWidth} />
           )}
-          {renderedScales}
-          {hasCenterNeedle && <circle cx="50" cy="50" r="3" fill="#2d2d2d" />}
+          {arcParts}
+          {tickParts}
+          {needleParts}
+          {hasCenterNeedle && <circle cx={cx} cy={cy} r={pivotR} fill={dialTextColor || '#1c1c1c'} />}
         </svg>
       </div>
     );
@@ -632,7 +646,8 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
     const measuredHeight = (widget as any)._measuredHeight;
 
     if (widget.type === 'label') {
-      const measured = measureTextBlock(widget.text || '', widget.text_font || appliedStyles.text_font || defaultTextFont, { x: 0, y: 0 });
+      const effTxt = widget.text || resolveRuntimePreviewText(widget.id, config) || '';
+      const measured = measureTextBlock(effTxt, widget.text_font || appliedStyles.text_font || defaultTextFont, { x: 0, y: 0 });
       return {
         width: hasExplicitWidth ? widget.width : (measuredWidth ?? measured.width),
         height: hasExplicitHeight ? widget.height : (measuredHeight ?? measured.height),
@@ -1003,7 +1018,7 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
 
     switch (widget.type) {
       case 'label': {
-        const labelText = widget.text || '';
+        const labelText = widget.text || resolveRuntimePreviewText(widget.id, config) || '';
         ensureGlyphFontsForText(labelText);
         const labelMetrics = measureTextBlock(labelText, effectiveTextFont, { x: 0, y: 0 });
         const { fontSize, fontFamily: labelFontFamily, fontWeight, fontStyle, lineHeight, letterSpace } = labelMetrics;
@@ -1022,12 +1037,16 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
         const styleApplied = new Set<string>((widget as any)._styleApplied || []);
         const hasExplicitW = Boolean((widget as any)._explicitWidth || (typeof widget.width === 'string' && widget.width !== 'SIZE_CONTENT' && !styleApplied.has('width')));
         const hasExplicitH = Boolean((widget as any)._explicitHeight || (typeof widget.height === 'string' && widget.height !== 'SIZE_CONTENT' && !styleApplied.has('height')));
-        const hasLabelBg = effectiveBgColor !== undefined && bgAlpha > 0;
+        const hasLabelBg = (effectiveBgColor !== undefined || effectiveBgOpa !== undefined) && bgAlpha > 0;
+        const labelBgStr = effectiveBgColor !== undefined
+          ? bgColorStr
+          : (hasLabelBg ? colorWithAlpha(defaultBoxBg, bgAlpha, config.colors) : 'transparent');
+        const labelBgFinal = effectiveBgGradColor !== undefined && hasLabelBg ? backgroundStyle : labelBgStr;
         const isSingleLineClip = longMode === 'DOT' || longMode === 'CLIP' || longMode.startsWith('SCROLL');
         return (
           <div ref={contentRef} style={{
-            backgroundColor: hasLabelBg ? bgColorStr : 'transparent',
-            background: hasLabelBg ? backgroundStyle : 'transparent',
+            backgroundColor: labelBgStr,
+            background: labelBgFinal,
             borderRadius: (hasLabelBg || effectiveBorderWidth) ? radiusCss : undefined,
             border: effectiveBorderWidth ? `${effectiveBorderWidth}px solid ${borderColorStr}` : 'none',
             boxShadow: boxShadowCss,
@@ -1464,7 +1483,8 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
           : (effectiveBgColor !== undefined ? bgColorStr : (isDark ? '#181c22' : '#ffffff'));
         const meterBorderW = effectiveBorderWidth !== undefined ? Number(effectiveBorderWidth) : (meterBg === 'transparent' ? 0 : 1);
         const meterBorderC = effectiveBorderColor !== undefined ? borderColorStr : defaultBorderCol;
-        return renderMeterPreview(meterBg, meterBorderC, meterBorderW, textColorStr);
+        const mFontPx = parseFloat(resolvedFont.fontSize) || 14;
+        return renderMeterPreview(meterBg, meterBorderC, meterBorderW, textColorStr, resolvedFont.fontFamily, mFontPx);
       }
 
       case 'line': {
@@ -2109,8 +2129,9 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
     let left = ox;
     let top = oy;
 
-    if (widget.align) {
-      const align = widget.align.toUpperCase();
+    const effectiveAlign = widget.align || appliedStyles.align;
+    if (effectiveAlign) {
+      const align = String(effectiveAlign).toUpperCase();
       
       // Horizontal alignment
       if (align.includes('LEFT') && !align.includes('OUT_')) {

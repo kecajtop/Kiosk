@@ -411,6 +411,11 @@ export interface LVGLConfig {
   images?: Record<string, string>;
   /** Resolved ESPHome top-level `substitutions:` map (for previewing ${var} placeholders) */
   substitutions?: Record<string, string>;
+  /** Transient runtime preview bindings extracted from `script:`/`time:` (never exported to YAML) */
+  runtimePreview?: Record<string, {
+    kind: 'minute' | 'hour12_min' | 'hour24' | 'second' | 'day_name' | 'date_mon_day' | 'time_hm' | 'time_hms' | 'static_text';
+    text?: string;
+  }>;
 }
 
 // Widget configuration for the palette

@@ -30,6 +30,11 @@ export function ensureMontserratLoaded(): void {
   injectLink('https://fonts.googleapis.com/css2?family=Montserrat:wght@300;400;500;600;700&display=swap');
 }
 
+/** Lazily load authentic 8x8 bitmap pixel font for LVGL built-in `unscii_8` / `unscii_16` */
+export function ensureUnsciiLoaded(): void {
+  injectLink('https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap');
+}
+
 /** Lazily load Material Design Icons webfont when U+F0000–U+FFFFF glyphs appear */
 export function ensureMdiLoaded(): void {
   injectLink('https://cdn.jsdelivr.net/npm/@mdi/font@7.4.47/css/materialdesignicons.min.css');

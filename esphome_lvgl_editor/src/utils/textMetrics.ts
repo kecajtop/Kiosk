@@ -3,6 +3,7 @@ import {
   resolveFontFileString,
   parseFontStyleFromSpec,
   ensureMontserratLoaded,
+  ensureUnsciiLoaded,
   ensureGlyphFontsForText,
   getFontRegistry,
 } from './fontRegistry';
@@ -111,7 +112,8 @@ export const resolvePreviewFont = (fontId: string | undefined, fonts?: FontDefin
   if (fontId) {
     const lower = fontId.trim().toLowerCase();
     if (lower.startsWith('unscii')) {
-      family = "'Courier New', monospace";
+      ensureUnsciiLoaded();
+      family = "'Press Start 2P', 'Courier New', monospace";
     } else if (lower.startsWith('montserrat') || !lower) {
       ensureMontserratLoaded();
       family = DEFAULT_LVGL_FAMILY;

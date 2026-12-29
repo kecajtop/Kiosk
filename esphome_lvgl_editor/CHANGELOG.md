@@ -1,3 +1,19 @@
+## 1.12.0
+Wierne odwzorowanie zegara analogowego i widgetu **`meter`** z dokumentacji ESPHome (porównane 1:1 ze zrzutem z urządzenia):
+
+- **Naprawa geometrii wskazówek `meter` (`radial_offset` i `length`):**
+  - Zgodnie ze specyfikacją ESPHome LVGL, `radial_offset` to odległość od **środka tarczy na zewnątrz** (domyślnie `0`), a wskazówka biegnie od `innerR = radial_offset` do `outerR = radial_offset + length` (wcześniej wskazówki z `length: 70%` / `96%` były rysowane odwrotnie od brzegu tarczy, odrywały się od środka i traciły środkową kropkę osi!).
+  - Poprawka zastosowana we wszystkich 3 silnikach: **Emulatorze Canvas 2D**, **edytorze wizualnym (CanvasWidget)** oraz **WASM LVGL v9** (`lvglPreviewSerializer.ts`).
+- **Prawdziwa kolejność warstw, prostokątne podziałki i oś `meter`:**
+  - 4-przebiegowe rysowanie zgodne z `lv_meter`: najpierw łuki tła wszystkich skal, potem podziałki (`lineCap: 'butt'` — ostre prostokątne kreski jak w LVGL) i etykiety liczbowe wszystkich skal, następnie wszystkie wskazówki (`lineCap: 'butt'` domyślnie, `'round'` tylko przy `rounded: true`) **NA WIERZCHU** podziałek/cyfr, a na końcu pełna kropka osi w środku.
+  - Edytor wizualny (`CanvasWidget`) przelicza teraz `meter` w prawdziwych pikselach 1:1 (`viewBox="0 0 width height"`) zamiast w sztucznym `0..100`, co wcześniej ponad dwukrotnie pogrubiało podziałki i rozwalało odstępy etykiet (`label_gap`).
+- **Czcionka pikselowa `unscii_8` / `unscii_16` i półprzezroczyste tło `label` (`bg_opa` bez `bg_color`):**
+  - Wbudowane czcionki `unscii_*` ładują teraz prawdziwy pikselowy font bitmapowy (`Press Start 2P`) zamiast cienkiego Courier New.
+  - Etykiety z `bg_opa: 60%` (bez jawnego `bg_color`, np. `date_style` pod `MON` / `APR 22`) rysują teraz półprzezroczyste tło za tekstem zgodnie z LVGL.
+- **Podgląd na żywo skryptów zegara (`script:` / `time:` → `lvgl.indicator.update` / `lvgl.label.update`):**
+  - Przy imporcie pełnego pliku ESPHome z `script:`/`time:` edytor automatycznie rozpoznaje dynamiczne aktualizacje wskazówek (`minute_hand`, `hour_hand`, `second_hand`) i etykiet daty/dnia (`day_label`, `date_label`) i pokazuje aktualny czas na żywo (bez modyfikowania eksportowanego YAML-a!).
+  - Dodano oficjalny przykład **„Zegar analogowy (meter + script)”** do menu przykładów Emulatora.
+
 ## 1.11.0
 Duży skok wierności odwzorowania LVGL — zarówno w **Emulatorze ekranu (Canvas 2D)**, w **edytorze wizualnym (Canvas)**, jak i w trybie **WASM LVGL v9**:
 

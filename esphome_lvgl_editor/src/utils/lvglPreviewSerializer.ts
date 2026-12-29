@@ -10,7 +10,7 @@ import { getFontRegistry } from './fontRegistry';
 import { parseHexColor, parseOpacity } from './colorUtils';
 import { normalizeStyleNames } from './yamlConverter';
 import { parseLayoutInfo, resolveDimPx } from './lvglLayout';
-import { isWidgetInitiallyChecked } from '../emulator/lvglEmulator';
+import { isWidgetInitiallyChecked, resolveRuntimePreviewText, resolveRuntimePreviewValue } from '../emulator/lvglEmulator';
 
 const SUPPORTED_FONT_SIZES = [12, 14, 16, 20, 24, 28, 32, 36, 40, 48];
 
@@ -393,7 +393,7 @@ function serializeWidget(
 
   switch (widget.type) {
     case 'label':
-      node.text = w.text || '';
+      node.text = w.text || resolveRuntimePreviewText(w.id, config) || '';
       break;
     case 'button': {
       const child = w.widgets?.[0];
@@ -478,22 +478,44 @@ function serializeWidget(
           }
         }
         const indicators = Array.isArray(scale.indicators) ? scale.indicators : [];
+        const dialR = Math.max(8, Math.min(node.width ?? 180, node.height ?? 180) / 2);
+        const toPx = (v: unknown, fb: number): number => {
+          if (typeof v === 'number' && Number.isFinite(v)) return v;
+          if (typeof v === 'string') {
+            const st = v.trim();
+            if (st.endsWith('%')) {
+              const p = parseFloat(st.slice(0, -1));
+              if (Number.isFinite(p)) return (dialR * p) / 100;
+            }
+            const parsed = parseFloat(st);
+            if (Number.isFinite(parsed)) return parsed;
+          }
+          return fb;
+        };
         const needles = indicators
           .filter((i: any) => i && i.line)
           .map((i: any) => {
             const line = i.line;
+            const rtVal = resolveRuntimePreviewValue(line.id, config);
             const n: any = {
               width: numOr(line.width, 3),
               color: toHex(line.color, colorMap) ?? '#000000',
-              value: numOr(line.value, (s.range_from + s.range_to) / 2),
-              rounded: line.rounded !== false,
+              value: rtVal !== undefined ? rtVal : numOr(line.value, (s.range_from + s.range_to) / 2),
+              rounded: line.rounded === true,
             };
             const radialOffset = passThroughLenOrPct(line.radial_offset);
             const length = passThroughLenOrPct(line.length);
-            if (radialOffset !== undefined) n.radial_offset = radialOffset;
-            if (length !== undefined) n.length = length;
-            if (line.r_mod !== undefined) n.r_mod = numOr(line.r_mod, -10);
-            if (n.radial_offset === undefined && n.length === undefined && n.r_mod === undefined) {
+            if (radialOffset !== undefined || length !== undefined) {
+              // Translate ESPHome center-outward (innerR=radial_offset, outerR=innerR+length)
+              // into interpreter.c's edge-inward (outer_r = dialR - radial_offset, inner_r = outer_r - length)
+              const innerPx = Math.max(0, toPx(radialOffset, 0));
+              const lenPx = toPx(length, dialR * 0.85);
+              const outerPx = innerPx + lenPx;
+              n.radial_offset = Math.round((dialR - outerPx) * 10) / 10;
+              n.length = Math.round(lenPx * 10) / 10;
+            } else if (line.r_mod !== undefined) {
+              n.r_mod = numOr(line.r_mod, -10);
+            } else {
               n.r_mod = -10;
             }
             return n;

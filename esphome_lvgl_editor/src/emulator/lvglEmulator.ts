@@ -142,6 +142,39 @@ export function isWidgetInitiallyChecked(w: any): boolean {
   return false;
 }
 
+const SHORT_DAYS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
+const SHORT_MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+
+export function resolveRuntimePreviewValue(id: string | undefined, config: LVGLConfig): number | undefined {
+  if (!id || !config.runtimePreview) return undefined;
+  const b = config.runtimePreview[id];
+  if (!b) return undefined;
+  const now = new Date();
+  switch (b.kind) {
+    case 'minute': return now.getMinutes();
+    case 'hour12_min': return (now.getHours() % 12) * 60 + now.getMinutes();
+    case 'hour24': return now.getHours();
+    case 'second': return now.getSeconds();
+    default: return undefined;
+  }
+}
+
+export function resolveRuntimePreviewText(id: string | undefined, config: LVGLConfig): string | undefined {
+  if (!id || !config.runtimePreview) return undefined;
+  const b = config.runtimePreview[id];
+  if (!b) return undefined;
+  const now = new Date();
+  const pad2 = (n: number) => String(n).padStart(2, '0');
+  switch (b.kind) {
+    case 'day_name': return SHORT_DAYS[now.getDay()];
+    case 'date_mon_day': return `${SHORT_MONTHS[now.getMonth()]} ${String(now.getDate()).padStart(2, ' ')}`;
+    case 'time_hm': return `${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
+    case 'time_hms': return `${pad2(now.getHours())}:${pad2(now.getMinutes())}:${pad2(now.getSeconds())}`;
+    case 'static_text': return b.text;
+    default: return undefined;
+  }
+}
+
 export interface ArcGeometry {
   cx: number;
   cy: number;
@@ -524,13 +557,13 @@ function intrinsicSize(
   switch (widget.type) {
     case 'label': {
       const fontId = w.text_font || styles.text_font || inherited?.fontId;
-      const rawText = String(w.text ?? '');
-      const font = resolveCanvasFont(fontId, env, rawText);
+      const previewTxt = (w.text !== undefined && w.text !== '') ? String(w.text) : (resolveRuntimePreviewText(w.id, env.config) ?? '');
+      const font = resolveCanvasFont(fontId, env, previewTxt);
       const letterSpace = numOr(w.text_letter_space ?? styles.text_letter_space ?? inherited?.letterSpace, 0);
       const lineSpace = numOr(w.text_line_space ?? styles.text_line_space ?? inherited?.lineSpace, 0);
       env.ctx.save();
       env.ctx.font = font.cssFont;
-      const cleanText = (w.recolor || styles.recolor) ? rawText.replace(/#[0-9a-fA-F]{6}\s+([^#]*)#/g, '$1') : rawText;
+      const cleanText = (w.recolor || styles.recolor) ? previewTxt.replace(/#[0-9a-fA-F]{6}\s+([^#]*)#/g, '$1') : previewTxt;
       const wrapMax = explicitW >= 0 ? Math.max(8, explicitW - padL - padR - borderW * 2) : null;
       const lines = wrapTextLines(env.ctx, cleanText || ' ', wrapMax, letterSpace);
       const maxLineW = lines.reduce((m, ln) => Math.max(m, measureRunWidth(env.ctx, ln, letterSpace)), 0);
@@ -736,7 +769,7 @@ function intrinsicSize(
   };
 }
 
-function alignRect(parent: Rect, w: number, h: number, widget: Widget): Rect {
+function alignRect(parent: Rect, w: number, h: number, widget: Widget, fallbackAlign?: string): Rect {
   if (widget.type === 'line') {
     return { x: parent.x, y: parent.y, w: parent.w, h: parent.h };
   }
@@ -745,8 +778,9 @@ function alignRect(parent: Rect, w: number, h: number, widget: Widget): Rect {
   let left = ox;
   let top = oy;
 
-  if (widget.align) {
-    const a = widget.align.toUpperCase();
+  const rawAlign = widget.align || fallbackAlign;
+  if (rawAlign) {
+    const a = rawAlign.toUpperCase();
     // Horizontal
     if (a.includes('OUT_LEFT')) {
       left = -w + ox;
@@ -1055,7 +1089,8 @@ function layoutAndDrawChildren(
   // Standard absolute / aligned children
   for (const { child, idx } of visible) {
     const sz = intrinsicSize(child, innerRect.w, innerRect.h, env, inherited);
-    const r = alignRect(innerRect, sz.w, sz.h, child);
+    const cStyles = getMergedStyles(child, env.config);
+    const r = alignRect(innerRect, sz.w, sz.h, child, cStyles.align);
     drawWidget(child, r, `${pathPrefix}.${idx}`, env, inherited);
   }
 }
@@ -1174,7 +1209,7 @@ function drawMeterWidget(widget: Widget, rect: Rect, styles: any, env: DrawEnv, 
   const scales = Array.isArray(meter.scales) ? meter.scales : [];
   const cx = rect.x + rect.w / 2;
   const cy = rect.y + rect.h / 2;
-  const dialR = Math.max(8, Math.min(rect.w, rect.h) / 2 - 2);
+  const dialR = Math.max(8, Math.min(rect.w, rect.h) / 2 - 1);
   let hasCenterNeedle = false;
 
   // Dial background (only if non-transparent)
@@ -1201,7 +1236,7 @@ function drawMeterWidget(widget: Widget, rect: Rect, styles: any, env: DrawEnv, 
   }
 
   const font = resolveCanvasFont(meter.text_font || styles.text_font, env);
-  const labelFontSize = Math.max(8, Math.min(font.sizePx, Math.round(dialR * 0.19)));
+  const labelFontSize = Math.max(8, font.sizePx);
 
   const angleFor = (scale: any, value: number): number => {
     const from = numOr(scale?.range_from, 0);
@@ -1212,12 +1247,11 @@ function drawMeterWidget(widget: Widget, rect: Rect, styles: any, env: DrawEnv, 
     return rot + ((value - from) / (to - from)) * range;
   };
 
+  // Pass 1: Arc background sections & smooth tick_style gradients (all scales)
   for (const scale of scales) {
     const from = numOr(scale?.range_from, 0);
     const to = numOr(scale?.range_to, 100);
     const indicators = Array.isArray(scale?.indicators) ? scale.indicators : [];
-
-    // 1. Arc background sections & smooth tick_style gradients
     for (const ind of indicators) {
       if (ind?.arc) {
         const arc = ind.arc;
@@ -1225,7 +1259,7 @@ function drawMeterWidget(widget: Widget, rect: Rect, styles: any, env: DrawEnv, 
         const a1 = angleFor(scale, numOr(arc.end_value ?? arc.value, to));
         const aw = Math.max(1, numOr(arc.width, 4));
         const rMod = numOr(arc.r_mod, 0);
-        const rad = Math.max(4, dialR - aw / 2 - 2 + rMod);
+        const rad = Math.max(4, dialR - aw / 2 - 1 + rMod);
         const startRad = (Math.min(a0, a1) * Math.PI) / 180;
         const endRad = (Math.max(a0, a1) * Math.PI) / 180;
         ctx.save();
@@ -1244,7 +1278,7 @@ function drawMeterWidget(widget: Widget, rect: Rect, styles: any, env: DrawEnv, 
         const cStart = parseHexColor(ts.color_start || '#2f95e9', env.config.colors);
         const cEnd = parseHexColor(ts.color_end || cStart, env.config.colors);
         const aw = Math.max(2, numOr(ts.width, 6));
-        const rad = Math.max(4, dialR - aw / 2 - 2);
+        const rad = Math.max(4, dialR - aw / 2 - 1);
         const steps = 28;
         ctx.save();
         ctx.lineWidth = aw;
@@ -1262,92 +1296,101 @@ function drawMeterWidget(widget: Widget, rect: Rect, styles: any, env: DrawEnv, 
         ctx.restore();
       }
     }
+  }
 
-    // 2. Minor & major ticks + numeric labels
+  // Pass 2: Minor & major ticks + numeric labels (all scales, drawn under needles like LVGL)
+  for (const scale of scales) {
+    const from = numOr(scale?.range_from, 0);
+    const to = numOr(scale?.range_to, 100);
+    const indicators = Array.isArray(scale?.indicators) ? scale.indicators : [];
     const ticks = scale?.ticks;
     const tickCount = numOr(ticks?.count, 0);
-    if (tickCount > 0) {
-      const majorStride = Math.max(1, numOr(ticks?.major?.stride, 1));
-      const tickRadOffset = parseMeterLen(ticks?.radial_offset, 0, dialR);
-      const minorLen = numOr(ticks?.length, 6);
-      const majorLen = numOr(ticks?.major?.length, Math.max(minorLen + 4, 10));
-      const minorW = numOr(ticks?.width, 1);
-      const majorW = numOr(ticks?.major?.width, Math.max(minorW, 2));
-      const minorColor = parseHexColor(ticks?.color || (env.isDark ? '#88929e' : '#6c757d'), env.config.colors);
-      const majorColor = parseHexColor(ticks?.major?.color || minorColor, env.config.colors);
-      const hasLabels = Boolean(ticks?.major && (ticks.major.label_gap !== undefined || ticks.major.stride !== undefined));
-      const labelGap = numOr(ticks?.major?.label_gap, 12);
+    if (tickCount <= 0) continue;
 
-      // Check tick_style color overrides per tick value
-      const tickStyleInds = indicators.filter((i: any) => i && i.tick_style).map((i: any) => i.tick_style);
+    const majorStride = Math.max(1, numOr(ticks?.major?.stride, 1));
+    const tickRadOffset = parseMeterLen(ticks?.radial_offset, 0, dialR);
+    const minorLen = numOr(ticks?.length, 6);
+    const majorLen = numOr(ticks?.major?.length, Math.max(minorLen + 4, 10));
+    const minorW = numOr(ticks?.width, 1);
+    const majorW = numOr(ticks?.major?.width, Math.max(minorW, 2));
+    const minorColor = parseHexColor(ticks?.color || (env.isDark ? '#88929e' : '#6c757d'), env.config.colors);
+    const majorColor = parseHexColor(ticks?.major?.color || minorColor, env.config.colors);
+    const hasLabels = Boolean(ticks?.major && (ticks.major.label_gap !== undefined || ticks.major.stride !== undefined));
+    const labelGap = numOr(ticks?.major?.label_gap, 12);
+    const tickStyleInds = indicators.filter((i: any) => i && i.tick_style).map((i: any) => i.tick_style);
 
-      for (let i = 0; i < tickCount; i++) {
-        const val = tickCount <= 1 ? from : from + ((to - from) * i) / (tickCount - 1);
-        const deg = angleFor(scale, val);
-        const rad = (deg * Math.PI) / 180;
-        const isMajor = Boolean(ticks?.major) && i % majorStride === 0;
-        const len = isMajor ? majorLen : minorLen;
-        const outerR = Math.max(2, dialR - 3 - tickRadOffset);
-        const innerR = Math.max(0, outerR - len);
+    for (let i = 0; i < tickCount; i++) {
+      const val = tickCount <= 1 ? from : from + ((to - from) * i) / (tickCount - 1);
+      const deg = angleFor(scale, val);
+      const rad = (deg * Math.PI) / 180;
+      const isMajor = Boolean(ticks?.major) && i % majorStride === 0;
+      const len = isMajor ? majorLen : minorLen;
+      const outerR = Math.max(2, dialR - 1 - tickRadOffset);
+      const innerR = Math.max(0, outerR - len);
 
-        let strokeColor = isMajor ? majorColor : minorColor;
-        for (const ts of tickStyleInds) {
-          const sv = numOr(ts.start_value, from);
-          const ev = numOr(ts.end_value, to);
-          const lo = Math.min(sv, ev);
-          const hi = Math.max(sv, ev);
-          if (val >= lo && val <= hi && hi > lo) {
-            const c0 = parseHexColor(ts.color_start || strokeColor, env.config.colors);
-            const c1 = parseHexColor(ts.color_end || c0, env.config.colors);
-            strokeColor = lerpHex(c0, c1, (val - sv) / (ev - sv));
-          }
-        }
-
-        ctx.save();
-        ctx.beginPath();
-        ctx.moveTo(cx + Math.cos(rad) * innerR, cy + Math.sin(rad) * innerR);
-        ctx.lineTo(cx + Math.cos(rad) * outerR, cy + Math.sin(rad) * outerR);
-        ctx.strokeStyle = strokeColor;
-        ctx.lineWidth = isMajor ? majorW : minorW;
-        ctx.lineCap = 'round';
-        ctx.stroke();
-        ctx.restore();
-
-        if (isMajor && hasLabels && ticks?.major?.label_gap !== undefined) {
-          // Avoid overlapping 360° start/end label (e.g. 0 & 12 on a full circle)
-          const angleRange = numOr(scale?.angle_range, 270);
-          if (angleRange >= 359 && i === tickCount - 1) continue;
-          const lr = Math.max(4, outerR - majorLen - labelGap);
-          const lx = cx + Math.cos(rad) * lr;
-          const ly = cy + Math.sin(rad) * lr;
-          const labelStr = Number.isInteger(val) ? String(val) : val.toFixed(1);
-          ctx.save();
-          ctx.font = `500 ${labelFontSize}px ${font.family}`;
-          ctx.fillStyle = textColor;
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(labelStr, lx, ly);
-          ctx.restore();
+      let strokeColor = isMajor ? majorColor : minorColor;
+      for (const ts of tickStyleInds) {
+        const sv = numOr(ts.start_value, from);
+        const ev = numOr(ts.end_value, to);
+        const lo = Math.min(sv, ev);
+        const hi = Math.max(sv, ev);
+        if (val >= lo && val <= hi && hi > lo) {
+          const c0 = parseHexColor(ts.color_start || strokeColor, env.config.colors);
+          const c1 = parseHexColor(ts.color_end || c0, env.config.colors);
+          strokeColor = lerpHex(c0, c1, (val - sv) / (ev - sv));
         }
       }
-    }
 
-    // 3. Line needles (supports both r_mod and radial_offset + length in px or %)
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(rad) * innerR, cy + Math.sin(rad) * innerR);
+      ctx.lineTo(cx + Math.cos(rad) * outerR, cy + Math.sin(rad) * outerR);
+      ctx.strokeStyle = strokeColor;
+      ctx.lineWidth = isMajor ? majorW : minorW;
+      ctx.lineCap = 'butt';
+      ctx.stroke();
+      ctx.restore();
+
+      if (isMajor && hasLabels && ticks?.major?.label_gap !== undefined) {
+        const angleRange = numOr(scale?.angle_range, 270);
+        if (angleRange >= 359 && i === tickCount - 1) continue;
+        const lr = Math.max(4, outerR - majorLen - labelGap);
+        const lx = cx + Math.cos(rad) * lr;
+        const ly = cy + Math.sin(rad) * lr;
+        const labelStr = Number.isInteger(val) ? String(val) : val.toFixed(1);
+        ctx.save();
+        ctx.font = `400 ${labelFontSize}px ${font.family}`;
+        ctx.fillStyle = textColor;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(labelStr, lx, ly);
+        ctx.restore();
+      }
+    }
+  }
+
+  // Pass 3: Line needles across all scales (drawn ON TOP of ticks & labels, center-outward per ESPHome spec)
+  for (const scale of scales) {
+    const from = numOr(scale?.range_from, 0);
+    const to = numOr(scale?.range_to, 100);
+    const indicators = Array.isArray(scale?.indicators) ? scale.indicators : [];
     for (const ind of indicators) {
       if (!ind?.line) continue;
       const line = ind.line;
-      const deg = angleFor(scale, numOr(line.value, (from + to) / 2));
+      const rtVal = resolveRuntimePreviewValue(line.id, env.config);
+      if (rtVal !== undefined) env.hasAnimations = true;
+      const val = rtVal !== undefined ? rtVal : numOr(line.value, (from + to) / 2);
+      const deg = angleFor(scale, val);
       const rad = (deg * Math.PI) / 180;
       let outerR: number;
       let innerR: number;
       if (line.radial_offset !== undefined || line.length !== undefined) {
-        const radOff = parseMeterLen(line.radial_offset, 0, dialR);
-        const len = parseMeterLen(line.length, dialR * 0.8, dialR);
-        outerR = dialR - radOff;
-        innerR = outerR - len;
+        innerR = Math.max(0, parseMeterLen(line.radial_offset, 0, dialR));
+        const len = parseMeterLen(line.length, dialR * 0.85, dialR);
+        outerR = innerR + len;
       } else {
-        outerR = Math.max(6, dialR + numOr(line.r_mod, -10));
         innerR = 0;
+        outerR = Math.max(6, dialR + numOr(line.r_mod, -10));
       }
       if (innerR <= 4) hasCenterNeedle = true;
       ctx.save();
@@ -1356,17 +1399,18 @@ function drawMeterWidget(widget: Widget, rect: Rect, styles: any, env: DrawEnv, 
       ctx.lineTo(cx + Math.cos(rad) * outerR, cy + Math.sin(rad) * outerR);
       ctx.strokeStyle = parseHexColor(line.color || (env.isDark ? '#ffffff' : '#111111'), env.config.colors);
       ctx.lineWidth = Math.max(1, numOr(line.width, 3));
-      ctx.lineCap = line.rounded === false ? 'butt' : 'round';
+      ctx.lineCap = line.rounded === true ? 'round' : 'butt';
       ctx.stroke();
       ctx.restore();
     }
   }
 
+  // Pass 4: Center pivot cap ON TOP of needles (matches LVGL lv_meter LV_PART_INDICATOR)
   if (hasCenterNeedle) {
     ctx.save();
     ctx.beginPath();
-    ctx.arc(cx, cy, Math.max(3, Math.min(6, dialR * 0.055)), 0, Math.PI * 2);
-    ctx.fillStyle = env.isDark ? '#e0e6ed' : '#2d2d2d';
+    ctx.arc(cx, cy, Math.max(5, Math.min(8, dialR * 0.072)), 0, Math.PI * 2);
+    ctx.fillStyle = textColor || (env.isDark ? '#e0e6ed' : '#1c1c1c');
     ctx.fill();
     ctx.restore();
   }
@@ -1561,11 +1605,16 @@ function drawWidget(
     }
 
     case 'label': {
-      const hasBg = (effectiveBgColor !== undefined && bgAlpha > 0) || Boolean(effectiveBgImg);
+      const hasBg = ((effectiveBgColor !== undefined || effectiveBgOpa !== undefined) && bgAlpha > 0) || Boolean(effectiveBgImg);
+      const labelBgColor = effectiveBgColor !== undefined
+        ? bgColor
+        : (hasBg && bgAlpha > 0 ? colorWithAlpha(defaultBoxBg, bgAlpha, colorMap) : null);
       if (hasBg || borderWidth > 0 || outline) {
-        drawBoxChrome(ctx, rect, radius, hasBg ? bgColor : null, hasBg ? bgGradColor : null, effectiveBgGradDir, borderWidth, borderColor, shadow, outline, effectiveBorderSide, effectiveBgImg);
+        drawBoxChrome(ctx, rect, radius, labelBgColor, hasBg ? bgGradColor : null, effectiveBgGradDir, borderWidth, borderColor, shadow, outline, effectiveBorderSide, effectiveBgImg);
       }
-      const rawText = String(w.text ?? '');
+      const rtText = (w.text === undefined || w.text === '') ? resolveRuntimePreviewText(w.id, env.config) : undefined;
+      if (rtText !== undefined) env.hasAnimations = true;
+      const rawText = String((w.text !== undefined && w.text !== '') ? w.text : (rtText ?? ''));
       const font = resolveCanvasFont(effectiveFontId, env, rawText);
       const letterSpace = numOr(effectiveLetterSpace, 0);
       const lineSpace = numOr(effectiveLineSpace, 0);
