@@ -6,6 +6,7 @@ kiosków i ich tokeny są w /data/kiosks.json (tylko w dodatku). Panel każdego
 kiosku jest dostępny przez pośrednika /k/<id>/ — dodatek dokleja token kiosku,
 więc nie trzeba logować się do kiosków osobno.
 """
+import datetime
 import http.client
 import ipaddress
 import json
@@ -350,10 +351,11 @@ def schedule_next(k):
         return None
     days = sched.get("days") or {}
     now_ts = time.time()
+    today_date = datetime.date.today()
     best = None
     for add in range(8):   # najbliższe 8 dni - z zapasem na pełny tydzień + dziś
-        t = time.localtime(now_ts + add * 86400)
-        day = days.get(DAY_KEYS[t.tm_wday]) or {}
+        d = today_date + datetime.timedelta(days=add)
+        day = days.get(DAY_KEYS[d.weekday()]) or {}
         if not day.get("enabled"):
             continue
         for action in ("on", "off"):
@@ -361,7 +363,7 @@ def schedule_next(k):
             if not SCHED_TIME_RE.match(hm):
                 continue
             hh, mm = hm.split(":")
-            cand = time.mktime((t.tm_year, t.tm_mon, t.tm_mday, int(hh), int(mm), 0, 0, 0, -1))
+            cand = time.mktime((d.year, d.month, d.day, int(hh), int(mm), 0, 0, 0, -1))
             if cand <= now_ts:
                 continue
             if best is None or cand < best[1]:
@@ -372,17 +374,18 @@ def schedule_next(k):
 
 
 def schedule_loop():
-    """Co 30 s sprawdza harmonogram tygodniowy wszystkich kiosków i odpala power_on/power_off
+    """Co 15 s sprawdza harmonogram tygodniowy wszystkich kiosków i odpala power_on/power_off
     dokładnie raz na dany dzień (strażnik last_on/last_off w konfiguracji - inaczej minutowe
-    okno dopasowania "teraz == ustawiona godzina" przy pętli co 30 s mogłoby trafić dwa razy
+    okno dopasowania "teraz == ustawiona godzina" przy pętli co 15 s mogłoby trafić dwa razy
     pod rząd, albo przy restarcie dodatku akurat w tej samej minucie)."""
     while True:
-        time.sleep(30)
+        time.sleep(15)
         try:
             now = time.localtime()
             key = DAY_KEYS[now.tm_wday]
             hm = time.strftime("%H:%M", now)
             today = time.strftime("%Y-%m-%d", now)
+            due = []
             with LOCK:
                 ks = load()
                 changed = False
@@ -397,22 +400,24 @@ def schedule_loop():
                         sched["last_on"] = today
                         k["schedule"] = sched
                         changed = True
-                        try:
-                            r = power_on(k["id"])
-                            log("harmonogram: włączanie %s (%s %s) — %s" % (k["host"], key, hm, r.get("output", "")))
-                        except Exception as e:
-                            log("harmonogram: błąd włączania %s: %r" % (k["host"], e))
+                        due.append(("on", k["id"], k["host"]))
                     if day.get("off") == hm and sched.get("last_off") != today:
                         sched["last_off"] = today
                         k["schedule"] = sched
                         changed = True
-                        try:
-                            r = power_off(k["id"])
-                            log("harmonogram: wyłączanie %s (%s %s) — %s" % (k["host"], key, hm, r.get("output", "")))
-                        except Exception as e:
-                            log("harmonogram: błąd wyłączania %s: %r" % (k["host"], e))
+                        due.append(("off", k["id"], k["host"]))
                 if changed:
                     save(ks)
+            for action, kid, host in due:
+                try:
+                    if action == "on":
+                        r = power_on(kid)
+                        log("harmonogram: włączanie %s (%s %s) — %s" % (host, key, hm, r.get("output", "")))
+                    else:
+                        r = power_off(kid)
+                        log("harmonogram: wyłączanie %s (%s %s) — %s" % (host, key, hm, r.get("output", "")))
+                except Exception as e:
+                    log("harmonogram: błąd %s %s: %r" % ("włączania" if action == "on" else "wyłączania", host, e))
         except Exception as e:
             log("harmonogram: błąd pętli: %r" % e)
 
@@ -552,7 +557,7 @@ MEDIA_DIR = "/media"
 MEDIA_IMG_EXT = {".jpg", ".jpeg"}   # data EXIF praktycznie tylko w JPEG — PNG/HEIC poza indeksem
 CAL_PREFIX = "cal_"
 _MEDIA = {"t": 0.0, "files": [], "building": False}
-_CAL_STATE = {"date": ""}
+_CAL_STATE = {}   # kid -> ostatnia udana data synchronizacji (YYYY-MM-DD)
 
 
 def exif_date(path):
@@ -701,10 +706,12 @@ def sync_calendar_photos(k, limit=24):
                 data = fh.read()
             c, r = kiosk_request(k, "POST", "/api/photos/upload?name=%s%02d%s" % (CAL_PREFIX, i, ext),
                                  data, {"Content-Type": "image/jpeg"}, timeout=20)
-            r.read()
-            c.close()
-            if r.status < 400:
-                sent += 1
+            try:
+                r.read()
+                if r.status < 400:
+                    sent += 1
+            finally:
+                c.close()
         except Exception as e:
             log("wysyłanie zdjęcia do %s: %s" % (k["host"], e))
     log("kalendarium -> %s: wysłano %d/%d zdjęć" % (k["host"], sent, len(photos)))
@@ -715,16 +722,20 @@ def calendar_daily():
     """Co 10 min sprawdza, czy zmienił się dzień — jeśli tak, synchronizuje kioski z włączoną opcją."""
     while True:
         time.sleep(600)
-        today = time.strftime("%Y-%m-%d")
-        if today == _CAL_STATE["date"]:
+        if _MEDIA["building"] or _MEDIA["t"] == 0:
             continue
-        _CAL_STATE["date"] = today
+        today = time.strftime("%Y-%m-%d")
         for k in load():
-            if k.get("calendar_photos"):
-                try:
-                    sync_calendar_photos(k)
-                except Exception as e:
-                    log("kalendarium %s: %s" % (k["host"], e))
+            if not k.get("calendar_photos"):
+                continue
+            if _CAL_STATE.get(k["id"]) == today:
+                continue
+            try:
+                res = sync_calendar_photos(k)
+                if res.get("ok"):
+                    _CAL_STATE[k["id"]] = today
+            except Exception as e:
+                log("kalendarium %s: %s" % (k["host"], e))
 
 
 BACK_BAR = (b'<style>#km-allback{position:fixed;right:12px;bottom:12px;z-index:9;background:#F2A900;'
@@ -766,27 +777,39 @@ class Handler(BaseHTTPRequestHandler):
 
     def read_body(self, limit):
         """Treść zapytania — z Content-Length albo w kawałkach (Ingress HA wysyła strumieniem: chunked)."""
-        self.body_read = True
         if self.chunked():
             out = bytearray()
             while True:
                 line = self.rfile.readline(1024)
                 if not line:
-                    break
-                size = int(line.split(b";")[0].strip() or b"0", 16)
+                    self.close_connection = True
+                    raise ValueError("przerwane połączenie")
+                s = line.split(b";")[0].strip()
+                if not s:
+                    continue
+                size = int(s, 16)
+                if size < 0 or len(out) + size > limit:
+                    self.close_connection = True
+                    raise ValueError("za duże zapytanie")
                 if size == 0:
                     while self.rfile.readline(1024) not in (b"\r\n", b"\n", b""):
                         pass
                     break
-                out += self.rfile.read(size)
+                chunk = self.rfile.read(size)
+                if len(chunk) < size:
+                    self.close_connection = True
+                    raise ValueError("przerwane połączenie")
+                out += chunk
                 self.rfile.readline(8)
-                if len(out) > limit:
-                    raise ValueError("za duże zapytanie")
+            self.body_read = True
             return bytes(out)
         n = int(self.headers.get("Content-Length") or 0)
-        if n > limit:
+        if n < 0 or n > limit:
+            self.close_connection = True
             raise ValueError("za duże zapytanie")
-        return self.rfile.read(n) if n else b""
+        data = self.rfile.read(n) if n else b""
+        self.body_read = True
+        return data
 
     def body_json(self):
         raw = self.read_body(1_000_000) or b"{}"
@@ -891,6 +914,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(502, {"error": "kiosk %s nie odpowiada: %s" % (k["host"], e)})
         self.body_read = True
         self.close_connection = True
+        rest = rest or "/"
         try:
             lines = ["%s %s HTTP/1.1" % (self.command, rest), "Host: %s" % k["host"],
                       "Authorization: Bearer %s" % k["token"]]
@@ -919,21 +943,29 @@ class Handler(BaseHTTPRequestHandler):
             up.settimeout(None)
             done = threading.Event()
 
-            def pump(src_recv, dst_send):
+            def pump(src_recv, dst_sock):
                 try:
                     while not done.is_set():
                         data = src_recv(65536)
                         if not data:
                             break
-                        dst_send(data)
+                        dst_sock.sendall(data)
                 except OSError:
                     pass
                 done.set()
+                try:
+                    dst_sock.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
 
-            t = threading.Thread(target=pump, args=(up.recv, self.connection.sendall), daemon=True)
+            t = threading.Thread(target=pump, args=(up.recv, self.connection), daemon=True)
             t.start()
-            pump(self.rfile.read1, up.sendall)
-            t.join(5)
+            pump(self.rfile.read1, up)
+            try:
+                up.close()
+            except Exception:
+                pass
+            t.join(2)
         except Exception as e:
             log("VNC proxy błąd (%s): %r" % (kid, e))
         finally:
@@ -967,6 +999,7 @@ class Handler(BaseHTTPRequestHandler):
         fwd = {h: self.headers[h] for h in ("Content-Type", "Range", "Accept", "If-None-Match") if self.headers.get(h)}
         if n:
             fwd["Content-Length"] = str(n)
+        c = None
         try:
             c = http.client.HTTPConnection(k["host"], int(k.get("port", 8088)), timeout=900)
             c.putrequest(self.command, rest, skip_accept_encoding=True)
@@ -974,7 +1007,6 @@ class Handler(BaseHTTPRequestHandler):
             for h, v in fwd.items():
                 c.putheader(h, v)
             c.endheaders()
-            self.body_read = True
             if body is not None:
                 c.send(body)
             left = n if body is None else 0
@@ -984,12 +1016,25 @@ class Handler(BaseHTTPRequestHandler):
                     break
                 c.send(chunk)
                 left -= len(chunk)
+            if left == 0:
+                self.body_read = True
+            else:
+                self.close_connection = True
             r = c.getresponse()
         except (OSError, socket.timeout, http.client.HTTPException) as e:
+            if c is not None:
+                try:
+                    c.close()
+                except Exception:
+                    pass
+            if not self.body_read:
+                self.close_connection = True
             return self.send(502, {"error": "kiosk %s nie odpowiada: %s" % (k["host"], e)})
         try:
             ctype = r.getheader("Content-Type", "")
-            inject = self.command == "GET" and rest.split("?")[0] == "/" and ctype.startswith("text/html")
+            no_body = self.command == "HEAD" or r.status in (204, 304) or (100 <= r.status < 200)
+            inject = (not no_body and self.command == "GET" and rest.split("?")[0] == "/"
+                      and ctype.startswith("text/html"))
             self.send_response(r.status)
             for h, v in r.getheaders():
                 if h.lower() not in HOP:
@@ -1001,13 +1046,16 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(body)
                 return
             length = r.getheader("Content-Length")
+            if no_body:
+                if length is not None:
+                    self.send_header("Content-Length", length)
+                self.end_headers()
+                return
             if length is not None:
                 self.send_header("Content-Length", length)
             else:
                 self.send_header("Transfer-Encoding", "chunked")
             self.end_headers()
-            if self.command == "HEAD":
-                return
             while True:
                 chunk = r.read(1 << 16)
                 if not chunk:

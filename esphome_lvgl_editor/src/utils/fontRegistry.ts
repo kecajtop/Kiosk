@@ -40,6 +40,20 @@ function familyFromFile(filePath: string): string {
   return "Arial, sans-serif";
 }
 
+/** Safely convert an ESPHome font.file (string or { type, family, path } object) to a string */
+export function resolveFontFileString(file: unknown): string {
+  if (typeof file === 'string') return file;
+  if (file && typeof file === 'object') {
+    const obj = file as Record<string, unknown>;
+    if (obj.type === 'gfonts' && typeof obj.family === 'string') {
+      return `gfonts://${obj.family}`;
+    }
+    if (typeof obj.path === 'string') return obj.path;
+    if (typeof obj.family === 'string') return `gfonts://${obj.family}`;
+  }
+  return '';
+}
+
 /** Check if a font file path is for an icon / glyph font */
 function isIconFont(filePath: string): boolean {
   const name = filePath.toLowerCase();
@@ -57,23 +71,25 @@ export function buildFontRegistry(fonts: FontDefinition[]): Map<string, Resolved
   for (const font of fonts) {
     let baseFamilies: string[] = [];
     let hasIcons = false;
+    const fileStr = resolveFontFileString(font.file);
 
     // ---- resolve base font ----
-    if (font.file.startsWith('gfonts://')) {
-      const familyName = font.file.replace('gfonts://', '');
+    if (fileStr.startsWith('gfonts://')) {
+      const familyName = fileStr.replace('gfonts://', '');
       injectLink(gfontsUrl(familyName));
       baseFamilies.push(`'${familyName}'`, 'sans-serif');
     } else {
-      baseFamilies.push(familyFromFile(font.file));
+      baseFamilies.push(familyFromFile(fileStr));
     }
 
     // ---- resolve extras (icon/glyph fonts) ----
     if (font.extras && font.extras.length > 0) {
       for (const extra of font.extras) {
-        if (!extra.file) continue;
-        if (isIconFont(extra.file)) {
+        const extraFile = resolveFontFileString(extra?.file);
+        if (!extraFile) continue;
+        if (isIconFont(extraFile)) {
           hasIcons = true;
-          if (extra.file.toLowerCase().includes('material')) {
+          if (extraFile.toLowerCase().includes('material')) {
             // Load Material Icons from Google Fonts CDN
             injectLink('https://fonts.googleapis.com/icon?family=Material+Icons');
             // Prepend so icon codepoints are resolved first

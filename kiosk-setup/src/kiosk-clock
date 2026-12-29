@@ -33,12 +33,17 @@ wyświetla. Nakładka co chwilę wraca na wierzch, żeby nie przykryły jej
 kamery ani strona.
 """
 import argparse
+import atexit
 import json
 import os
 import random
+import shutil
+import signal
 import struct
 import subprocess
+import sys
 import tempfile
+import threading
 import time
 import math
 import wave
@@ -102,7 +107,7 @@ def _png(cmd):
 
 # ---------------------------------------------------------------- dźwięki (nixie: klik, bomba: syrena)
 
-SOUND_DIR = "/run/kiosk-clock-sounds"
+SOUND_DIR = os.path.join(tempfile.gettempdir(), "kiosk-clock-sounds-%d" % os.getuid())
 
 
 def _write_wave(path, buf, sr, gain=0.6):
@@ -225,9 +230,19 @@ def synth_westminster(path, quarter, hour=None):
     _write_wave(path, buf, sr, gain=0.5)
 
 
+def ensure_westminster(quarter, hour=None):
+    os.makedirs(SOUND_DIR, exist_ok=True)
+    name = "westminster-q%d-h%d.wav" % (quarter, hour or 0) if quarter == 4 else "westminster-q%d.wav" % quarter
+    p = os.path.join(SOUND_DIR, name)
+    if not os.path.exists(p):
+        synth_westminster(p, quarter, hour)
+    return p
+
+
 def play_async(path):
     try:
-        subprocess.Popen(["aplay", "-q", "-D", "default", path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        p = subprocess.Popen(["aplay", "-q", "-D", "default", path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        threading.Thread(target=p.wait, daemon=True).start()
     except Exception:
         pass
 
@@ -476,7 +491,7 @@ def draw_kukulka(t, H, out):
     pend_cx, pend_top = W / 2.0, win_y0 + H * 0.015
     pend_len = (win_y1 - win_y0) * 0.72
     swing = 13 * math.sin(t.tm_sec * math.pi / 30.0)
-    bxp, byp = _pt(pend_cx, pend_top, pend_len, swing)
+    bxp, byp = _pt(pend_cx, pend_top, pend_len, 180 + swing)
     mvg += ["stroke '#C9A876'", "stroke-width %.1f" % max(2, W * 0.01),
             "line %.1f,%.1f %.1f,%.1f" % (pend_cx, pend_top, bxp, byp), "stroke none"]
     mvg += ["fill '#D4AF37'", "circle %.1f,%.1f %.1f,%.1f" % (bxp, byp, bxp + W * 0.045, byp)]
@@ -2108,6 +2123,8 @@ def run_anim(tk, parent, root, style, W, H, place, alive):
         pt_date = max(10, int(min(H * 0.065, W * 0.035)))
         info = {"key": None, "img": None, "item": None}
         tmpd = tempfile.mkdtemp(prefix="kiosk-clock-")
+        atexit.register(shutil.rmtree, tmpd, True)
+        cv.bind("<Destroy>", lambda _e, d=tmpd: shutil.rmtree(d, ignore_errors=True), add="+")
 
         def draw_info():
             t = time.localtime()
@@ -2376,14 +2393,14 @@ def render_info(out, t, pt_date, weather):
                                                       "PNG24:" + out])
 
 
-def render(out, t, pt_time, pt_date, box=None, weather=None, style="classic"):
+def render(out, t, pt_time, pt_date, box=None, weather=None, style="classic", draw_kwargs=None):
     """Obraz zegara. box=(w,h) -> kafelek wypełniający pole, inaczej zwarta karta."""
     hhmm = time.strftime("%H:%M", t)
     timg = None
     if style in DRAW:
         timg = out + ".t.png"
         try:
-            DRAW[style](t, int(pt_time * 0.95), timg)
+            DRAW[style](t, int(pt_time * 0.95), timg, **(draw_kwargs or {}))
         except Exception as e:
             print("zegar %s: %s — klasyczny" % (style, e), flush=True)
             timg = None
@@ -2441,20 +2458,30 @@ def main():
             render(a.preview, time.localtime(), 64, 18, None, None, st)
         return
     if a.test_sound:
-        if a.test_sound == "click":
-            p = ensure_click()
-        elif a.test_sound == "siren":
-            p = ensure_siren()
-        else:
-            os.makedirs(SOUND_DIR, exist_ok=True)
-            fd, p = tempfile.mkstemp(suffix=".wav", prefix="westminster-test-", dir=SOUND_DIR)
-            os.close(fd)
-            synth_westminster(p, 4, 3)
-        subprocess.run(["aplay", "-q", "-D", "default", p], timeout=20)
+        tmp_sound = None
+        try:
+            if a.test_sound == "click":
+                p = ensure_click()
+            elif a.test_sound == "siren":
+                p = ensure_siren()
+            else:
+                os.makedirs(SOUND_DIR, exist_ok=True)
+                fd, p = tempfile.mkstemp(suffix=".wav", prefix="westminster-test-", dir=SOUND_DIR)
+                os.close(fd)
+                tmp_sound = p
+                synth_westminster(p, 4, 3)
+            subprocess.run(["aplay", "-q", "-D", "default", p], timeout=45)
+        finally:
+            if tmp_sound and os.path.exists(tmp_sound):
+                try:
+                    os.unlink(tmp_sound)
+                except OSError:
+                    pass
         return
     import tkinter as tk
 
     root = tk.Tk()
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     root.configure(cursor="none")   # bez kursora myszy na ekranie kiosku
     root.overrideredirect(True)
     root.configure(bg=BG)
@@ -2551,7 +2578,8 @@ def main():
                         fd, png = tempfile.mkstemp(suffix=".png", prefix="kiosk-clock-")
                         os.close(fd)
                         try:
-                            draw_flipdot(t, int(pt_time * 0.95), png, prog=i / steps, prev_hhmm=prev_hhmm)
+                            render(png, t, pt_time, pt_date, box, read_weather(), style,
+                                   draw_kwargs={"prog": i / steps, "prev_hhmm": prev_hhmm})
                             img = tk.PhotoImage(file=png)
                         finally:
                             os.unlink(png)
@@ -2570,12 +2598,8 @@ def main():
                         pass
                 if chime_q:
                     try:
-                        os.makedirs(SOUND_DIR, exist_ok=True)
-                        wfd, wp = tempfile.mkstemp(suffix=".wav", prefix="westminster-", dir=SOUND_DIR)
-                        os.close(wfd)
                         hour12 = (t.tm_hour % 12) or 12
-                        synth_westminster(wp, chime_q, hour12)
-                        play_async(wp)
+                        play_async(ensure_westminster(chime_q, hour12))
                     except Exception:
                         pass
             root.after(1000, tick)

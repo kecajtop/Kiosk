@@ -6,31 +6,45 @@ import { StyleDefinition } from '../types/widgets';
 export const StylesPanel: React.FC = () => {
   const { config, addStyle, updateStyle, deleteStyle } = useEditorStore();
   const [editingStyle, setEditingStyle] = useState<StyleDefinition | null>(null);
+  const [originalStyleId, setOriginalStyleId] = useState<string | null>(null);
+  const [textColorDraft, setTextColorDraft] = useState('');
+  const [bgColorDraft, setBgColorDraft] = useState('');
   const [showEditor, setShowEditor] = useState(false);
+
+  const colorToHexStr = (c: { r: number; g: number; b: number } | undefined) =>
+    c ? `#${c.r.toString(16).padStart(2, '0')}${c.g.toString(16).padStart(2, '0')}${c.b.toString(16).padStart(2, '0')}` : '';
 
   const handleAddStyle = () => {
     const newStyle: StyleDefinition = {
       id: `style_${(config.style_definitions?.length || 0) + 1}`
     };
     setEditingStyle(newStyle);
+    setOriginalStyleId(null);
+    setTextColorDraft('');
+    setBgColorDraft('');
     setShowEditor(true);
   };
 
   const handleEditStyle = (style: StyleDefinition) => {
     setEditingStyle({ ...style });
+    setOriginalStyleId(style.id);
+    setTextColorDraft(colorToHexStr(style.text_color));
+    setBgColorDraft(colorToHexStr(style.bg_color));
     setShowEditor(true);
   };
 
   const handleSaveStyle = () => {
     if (editingStyle) {
-      const existing = config.style_definitions?.find(s => s.id === editingStyle.id);
+      const targetId = originalStyleId ?? editingStyle.id;
+      const existing = config.style_definitions?.find(s => s.id === targetId);
       if (existing) {
-        updateStyle(editingStyle.id, editingStyle);
+        updateStyle(targetId, editingStyle);
       } else {
         addStyle(editingStyle);
       }
       setShowEditor(false);
       setEditingStyle(null);
+      setOriginalStyleId(null);
     }
   };
 
@@ -178,7 +192,7 @@ export const StylesPanel: React.FC = () => {
               alignItems: 'center'
             }}>
               <h3 style={{ margin: 0, fontSize: '16px' }}>
-                {config.style_definitions?.find(s => s.id === editingStyle.id) ? 'Edit Style' : 'New Style'}
+                {originalStyleId ? 'Edit Style' : 'New Style'}
               </h3>
               <button
                 onClick={() => {
@@ -244,12 +258,12 @@ export const StylesPanel: React.FC = () => {
                 </label>
                 <input
                   type="text"
-                  value={editingStyle.text_color ? 
-                    `#${editingStyle.text_color.r.toString(16).padStart(2, '0')}${editingStyle.text_color.g.toString(16).padStart(2, '0')}${editingStyle.text_color.b.toString(16).padStart(2, '0')}`
-                    : ''}
+                  value={textColorDraft}
                   onChange={(e) => {
-                    const hex = e.target.value.replace('#', '');
-                    if (hex.length === 6) {
+                    const raw = e.target.value;
+                    setTextColorDraft(raw);
+                    const hex = raw.trim().replace(/^(#|0x)/i, '');
+                    if (/^[0-9a-fA-F]{6}$/.test(hex)) {
                       setEditingStyle({
                         ...editingStyle,
                         text_color: {
@@ -281,12 +295,12 @@ export const StylesPanel: React.FC = () => {
                 </label>
                 <input
                   type="text"
-                  value={editingStyle.bg_color ? 
-                    `#${editingStyle.bg_color.r.toString(16).padStart(2, '0')}${editingStyle.bg_color.g.toString(16).padStart(2, '0')}${editingStyle.bg_color.b.toString(16).padStart(2, '0')}`
-                    : ''}
+                  value={bgColorDraft}
                   onChange={(e) => {
-                    const hex = e.target.value.replace('#', '');
-                    if (hex.length === 6) {
+                    const raw = e.target.value;
+                    setBgColorDraft(raw);
+                    const hex = raw.trim().replace(/^(#|0x)/i, '');
+                    if (/^[0-9a-fA-F]{6}$/.test(hex)) {
                       setEditingStyle({
                         ...editingStyle,
                         bg_color: {

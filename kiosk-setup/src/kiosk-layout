@@ -118,7 +118,9 @@ clock() {
 # Przy KIOSK_CLOCK=tile ostatnie pole siatki zajmuje zegar.
 cam_grid() {
     gx=$1; gy=$2; gw=$3; gh=$4
+    set -f
     set -- $(printf '%s' "$KIOSK_RTSP_URLS" | tr ',' ' ')
+    set +f
     cams=$#
     n=$cams
     [ "$KIOSK_CLOCK" = "tile" ] && n=$((n + 1))

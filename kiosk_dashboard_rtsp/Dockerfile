@@ -3,6 +3,7 @@ ARG BUILD_ARCH=amd64
 ARG BUILD_FROM=ghcr.io/home-assistant/${BUILD_ARCH}-base:latest
 FROM ${BUILD_FROM}
 ARG BUILD_ARCH=amd64
+ENV S6_KEEP_ENV=1
 
 RUN apk add --no-cache python3 chromium xvfb ffmpeg ttf-freefont curl \
  && case "$BUILD_ARCH" in \

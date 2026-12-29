@@ -1,4 +1,5 @@
 import { FontDefinition } from '../types/widgets';
+import { resolveFontFileString } from './fontRegistry';
 
 export interface ResolvedPreviewFont {
   fontSizePx: number;
@@ -53,12 +54,13 @@ export const resolvePreviewFont = (fontId: string | undefined, fonts?: FontDefin
   if (fontId && fonts && fonts.length > 0) {
     const font = fonts.find(entry => entry.id === fontId);
     if (font) {
+      const fileStr = resolveFontFileString(font.file);
       return {
         fontSizePx: font.size || 14,
         fontSize: `${font.size || 14}px`,
-        fontFamily: font.file.startsWith('gfonts://')
-          ? `'${font.file.replace('gfonts://', '')}', sans-serif`
-          : resolveFontFamilyFromFile(font.file),
+        fontFamily: fileStr.startsWith('gfonts://')
+          ? `'${fileStr.replace('gfonts://', '')}', sans-serif`
+          : resolveFontFamilyFromFile(fileStr),
       };
     }
   }

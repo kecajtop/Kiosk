@@ -53,14 +53,16 @@ save() {
     chown "root:$owner" "$CONF.tmp"; chmod 0640 "$CONF.tmp"
     mv "$CONF.tmp" "$CONF"
     # Trzymaj debconf w zgodzie, żeby dpkg-reconfigure pokazywał aktualne wartości.
+    local pkg=kiosk-setup
+    [ -f /usr/share/kiosk-setup/light ] && pkg=kiosk-setup-light
     {
-        echo "kiosk-setup kiosk-setup/mode select $KIOSK_MODE"
-        echo "kiosk-setup kiosk-setup/url string $KIOSK_URL"
-        echo "kiosk-setup kiosk-setup/rtsp_urls string $KIOSK_RTSP_URLS"
-        echo "kiosk-setup kiosk-setup/usb_device string $KIOSK_USB_DEVICE"
-        echo "kiosk-setup kiosk-setup/web_percent string ${KIOSK_WEB_PERCENT:-50}"
-        echo "kiosk-setup kiosk-setup/screen_off_minutes string ${KIOSK_SCREEN_OFF_MIN:-0}"
-        echo "kiosk-setup kiosk-setup/shutdown_minutes string ${KIOSK_SHUTDOWN_MIN:-0}"
+        echo "$pkg kiosk-setup/mode select $KIOSK_MODE"
+        echo "$pkg kiosk-setup/url string $KIOSK_URL"
+        echo "$pkg kiosk-setup/rtsp_urls string $KIOSK_RTSP_URLS"
+        echo "$pkg kiosk-setup/usb_device string $KIOSK_USB_DEVICE"
+        echo "$pkg kiosk-setup/web_percent string ${KIOSK_WEB_PERCENT:-50}"
+        echo "$pkg kiosk-setup/screen_off_minutes string ${KIOSK_SCREEN_OFF_MIN:-0}"
+        echo "$pkg kiosk-setup/shutdown_minutes string ${KIOSK_SHUTDOWN_MIN:-0}"
     } | debconf-set-selections 2>/dev/null || true
 }
 
@@ -374,7 +376,9 @@ case "${1:-}" in
     session)  case "${2:-}" in
                   desktop|kiosk)
                       /usr/local/sbin/kiosk-session-mode "$2" "$KIOSK_USER"
-                      echo "set kiosk-setup/session $2" | debconf-communicate kiosk-setup >/dev/null 2>&1 || true
+                      local pkg=kiosk-setup
+                      [ -f /usr/share/kiosk-setup/light ] && pkg=kiosk-setup-light
+                      echo "set kiosk-setup/session $2" | debconf-communicate "$pkg" >/dev/null 2>&1 || true
                       exit 0 ;;
                   "") echo "Ekran: $([ "$KIOSK_SESSION" = desktop ] && echo 'pulpit + kiosk na drugim monitorze' || echo 'cały komputer jako kiosk')"; exit 0 ;;
                   *)  echo "Użycie: sudo kiosk-mode session desktop|kiosk" >&2; exit 1 ;;

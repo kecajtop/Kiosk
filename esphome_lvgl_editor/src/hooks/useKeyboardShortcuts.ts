@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { useEditorStore } from '../store/editorStore';
 
 export const useKeyboardShortcuts = () => {
-  const { undo, redo, canUndo, canRedo, selectedWidgetId, updateWidget, updateTopLayerWidget, editMode, config, snapToGrid, snapSize } = useEditorStore();
+  const { undo, redo, canUndo, canRedo, selectedWidgetId, selectedWidgetPath, getWidgetByPath, updateWidget, updateNestedWidget, updateTopLayerWidget, editMode, config, snapToGrid, snapSize } = useEditorStore();
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -13,14 +13,16 @@ export const useKeyboardShortcuts = () => {
       }
 
       // Arrow keys to move selected widget
-      if (selectedWidgetId && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
+      if ((selectedWidgetId || selectedWidgetPath) && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
         e.preventDefault();
         
         // Find the widget
         let widget = null;
-        if (editMode === 'top_layer' && config.top_layer) {
+        if (selectedWidgetPath && editMode !== 'top_layer') {
+          widget = getWidgetByPath(selectedWidgetPath);
+        } else if (editMode === 'top_layer' && config.top_layer && selectedWidgetId) {
           widget = config.top_layer.widgets.find(w => w.id === selectedWidgetId);
-        } else {
+        } else if (selectedWidgetId) {
           const currentPage = config.pages.find(p => p.id === useEditorStore.getState().currentPageId);
           if (currentPage) {
             widget = currentPage.widgets.find(w => w.id === selectedWidgetId);
@@ -49,11 +51,16 @@ export const useKeyboardShortcuts = () => {
               break;
           }
           
-          const updateFn = editMode === 'top_layer' ? updateTopLayerWidget : updateWidget;
-          updateFn(selectedWidgetId, {
-            x: widget.x + dx,
-            y: widget.y + dy
-          });
+          const nextPos = {
+            x: (widget.x ?? 0) + dx,
+            y: (widget.y ?? 0) + dy
+          };
+          if (selectedWidgetPath && editMode !== 'top_layer') {
+            updateNestedWidget(selectedWidgetPath, nextPos);
+          } else if (selectedWidgetId) {
+            const updateFn = editMode === 'top_layer' ? updateTopLayerWidget : updateWidget;
+            updateFn(selectedWidgetId, nextPos);
+          }
         }
         return;
       }
@@ -82,5 +89,5 @@ export const useKeyboardShortcuts = () => {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [undo, redo, canUndo, canRedo, selectedWidgetId, updateWidget, updateTopLayerWidget, editMode, config, snapToGrid, snapSize]);
+  }, [undo, redo, canUndo, canRedo, selectedWidgetId, selectedWidgetPath, getWidgetByPath, updateWidget, updateNestedWidget, updateTopLayerWidget, editMode, config, snapToGrid, snapSize]);
 };

@@ -25,10 +25,14 @@ KEEP_CLIPS=no
 
 active() { [ "$(findmnt -n -o FSTYPE / 2>/dev/null)" = overlay ] && mountpoint -q "$LOWER"; }
 configured() {   # wartość overlayroot= z dysku (gdy aktywne: z warstwy dolnej)
-    local f=$CONF
-    active && f=$LOWER$CONF
-    [ -r "$f" ] || { echo ""; return; }
-    sed -n 's/^[[:space:]]*overlayroot="\{0,1\}\([^"]*\)"\{0,1\}.*/\1/p' "$f" | tail -n 1
+    local base="" f val="" v
+    active && base=$LOWER
+    for f in "$base$CONF" "$base$LOCAL_CONF"; do
+        [ -r "$f" ] || continue
+        v=$(sed -n 's/^[[:space:]]*overlayroot="\{0,1\}\([^"]*\)"\{0,1\}.*/\1/p' "$f" | tail -n 1)
+        if grep -q '^[[:space:]]*overlayroot=' "$f"; then val=$v; fi
+    done
+    echo "$val"
 }
 
 # Dysk na chwilę w trybie zapisu; zawsze wraca do odczytu (także po błędzie).
@@ -37,7 +41,9 @@ rw_begin() {
     exec 9>"$LOCK"; flock -w 60 9 || { echo "Inny zapis trwa — spróbuj za chwilę." >&2; exit 1; }
     mount -o remount,rw "$LOWER" || { echo "BŁĄD: nie mogę przełączyć dysku w zapis." >&2; exit 1; }
     RW_DONE=1
-    trap rw_end EXIT INT TERM
+    trap rw_end EXIT
+    trap 'rw_end; exit 130' INT
+    trap 'rw_end; exit 143' TERM
 }
 rw_end() {
     [ -n "$RW_DONE" ] || return 0
@@ -64,7 +70,7 @@ def sync(s, d):
             os.symlink(os.readlink(s), d)
         return
     if os.path.isdir(s):
-        if os.path.lexists(d) and not os.path.isdir(d):
+        if os.path.lexists(d) and (os.path.islink(d) or not os.path.isdir(d)):
             os.remove(d)
         os.makedirs(d, exist_ok=True)
         names = set(os.listdir(s))
@@ -80,9 +86,11 @@ def sync(s, d):
         return   # gniazda, urządzenia — pomijamy
     if os.path.isdir(d) and not os.path.islink(d):
         shutil.rmtree(d)
+    elif os.path.islink(d):
+        os.remove(d)
     try:
-        a, b = os.stat(s), os.stat(d)
-        if a.st_size == b.st_size and int(a.st_mtime) == int(b.st_mtime):
+        a, b = os.lstat(s), os.lstat(d)
+        if a.st_size == b.st_size and a.st_mtime_ns == b.st_mtime_ns:
             copy_meta(s, d)
             return
     except FileNotFoundError:
@@ -147,7 +155,7 @@ case "${1:-status}" in
             DEBIAN_FRONTEND=noninteractive apt-get install -y overlayroot || { echo "BŁĄD: apt nie zainstalował overlayroot (internet? firewall?)"; exit 1; }
         fi
         if active; then
-            rw_begin; set_conf "$LOWER$CONF" "tmpfs:recurse=0"; rw_end
+            rw_begin; set_conf "$LOWER$CONF" "tmpfs:recurse=0"; [ -f "$LOWER$LOCAL_CONF" ] && set_conf "$LOWER$LOCAL_CONF" "tmpfs:recurse=0"; rw_end
             echo "Tylko do odczytu jest już włączone."
         else
             set_conf "$CONF" "tmpfs:recurse=0"
@@ -171,6 +179,7 @@ case "${1:-status}" in
         shift
         [ $# -gt 0 ] || { echo "Podaj polecenie, np.: sudo kiosk-ro run apt-get upgrade"; exit 1; }
         if active; then
+            exec 9>"$LOCK"; flock -w 300 9 || { echo "Inny zapis trwa — spróbuj za chwilę." >&2; exit 1; }
             overlayroot-chroot "$@"; rc=$?
             echo "Zmiana zapisana na dysku — zadziała po ponownym uruchomieniu (sudo reboot)."
             exit $rc

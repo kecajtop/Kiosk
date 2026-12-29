@@ -59,12 +59,12 @@ if [ "$1" != "configure" ]; then
     exit 0
 fi
 
-# Aktualizacja bez kreatora: zostają dotychczasowe ustawienia (kiosk.conf, tryb
-# ekranu, MQTT, firewall, logo); odświeżane są tylko programy i usługi.
+# Aktualizacja lub zmiana edycji (pełna <-> light) bez kreatora: zostają dotychczasowe
+# ustawienia (kiosk.conf, tryb ekranu, MQTT, firewall, logo); odświeżane są tylko programy i usługi.
 db_get kiosk-setup/run_wizard || true
 RUN_WIZARD="${RET:-false}"
 KEEP=0
-if [ -r /etc/kiosk-setup/kiosk.conf ] && [ -n "${2:-}" ] && [ "$RUN_WIZARD" != "true" ] \
+if [ -r /etc/kiosk-setup/kiosk.conf ] && [ "$RUN_WIZARD" != "true" ] \
    && [ "${DEBCONF_RECONFIGURE:-0}" != "1" ]; then
     KEEP=1
     echo "==> Aktualizacja: zachowuję obecną konfigurację kiosku (kreator: sudo dpkg-reconfigure kiosk-setup)"
@@ -74,10 +74,20 @@ if [ -r /etc/kiosk-setup/kiosk.conf ] && [ -n "${2:-}" ] && [ "$RUN_WIZARD" != "
     if [ -r /etc/kiosk-setup/session.conf ]; then
         KIOSK_SESSION=$(sed -n 's/^KIOSK_SESSION=//p' /etc/kiosk-setup/session.conf)
     fi
+    FW_SAVED=""
     if [ -r /etc/kiosk-setup/firewall.conf ]; then
         ADMIN_IPS=$(sh -c '. /etc/kiosk-setup/firewall.conf >/dev/null 2>&1; printf "%s" "${ADMIN_IPS:-}"')
+        FW_SAVED=$(sh -c '. /etc/kiosk-setup/firewall.conf >/dev/null 2>&1; printf "%s" "${FIREWALL_ENABLED:-}"')
     fi
-    if iptables -S OUTPUT 2>/dev/null | grep -q -- '--match-set kiosk_'; then DO_FIREWALL=true; else DO_FIREWALL=false; fi
+    if [ "$FW_SAVED" = "on" ]; then
+        DO_FIREWALL=true
+    elif [ "$FW_SAVED" = "off" ]; then
+        DO_FIREWALL=false
+    elif iptables -S OUTPUT 2>/dev/null | grep -q -- '--match-set kiosk_'; then
+        DO_FIREWALL=true
+    else
+        DO_FIREWALL=false
+    fi
 fi
 db_set kiosk-setup/run_wizard false || true
 
@@ -274,7 +284,7 @@ chmod 0755 /usr/local/sbin/kiosk-api
 echo "==> MQTT..."
 # Plik z ustawieniami MQTT zapisuje też panel WWW (i synchronizuje debconf).
 # Z debconf nadpisujemy go tylko, gdy podano broker albo pliku jeszcze nie ma.
-if [ ! -f /etc/kiosk-setup/mqtt.json ] || { [ "$KEEP" = 0 ] && [ -n "$MQTT_HOST" ]; }; then
+if [ ! -f /etc/kiosk-setup/mqtt.json ] || [ "$KEEP" = 0 ]; then
     MQTT_HOST="$MQTT_HOST" MQTT_PORT="$MQTT_PORT" MQTT_USER="$MQTT_USER" MQTT_PASSWORD="$MQTT_PASSWORD" MQTT_PREFIX="$MQTT_PREFIX" \
     python3 - <<'EOF_PY'
 import json, os
@@ -621,12 +631,9 @@ After=display-manager.service
 Type=simple
 User=$KIOSK_USER
 Environment=DISPLAY=:0
-# Domyślny limit systemd (90 s) na cały start usługi bywa za krótki, gdy X server
-# rusza wolniej niż zwykle — wtedy ExecStartPre dostawał TERM w trakcie czekania
-# na gniazdo X11 i VNC w ogóle nie startowało (do najbliższego Restart=on-failure).
-TimeoutStartSec=300
-ExecStartPre=/bin/sh -c 'while [ ! -e /tmp/.X11-unix/X0 ]; do sleep 1; done'
-ExecStart=/usr/bin/x11vnc -display :0 -auth guess -forever -loop -noxdamage -repeat -rfbport 5900 -shared -passwd kiosk
+# Czekanie na gniazdo X11 w ExecStart (Type=simple), żeby systemctl start nie blokował
+# ani nie przekraczał TimeoutStartSec na świeżej instalacji przed uruchomieniem Xorg.
+ExecStart=/bin/sh -c 'while [ ! -e /tmp/.X11-unix/X0 ]; do sleep 1; done; exec /usr/bin/x11vnc -display :0 -auth guess -forever -loop -noxdamage -repeat -rfbport 5900 -shared -passwd kiosk'
 Restart=on-failure
 RestartSec=5
 
@@ -635,7 +642,8 @@ WantedBy=multi-user.target
 EOF
 
 systemctl daemon-reload
-systemctl enable --now x11vnc.service
+systemctl enable x11vnc.service >/dev/null 2>&1 || true
+systemctl start --no-block x11vnc.service >/dev/null 2>&1 || true
 
 echo "==> Głosy Piper (synteza mowy: JARVIS, lektorka, …)..."
 cat > /usr/local/sbin/kiosk-voice <<'EOF_VOICE'
@@ -753,6 +761,8 @@ if [ ! -s /etc/kiosk-setup/tls/cert.pem ] || [ ! -s /etc/kiosk-setup/tls/key.pem
         -addext "subjectAltName=$SAN" -keyout /etc/kiosk-setup/tls/key.pem -out /etc/kiosk-setup/tls/cert.pem \
         >/dev/null 2>&1 || echo "    UWAGA: nie udało się utworzyć certyfikatu HTTPS (openssl)." >&2
     chmod 0600 /etc/kiosk-setup/tls/key.pem 2>/dev/null || true
+    # Po wygenerowaniu certyfikatów uruchom ponownie kiosk-api, żeby HTTPS (8443) działał od razu.
+    systemctl restart kiosk-api.service >/dev/null 2>&1 || true
 fi
 # Jasność przez DDC/CI (ddcutil) potrzebuje modułu i2c-dev.
 echo i2c-dev > /etc/modules-load.d/kiosk-i2c.conf

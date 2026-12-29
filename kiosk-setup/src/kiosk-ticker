@@ -8,8 +8,12 @@ Assistant, pogoda, komunikat z MQTT ticker/set). Pasek rysuje ImageMagick
 (czcionka DejaVu) raz po każdej zmianie tekstu; Tk tylko przesuwa obraz.
 """
 import argparse
+import atexit
 import os
+import shutil
+import signal
 import subprocess
+import sys
 import tempfile
 import time
 import tkinter as tk
@@ -32,8 +36,11 @@ def read_text():
 def render(text, h, out):
     pt = max(12, int(h * 0.48))
     color = ACCENT if text.startswith("⚠") else INK
+    esc = text.replace("\\", "\\\\").replace("%", "%%")
+    if esc.startswith("@"):
+        esc = "\\" + esc
     subprocess.run(["convert", "-background", BG, "-fill", color, "-font", FONT, "-pointsize", str(pt),
-                    "label:" + text.replace("%", "%%"), "-gravity", "center", "-background", BG,
+                    "label:" + esc, "-gravity", "center", "-background", BG,
                     "-extent", "x%d" % h, "PNG24:" + out], check=True, timeout=20)
 
 
@@ -55,6 +62,8 @@ def main():
     cv.pack()
     cv.create_line(0, 0, w, 0, fill=LINE, width=2)
     tmpdir = tempfile.mkdtemp(prefix="kiosk-ticker-")
+    atexit.register(shutil.rmtree, tmpdir, True)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     state = {"text": None, "img": None, "iw": 0, "items": [], "checked": 0}
 
     def load():

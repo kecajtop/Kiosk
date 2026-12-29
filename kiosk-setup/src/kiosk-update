@@ -78,7 +78,8 @@ apt_install() {   # apt_install PLIK [polecenie-przed] — instalacja z postępe
 }
 
 install_deb() {
-    local deb=$1 pkg ver cur
+    local deb pkg ver cur
+    deb=$(readlink -f "$1")
     pkg=$(dpkg-deb -f "$deb" Package 2>/dev/null)
     ver=$(dpkg-deb -f "$deb" Version 2>/dev/null)
     case "$pkg" in kiosk-setup|kiosk-setup-light) ;; *) echo "BŁĄD: $deb to nie jest pakiet kiosk-setup"; return 1 ;; esac
@@ -108,6 +109,7 @@ install_deb() {
         rm -f "$DIR/kiosk-setup-ro.deb"
         progress install 26 "Instalacja na dysku (tryb tylko do odczytu)…"
         PSTART=28; PEND=60
+        APT_RETRIED=""
         if ! APT_DEB=/var/lib/kiosk-setup/kiosk-setup-ro.deb apt_install "$deb" /usr/local/sbin/kiosk-ro run; then
             echo "BŁĄD instalacji na dysku — wersja po restarcie: ${cur:-brak}"
             progress error 60 "Błąd instalacji na dysku"
@@ -117,6 +119,7 @@ install_deb() {
     fi
     echo "Instaluję $ver (ustawienia zostają)..."
     # Bez pytań: debconf zostawia obecną konfigurację (pytanie o kreator = „nie”).
+    APT_RETRIED=""
     if APT_DEB=$deb apt_install "$deb"; then
         echo "Gotowe: kiosk-setup $(installed)"
         progress done 100 ""
@@ -280,6 +283,7 @@ switch_edition() {
     install_deb "$f" || return 1
     if [ -r "$CONF" ] && grep -q "raw.githubusercontent.com/.*/update\(-light\)\?\.json" "$CONF"; then
         sed -i "s#^UPDATE_URL=.*#UPDATE_URL='$(github_manifest "$want")'#" "$CONF"
+        [ -x /usr/local/sbin/kiosk-ro ] && /usr/local/sbin/kiosk-ro is-active && /usr/local/sbin/kiosk-ro save "$CONF" >/dev/null 2>&1 || true
         [ -x /usr/local/sbin/kiosk-firewall ] && /usr/local/sbin/kiosk-firewall refresh >/dev/null 2>&1
         echo "Adres aktualizacji: $(github_manifest "$want")"
     fi

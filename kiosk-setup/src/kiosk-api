@@ -294,7 +294,9 @@ def apply_mode(body):
     # cały ekran. Każda inna zmiana (tryb, podział, zegar, liczba kamer) idzie starą ścieżką.
     structural = (mode != cur["mode"]
                   or ("KM_PCT" in env and int(env["KM_PCT"]) != cur["web_percent"])
-                  or any(k in env for k in ("KM_CLOCK", "KM_CLOCK_POS", "KM_CLOCK_SIZE")))
+                  or ("KM_CLOCK" in env and env["KM_CLOCK"] != cur["clock"])
+                  or ("KM_CLOCK_POS" in env and env["KM_CLOCK_POS"] != cur["clock_position"])
+                  or ("KM_CLOCK_SIZE" in env and env["KM_CLOCK_SIZE"] != cur["clock_size"]))
     cams_count_changed = mode in ("rtsp", "mix") and len(cams) != len(cur["cameras"])
     fast_note = ""
     if not structural and not cams_count_changed and mode in ("web", "rtsp", "mix"):
@@ -501,12 +503,14 @@ def audio_status():
 
 
 YTDLP_BIN = None   # znaleziony/doinstalowany raz, potem z pamięci (patrz ytdlp_bin())
+YT_LOCK = threading.Lock()
 YT_CACHE = {}      # youtube_url -> (rozwiązany_url_strumienia, ważny_do_epoch) - linki z
                    # YouTube są podpisane i wygasają (zwykle po kilku godzinach), więc
                    # rozwiązujemy od nowa PRZY KAŻDYM ODTWARZANIU (patrz audio_play), a ten
                    # cache tylko chroni przed powtórnym wywołaniem yt-dlp przy np. szybkim
                    # kliknięciu play/pauza/play tej samej stacji.
 YT_CACHE_TTL = 3 * 3600
+YT_LIVE_CACHE_TTL = 60
 
 
 def ytdlp_bin():
@@ -515,23 +519,24 @@ def ytdlp_bin():
     jest w systemie, a jeśli nie - próbujemy go doinstalować przez pip (działa też na
     systemie tylko do odczytu, bo pip instaluje do /usr, nie potrzebuje apt)."""
     global YTDLP_BIN
-    if YTDLP_BIN:
-        return YTDLP_BIN
-    b = shutil.which("yt-dlp")
-    if b:
+    with YT_LOCK:
+        if YTDLP_BIN:
+            return YTDLP_BIN
+        b = shutil.which("yt-dlp")
+        if b:
+            YTDLP_BIN = b
+            return b
+        log("yt-dlp nie znaleziony w systemie - próbuję doinstalować (pip)...")
+        code, out = run_cmd(["pip3", "install", "--break-system-packages", "-q", "yt-dlp"], timeout=120)
+        if code != 0:
+            log("Instalacja yt-dlp nieudana: %s" % out)
+            return None
+        b = shutil.which("yt-dlp")
+        if not b:
+            log("yt-dlp zainstalowany przez pip, ale nie ma go w PATH")
+            return None
         YTDLP_BIN = b
         return b
-    log("yt-dlp nie znaleziony w systemie - próbuję doinstalować (pip)...")
-    code, out = run_cmd(["pip3", "install", "--break-system-packages", "-q", "yt-dlp"], timeout=120)
-    if code != 0:
-        log("Instalacja yt-dlp nieudana: %s" % out)
-        return None
-    b = shutil.which("yt-dlp")
-    if not b:
-        log("yt-dlp zainstalowany przez pip, ale nie ma go w PATH")
-        return None
-    YTDLP_BIN = b
-    return b
 
 
 def resolve_youtube(url):
@@ -541,22 +546,31 @@ def resolve_youtube(url):
     jeśli jest zbudowany z obsługą HLS (wtyczka ffmpeg); jeśli nie, zgłosi błąd przy graniu,
     nie tutaj."""
     now = time.time()
-    hit = YT_CACHE.get(url)
-    if hit and hit[1] > now:
-        return hit[0]
+    is_live = bool(YOUTUBE_CHANNEL_RE.match(url) or "/live" in url.lower())
+    with YT_LOCK:
+        hit = YT_CACHE.get(url)
+        if hit and hit[1] > now:
+            return hit[0]
     b = ytdlp_bin()
     if not b:
         raise RuntimeError("yt-dlp nie jest zainstalowany i nie udało się go doinstalować "
                             "(sudo pip3 install --break-system-packages yt-dlp)")
     fetch_url = url.rstrip("/") + "/live" if YOUTUBE_CHANNEL_RE.match(url) else url
-    code, out = run_cmd([b, "-f", "bestaudio/best", "--no-playlist", "-g", fetch_url], timeout=25)
-    if code != 0 or not out.strip():
-        raise RuntimeError("nie udało się pobrać strumienia z YouTube: %s"
-                            % (out.strip().splitlines()[-1][:200] if out.strip() else "nieznany błąd"))
-    stream = out.strip().splitlines()[-1].strip()
-    if not AUDIO_RE.match(stream):
+    r = subprocess.run([b, "-f", "bestaudio/best", "--no-playlist", "--no-warnings", "-g", fetch_url],
+                       capture_output=True, text=True, timeout=25)
+    stdout_lines = [ln.strip() for ln in (r.stdout or "").splitlines() if ln.strip()]
+    if r.returncode != 0 or not stdout_lines:
+        err_src = (r.stderr or r.stdout or "").strip()
+        err_line = mask(err_src.splitlines()[-1][:200]) if err_src else "nieznany błąd"
+        raise RuntimeError("nie udało się pobrać strumienia z YouTube: %s" % err_line)
+    stream = next((ln for ln in reversed(stdout_lines) if AUDIO_RE.match(ln)), "")
+    if not stream:
         raise RuntimeError("yt-dlp zwrócił nieoczekiwaną odpowiedź")
-    YT_CACHE[url] = (stream, now + YT_CACHE_TTL)
+    ttl = YT_LIVE_CACHE_TTL if (is_live or ".m3u8" in stream) else YT_CACHE_TTL
+    with YT_LOCK:
+        if len(YT_CACHE) > 64:
+            YT_CACHE.clear()
+        YT_CACHE[url] = (stream, now + ttl)
     return stream
 
 
@@ -567,10 +581,14 @@ def audio_play(url):
     # Link YouTube: trzeba go najpierw "rozwiązać" do prawdziwego adresu strumienia (patrz
     # resolve_youtube) - MPD gra ten rozwiązany adres, ale na liście ulubionych i w komunikatach
     # zostaje oryginalny link YouTube (czytelny, nie wygasa).
-    play_url = resolve_youtube(url) if YOUTUBE_RE.match(url) else url
+    is_yt = bool(YOUTUBE_RE.match(url))
+    play_url = resolve_youtube(url) if is_yt else url
     for args in (("clear",), ("add", play_url), ("play",)):
         code, out = mpc(*args)
         if code != 0:
+            if is_yt:
+                with YT_LOCK:
+                    YT_CACHE.pop(url, None)
             raise RuntimeError(out or "mpc: błąd")
     return "Odtwarzam: " + mask(url)
 
@@ -808,6 +826,7 @@ class Announcer:
     def __init__(self):
         self.q = queue.Queue()
         self.proc = None
+        self._stopped = threading.Event()
         threading.Thread(target=self._run, daemon=True).start()
 
     def put(self, path, chime, text=None):
@@ -815,6 +834,7 @@ class Announcer:
         self.q.put((path, chime, text))
 
     def stop(self):
+        self._stopped.set()
         try:
             while True:
                 self.q.get_nowait()
@@ -859,12 +879,17 @@ class Announcer:
                 _, err = self.proc.communicate(timeout=300)
             except subprocess.TimeoutExpired:
                 self.proc.kill()
-                err = b""
+                try:
+                    self.proc.communicate(timeout=5)
+                except Exception:
+                    pass
+                return
             if self.proc.returncode in (0, -15):
                 return
             log("komunikat: aplay %s: %s" % (dev, err.decode("utf-8", "replace").strip()[-200:]))
 
     def _play(self, batch):
+        self._stopped.clear()
         prefs = audio_prefs()
         duck = prefs["duck"]
         st = audio_status()
@@ -881,8 +906,12 @@ class Announcer:
                     fade(dlna_volume, d[0], d[0] * duck // 100)
                     restore.append(("dlna", d[0]))
             for i, f in enumerate(files):
+                if self._stopped.is_set():
+                    break
                 if i:
                     time.sleep(0.4)
+                    if self._stopped.is_set():
+                        break
                 path, chime, text = batch[i]
                 if text is not None:
                     dur, env = wav_info(path)
@@ -1049,9 +1078,13 @@ def say(text, voice=None, speed=150, chime=None):
     now = time.time()
     for f in os.listdir(TTS_DIR):
         fp = os.path.join(TTS_DIR, f)
-        if f.startswith("say-") and now - os.path.getmtime(fp) > 600:
-            os.unlink(fp)
-    path = os.path.join(TTS_DIR, "say-%d.wav" % int(now * 1000))
+        try:
+            if f.startswith("say-") and now - os.path.getmtime(fp) > 600:
+                os.unlink(fp)
+        except OSError:
+            pass
+    fd, path = tempfile.mkstemp(prefix="say-", suffix=".wav", dir=TTS_DIR)
+    os.close(fd)
     used = synth(text, voice, speed, path)
     os.chmod(path, 0o644)
     if chime is None:
@@ -2278,7 +2311,7 @@ CLOCK_SOUNDS = (("click", "Klik lampy Nixie"), ("siren", "Syrena (zegar-bomba)")
 def clock_test_sound(name):
     if name not in dict(CLOCK_SOUNDS):
         raise ValueError("dźwięk: " + ", ".join(k for k, _ in CLOCK_SOUNDS))
-    r = subprocess.run(["python3", CLOCK_BIN, "--test-sound", name], capture_output=True, timeout=20)
+    r = subprocess.run(["python3", CLOCK_BIN, "--test-sound", name], capture_output=True, timeout=45)
     if r.returncode != 0:
         raise RuntimeError("dźwięk zegara: " + r.stderr.decode(errors="replace")[-300:])
     return dict(CLOCK_SOUNDS)[name]
@@ -2311,7 +2344,11 @@ def mpd_now():
         return None
     f, name, title, artist = (lines[0].split("\t") + ["", "", "", ""])[:4]
     r = read_radio()
-    station = next((x["name"] for x in r["stations"] if x["url"] == f), "")
+    with YT_LOCK:
+        yt_orig = next((orig for orig, (stream, _) in YT_CACHE.items() if stream == f), None)
+    station = next((x["name"] for x in r["stations"] if x["url"] == f or (yt_orig and x["url"] == yt_orig)), "")
+    if not station and yt_orig and r.get("playing"):
+        station = next((x["name"] for x in r["stations"] if x["name"] == r.get("playing") and x["url"] == yt_orig), "")
     if station or name or r.get("playing") == f:
         np = {"kind": "radio", "source": "Radio", "station": station or name or "Radio internetowe"}
     else:
@@ -2746,7 +2783,7 @@ class MqttBridge:
         self.last_error = ""
         p = self.cfg["prefix"]
         log("MQTT: połączono")
-        client.subscribe([(p + "/set", 1), (p + "/+/set", 1), ("homeassistant/status", 1)])
+        client.subscribe([(p + "/set", 1), (p + "/+/set", 1), (p + "/volume/step", 1), ("homeassistant/status", 1)])
         client.publish(p + "/availability", "online", qos=1, retain=True)
         # Błąd tutaj nie może zabić wątku MQTT (paho) — kiosk zostałby bez MQTT.
         try:
@@ -3653,8 +3690,8 @@ class Automation:
             "x": (not bool(pids("Xorg") or pids("X")), "ekran kiosku (serwer X) nie działa"),
             "cams": (c["mode"] in ("rtsp", "mix") and not OVR.current() and len(pids("mpv")) < len(c["cameras"]),
                      "nie wszystkie kamery są na ekranie (%d z %d)" % (len(pids("mpv")), len(c["cameras"]))),
-            "disk": ((sens.get("disk_free_gb") or 99) < 1, "mało miejsca na dysku: %s GB" % sens.get("disk_free_gb")),
-            "mem": ((sens.get("mem_free_mb") or 9999) < 150, "mało wolnej pamięci: %s MB" % sens.get("mem_free_mb")),
+            "disk": (sens.get("disk_free_gb") is not None and sens["disk_free_gb"] < 1, "mało miejsca na dysku: %s GB" % sens.get("disk_free_gb")),
+            "mem": (sens.get("mem_free_mb") is not None and sens["mem_free_mb"] < 150, "mało wolnej pamięci: %s MB" % sens.get("mem_free_mb")),
             "temp": (bool(cfg["temp_limit"]) and (sens.get("cpu_temp") or 0) >= cfg["temp_limit"],
                      "temperatura %s°C (limit %d°C)" % (sens.get("cpu_temp"), cfg["temp_limit"] or 0)),
             "mqtt": (read_mqtt_conf()["enabled"] and BRIDGE is not None and not BRIDGE.connected, "brak połączenia MQTT z HA"),
@@ -5444,6 +5481,7 @@ class MeshtasticBridge:
 
     def __init__(self):
         self.lock = threading.Lock()
+        self.wake = threading.Event()
         self.iface = None
         self.connected = False
         self.last_error = ""
@@ -5459,6 +5497,7 @@ class MeshtasticBridge:
         _loop); samo łączenie dzieje się w tle, żeby nie blokować odpowiedzi HTTP (USB/sieć
         mogą się nie odzywać przez kilka-kilkanaście sekund)."""
         self.wanted_key = None   # wymuś ponowną ocenę przy następnym obiegu pętli
+        self.wake.set()
 
     def _disconnect_locked(self):
         if self.iface is not None:
@@ -5469,12 +5508,22 @@ class MeshtasticBridge:
         self.iface = None
         self.connected = False
 
+    def _on_lost(self, interface=None):
+        with self.lock:
+            if interface is not None and interface is not self.iface:
+                return
+            log("meshtastic: utracono połączenie — ponowię za chwilę")
+            self._disconnect_locked()
+            self.last_error = "utracono połączenie"
+        self.wake.set()
+
     def _loop(self):
         while True:
             try:
                 cfg = read_mesh_conf()
                 key = (cfg["enabled"], cfg["conn_type"], cfg["tcp_host"], cfg["serial_port"])
-                if key != self.wanted_key:
+                need_reconnect = (key != self.wanted_key) or (cfg["enabled"] and not self.connected)
+                if need_reconnect:
                     with self.lock:
                         self._disconnect_locked()
                         self.wanted_key = key
@@ -5483,7 +5532,8 @@ class MeshtasticBridge:
                             self._connect_locked(cfg)
             except Exception as e:
                 log("meshtastic: pętla połączenia: %s" % e)
-            time.sleep(3 if self.connected else 15)
+            self.wake.wait(3 if self.connected else 15)
+            self.wake.clear()
 
     def _connect_locked(self, cfg):
         meshtastic, pub = meshtastic_lib()
@@ -5493,6 +5543,7 @@ class MeshtasticBridge:
             return
         if not self._subscribed:
             pub.subscribe(self._on_receive, "meshtastic.receive.text")
+            pub.subscribe(self._on_lost, "meshtastic.connection.lost")
             self._subscribed = True
         try:
             if cfg["conn_type"] == "tcp":
@@ -5561,8 +5612,8 @@ def check_user(name, pw):
     return u.get("role", "user") if hmac.compare_digest(h, u.get("hash", "")) else None
 
 
-USER_GET = ("/", "/logo.png", "/api/status", "/api/views", "/api/me", "/api/voices", "/api/radio", "/api/screenshot", "/api/screen/live",
-            "/api/nowplaying/art")
+USER_GET = ("/", "/logo.png", "/api/status", "/api/views", "/api/me", "/api/voices", "/api/radio", "/api/radio/search",
+            "/api/listen", "/api/screenshot", "/api/screen/live", "/api/nowplaying/art")
 USER_POST = ("/api/view", "/api/bubble", "/api/say", "/api/audio", "/api/screen", "/api/radio/play", "/api/alert/stop",
              "/api/radio/step", "/api/audio/toggle",
              "/api/time", "/api/weather/say", "/api/message", "/api/brightness")
@@ -6509,27 +6560,42 @@ class Handler(BaseHTTPRequestHandler):
     def send_file(self, path, ctype):
         """Plik z obsługą Range (przewijanie nagrań w przeglądarce)."""
         size = os.path.getsize(path)
-        start, end = 0, size - 1
+        start, end = 0, max(0, size - 1)
         m = re.match(r"bytes=(\d*)-(\d*)", self.headers.get("Range", ""))
         if m and (m.group(1) or m.group(2)):
             if m.group(1):
                 start = int(m.group(1))
                 end = int(m.group(2)) if m.group(2) else size - 1
             else:
-                start = max(0, size - int(m.group(2)))
+                req_len = int(m.group(2))
+                if req_len <= 0:
+                    start = size
+                else:
+                    start = max(0, size - req_len)
+                end = size - 1
             end = min(end, size - 1)
+            if size == 0 or start >= size or start > end:
+                self.send_response(416)
+                self.send_header("Content-Range", "bytes */%d" % size)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
             self.send_response(206)
             self.send_header("Content-Range", "bytes %d-%d/%d" % (start, end, size))
+            length = end - start + 1
         else:
             self.send_response(200)
+            length = size
         self.send_header("Content-Type", ctype)
         self.send_header("Accept-Ranges", "bytes")
-        self.send_header("Content-Length", str(end - start + 1))
+        self.send_header("Content-Length", str(length))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
+        if length == 0:
+            return
         with open(path, "rb") as f:
             f.seek(start)
-            left = end - start + 1
+            left = length
             while left > 0:
                 b = f.read(min(left, 1 << 16))
                 if not b:
@@ -6970,21 +7036,20 @@ class Handler(BaseHTTPRequestHandler):
                 os.unlink(tmp)
                 return self.send(400, {"error": "przerwane przesyłanie"})
             q = self.path.partition("?")[2]
-            if path == "/api/message":
-                out = announce_audio(tmp, "chime=0" not in q)
-                os.unlink(tmp)
-            elif path == "/api/photos/upload":
-                from urllib.parse import parse_qs
-                name = safe_name(parse_qs(q).get("name", [""])[0], IMG_EXT)
-                os.makedirs(PHOTO_DIR, exist_ok=True)
-                os.chmod(PHOTO_DIR, 0o755)
-                dst = os.path.join(PHOTO_DIR, name)
-                os.replace(tmp, dst)
-                os.chmod(dst, 0o644)
-                out = "Zdjęcie: " + name
-            elif path == "/api/faces/upload":
-                from urllib.parse import parse_qs
-                try:
+            try:
+                if path == "/api/message":
+                    out = announce_audio(tmp, "chime=0" not in q)
+                elif path == "/api/photos/upload":
+                    from urllib.parse import parse_qs
+                    name = safe_name(parse_qs(q).get("name", [""])[0], IMG_EXT)
+                    os.makedirs(PHOTO_DIR, exist_ok=True)
+                    os.chmod(PHOTO_DIR, 0o755)
+                    dst = os.path.join(PHOTO_DIR, name)
+                    os.replace(tmp, dst)
+                    os.chmod(dst, 0o644)
+                    out = "Zdjęcie: " + name
+                elif path == "/api/faces/upload":
+                    from urllib.parse import parse_qs
                     name = person_name(parse_qs(q).get("name", [""])[0])
                     if not faces_installed():
                         raise ValueError("najpierw zainstaluj rozpoznawanie twarzy")
@@ -6997,25 +7062,27 @@ class Handler(BaseHTTPRequestHandler):
                     os.replace(tmp, tmp + (ext if ext in IMG_EXT else ".jpg"))
                     tmp += ext if ext in IMG_EXT else ".jpg"
                     faces_add(name, tmp, move=True)
-                finally:
-                    if os.path.exists(tmp):
+                    out = "Dodano zdjęcie osoby %s%s" % (name, " (na zdjęciu %d twarze — wzorcem jest największa)" % r["faces"]
+                                                         if r["faces"] > 1 else "")
+                elif path == "/api/restore":
+                    with open(tmp, "rb") as f:
+                        blob = f.read()
+                    out = restore_backup(blob)
+                else:
+                    deb = os.path.join(UPDATE_DIR, "kiosk-setup-upload.deb")
+                    os.replace(tmp, deb)
+                    pkg = qrun(["dpkg-deb", "-f", deb, "Package"]).strip()
+                    if pkg not in PKG_NAMES:
+                        os.unlink(deb)
+                        return self.send(400, {"error": "to nie jest pakiet kiosk-setup ani kiosk-setup-light (.deb)"})
+                    ver = qrun(["dpkg-deb", "-f", deb, "Version"]).strip()
+                    out = "Pakiet %s przesłany. " % ver + start_update("file", deb)
+            finally:
+                if os.path.exists(tmp):
+                    try:
                         os.unlink(tmp)
-                out = "Dodano zdjęcie osoby %s%s" % (name, " (na zdjęciu %d twarze — wzorcem jest największa)" % r["faces"]
-                                                     if r["faces"] > 1 else "")
-            elif path == "/api/restore":
-                with open(tmp, "rb") as f:
-                    blob = f.read()
-                os.unlink(tmp)
-                out = restore_backup(blob)
-            else:
-                deb = os.path.join(UPDATE_DIR, "kiosk-setup-upload.deb")
-                os.replace(tmp, deb)
-                pkg = qrun(["dpkg-deb", "-f", deb, "Package"]).strip()
-                if pkg not in PKG_NAMES:
-                    os.unlink(deb)
-                    return self.send(400, {"error": "to nie jest pakiet kiosk-setup ani kiosk-setup-light (.deb)"})
-                ver = qrun(["dpkg-deb", "-f", deb, "Version"]).strip()
-                out = "Pakiet %s przesłany. " % ver + start_update("file", deb)
+                    except OSError:
+                        pass
             log("przesłano %s (%d kB)" % (path, n // 1024))
             return self.send(200, {"ok": True, "output": out})
         except (ValueError, TypeError) as e:
@@ -7812,7 +7879,7 @@ img.shot{display:block;width:100%;border-radius:var(--r);border:1px solid var(--
 <div class="hint">Ulubione stacje są też w HA (lista „Radio”) i w harmonogramie (budzik z radiem, głośność narasta przez minutę). Wyszukiwarka: radio-browser.info.</div></div>
 <h3>Odtwórz z adresu</h3>
 <form id="pf" class="field"><label for="purl">Adres pliku, strumienia (mp3, radio, dzwonek) albo link YouTube</label>
-<div class="row"><input type="text" class="mono" id="purl" placeholder="http://192.168.0.1:8123/local/dzwonek.mp3 albo https://youtube.com/watch?v=..." style="flex:1;min-width:200px"><button type="submit">Odtwórz</button><button type="button" id="astop">Stop</button><button type="button" id="pfav">Do ulubionych</button></div>
+<div class="row"><input type="text" class="mono" id="purl" placeholder="http://192.168.0.1:8123/local/dzwonek.mp3 albo https://youtube.com/watch?v=..." style="flex:1;min-width:200px"><button type="submit">Odtwórz</button><button type="button" id="astop">Stop</button><button type="button" id="pfav" class="adm">Do ulubionych</button></div>
 <div class="hint">Link YouTube też zadziała — film, transmisja na żywo (.../live) albo sam link do kanału (.../@nazwa, .../c/nazwa) - z kanału kiosk sam weźmie jego aktualną transmisję na żywo. Strumień audio ściąga sam, yt-dlp doinstalowywany automatycznie przy pierwszym użyciu. „Do ulubionych” zapisuje dokładnie ten adres pod podaną nazwą.</div></form>
 </section>
 <section class="card pane" role="tabpanel" id="interkom" aria-labelledby="h-interkom" hidden><h2 id="h-interkom">Wiadomość i interkom</h2>
@@ -8003,7 +8070,7 @@ img.shot{display:block;width:100%;border-radius:var(--r);border:1px solid var(--
 <p class="hint">Użytkownik: nazwa konta domownika (albo dowolna z tokenem jako hasłem), hasło: hasło konta albo token. Przy adresie https wyłącz „Weryfikuj certyfikat SSL”. W HA pojawiają się też encje „Aktualizacja”, „Automatyczne aktualizacje” i „Sprawdź aktualizacje” — kiosk widać w Ustawienia → Aktualizacje.</p>
 <h3>Ekran jako kamera RTSP</h3>
 <p class="hint">Dla Frigate, go2rtc i NVR-ów, które potrzebują RTSP zamiast MJPEG — mniejsze opóźnienie i przepustowość. Serwer RTSP działa na kiosku i obsługuje jednego widza na raz (typowe dla NVR-a nagrywającego jeden strumień); każde kolejne połączenie dostaje świeży strumień w kilka sekund.</p>
-<form id="rtf"><label class="check"><input type="checkbox" id="rten"> RTSP włączone</label>
+<form id="rtspf"><label class="check"><input type="checkbox" id="rtspen"> RTSP włączone</label>
 <div class="grid2"><div class="field"><label for="rtw">Szerokość (px)</label><input type="number" id="rtw" min="320" max="1920" value="960"></div>
 <div class="field"><label for="rtfps">Klatki/s</label><input type="number" id="rtfps" min="1" max="15" value="8"></div></div>
 <div class="row"><button type="submit" class="primary">Zapisz</button><span id="rtst" class="hint" style="align-self:center"></span></div></form>
@@ -8276,7 +8343,7 @@ $('mdetect').onclick=async()=>{
 };
 function haUrls(){ const b=location.origin+location.pathname.replace(/[^/]*$/,''); $('hamjpeg').textContent=b+'api/screen/live?w=960&fps=5'; $('hastill').textContent=b+'api/screenshot';
   $('hartsp').textContent='rtsp://'+location.hostname+':8554/kiosk'; }
-$('rtf').addEventListener('submit', e=>{ e.preventDefault(); act(()=>post('api/screen-rtsp',{enabled:$('rten').checked, width:Number($('rtw').value), fps:Number($('rtfps').value)})).then(()=>setTimeout(()=>loadExt().catch(()=>{}),2000)); });
+$('rtspf').addEventListener('submit', e=>{ e.preventDefault(); act(()=>post('api/screen-rtsp',{enabled:$('rtspen').checked, width:Number($('rtw').value), fps:Number($('rtfps').value)})).then(()=>setTimeout(()=>loadExt().catch(()=>{}),2000)); });
 async function loadMqtt(){ try{ haUrls(); }catch(e){}
   const m=await api('api/mqtt');
   $('men').checked=m.enabled; $('mhost').value=m.host||''; $('mport').value=m.port||1883; $('muser').value=m.user||'';
@@ -8350,11 +8417,12 @@ async function loadVoices(){
 $('chime').onchange=()=>post('api/audio',{chime:$('chime').checked}).then(()=>toast($('chime').checked?'Gong włączony':'Gong wyłączony','okm')).catch(e=>toast(e.message,'err'));
 let duckT; $('duck').addEventListener('input', ()=>{ $('duckv').textContent=$('duck').value; clearTimeout(duckT); duckT=setTimeout(()=>post('api/audio',{duck:Number($('duck').value)}).catch(e=>toast(e.message,'err')), 400); });
 $('chimetest').onclick=()=>act(()=>post('api/audio',{test_chime:true}), 'Gong');
-$('voice').addEventListener('change', ()=>{ voiceHint(); post('api/voices',{default:$('voice').value}).then(()=>toast('Domyślny głos zmieniony','okm')).catch(e=>toast(e.message,'err')); });
+$('voice').addEventListener('change', ()=>{ voiceHint(); if(ME==='admin') post('api/voices',{default:$('voice').value}).then(()=>toast('Domyślny głos zmieniony','okm')).catch(e=>toast(e.message,'err')); });
 $('pf').addEventListener('submit', e=>{ e.preventDefault(); act(()=>post('api/audio',{url:$('purl').value.trim()})); });
-$('pfav').onclick=()=>{ const url=$('purl').value.trim(); if(!url){ toast('Podaj adres','err'); return; }
+$('pfav').onclick=async()=>{ const url=$('purl').value.trim(); if(!url){ toast('Podaj adres','err'); return; }
   const n=(prompt('Nazwa dla ulubionych:', '')||'').trim(); if(!n) return;
-  const st=RADIO.stations.filter(x=>x.name!==n).concat([{name:n.slice(0,80), url}]);
+  if(!RADIO._loaded) await loadRadio().catch(()=>{});
+  const st=(RADIO.stations||[]).filter(x=>x.name!==n).concat([{name:n.slice(0,80), url}]);
   act(()=>post('api/radio',{stations:st}), 'Dodano do ulubionych: '+n).then(loadRadio); };
 $('saytime').onclick=()=>act(()=>post('api/time',{date:$('tdate').checked, bubble:$('tbubble').checked, weather:$('tweather').checked, voice:$('voice').value}));
 $('sayweather').onclick=()=>act(()=>post('api/weather/say',{bubble:$('tbubble').checked, voice:$('voice').value}));
@@ -8603,8 +8671,9 @@ async function loadWifi(){ const r=await api('api/wifi');
   return r; }
 $('wfmode').onchange=()=>{ $('wfstatic').hidden=$('wfmode').value!=='static'; };
 $('wfscan').onclick=()=>{ $('wfscanres').textContent='Szukam…'; post('api/wifi/scan',{iface:$('wfiface').value}).then(r=>{
-  $('wfssids').replaceChildren(...r.networks.map(n=>{ const o=document.createElement('option'); o.value=n.ssid; o.label=sigTxt(n.signal_dbm)+(n.secured?' · zabezpieczona':' · otwarta'); return o; }));
-  $('wfscanres').textContent=r.networks.length?('Znaleziono: '+r.networks.map(n=>n.ssid+' ('+n.signal_dbm+' dBm)').join(', ')):'Nie znaleziono sieci.'; }).catch(e=>{ $('wfscanres').textContent=''; toast(e.message,'err'); }); };
+  const nets=(r.output && r.output.networks) || r.networks || [];
+  $('wfssids').replaceChildren(...nets.map(n=>{ const o=document.createElement('option'); o.value=n.ssid; o.label=sigTxt(n.signal_dbm)+(n.secured?' · zabezpieczona':' · otwarta'); return o; }));
+  $('wfscanres').textContent=nets.length?('Znaleziono: '+nets.map(n=>n.ssid+' ('+n.signal_dbm+' dBm)').join(', ')):'Nie znaleziono sieci.'; }).catch(e=>{ $('wfscanres').textContent=''; toast(e.message,'err'); }); };
 $('wff').addEventListener('submit', e=>{ e.preventDefault();
   const b={iface:$('wfiface').value, ssid:$('wfssid').value, password:$('wfpass').value, keep_password:!$('wfpass').value, mode:$('wfmode').value,
            address:$('wfaddr').value.trim(), gateway:$('wfgw').value.trim(), dns:$('wfdns').value.trim()};
@@ -8793,7 +8862,7 @@ async function loadExt(){ const r=await api('api/extras'); EXT=r;
     x.onclick=()=>act(()=>api('api/photos/'+encodeURIComponent(f),{method:'DELETE'})).then(()=>loadExt()); d.append(i,x); return d; }));
   if(!r.photos.length) $('phlist').textContent='Brak zdjęć.';
   const c=r.calendar; if(!clDirty){ $('clen').checked=c.enabled; $('clents').value=c.entities.join(', '); $('clics').value=(c.ics_urls||[]).join('\n'); $('cldays').value=c.days; $('clpos').value=c.overlay; $('clstyle').value=c.style||'normal'; $('cltick').checked=c.ticker; }
-  const rt=r.screen_rtsp||{}; $('rten').checked=!!rt.enabled; $('rtw').value=rt.width||960; $('rtfps').value=rt.fps||8;
+  const rt=r.screen_rtsp||{}; $('rtspen').checked=!!rt.enabled; $('rtw').value=rt.width||960; $('rtfps').value=rt.fps||8;
   $('rtst').textContent=rt.enabled?(rt.running?'działa':(rt.error?('błąd: '+rt.error):'uruchamianie…')):'';
   const ag=(r.info||{}).agenda||{}; $('clnow').textContent=ag.error?('Błąd: '+ag.error):((ag.events||[]).map(e=>e.when+(e.time?' '+e.time:'')+'  '+e.summary).join('\n'));
   const m=r.motion; $('moen').checked=m.enabled; const cams=[...Array(r.cameras).keys()].map(i=>String(i+1));
@@ -8863,15 +8932,16 @@ function rdNow(a){ const play=a&&a.state==='playing';
   document.querySelectorAll('.rdnow').forEach(el=>{ el.querySelector('.rdst').textContent=play?'▶':(a&&a.state==='paused'?'❚❚':'■'); });
   const t=a&&a.title&&!/^[a-z]+:\/\//i.test(a.title)?a.title:'', st=RADIO&&RADIO.playing;
   const txt=!play?'Cisza':(st&&t&&t!==st?st+' — '+t:(st||t||'Gra')); document.querySelectorAll('.rdnow .rdtt').forEach(el=>{ el.textContent=txt; }); }
-async function loadRadio(){ RADIO=await api('api/radio'); rdTiles(); $('rdsel').replaceChildren(...RADIO.stations.map(s=>opt(s.name,s.name))); if(!RADIO.stations.length) $('rdsel').append(opt('','(dodaj stacje wyszukiwarką)')); if(RADIO.playing) $('rdsel').value=RADIO.playing; }
+async function loadRadio(){ RADIO=await api('api/radio'); RADIO._loaded=true; rdTiles(); $('rdsel').replaceChildren(...RADIO.stations.map(s=>opt(s.name,s.name))); if(!RADIO.stations.length) $('rdsel').append(opt('','(dodaj stacje wyszukiwarką)')); if(RADIO.playing) $('rdsel').value=RADIO.playing; }
 $('rdplay').onclick=()=>{ if(!$('rdsel').value) return toast('Najpierw dodaj stację','err'); act(()=>post('api/radio/play',{station:$('rdsel').value})).then(loadRadio); };
 $('rdstop').onclick=()=>act(()=>post('api/radio/play',{station:'OFF'})).then(loadRadio);
 $('rdfind').onclick=async()=>{ try{ const r=await api('api/radio/search?q='+encodeURIComponent($('rdq').value.trim()));
   $('rdres').replaceChildren(...r.results.slice(0,15).map(s=>{ const row=document.createElement('div'); row.className='row'; row.style.margin='6px 0';
     const t=document.createElement('span'); t.style.flex='1'; t.textContent=s.name+' · '+(s.country||'')+' '+(s.codec||'')+(s.bitrate?' '+s.bitrate+' kb/s':'');
     const p=document.createElement('button'); p.type='button'; p.textContent='Posłuchaj'; p.onclick=()=>act(()=>post('api/radio/play',{url:s.url}));
-    const a=document.createElement('button'); a.type='button'; a.textContent='Do ulubionych'; a.onclick=()=>{ const st=RADIO.stations.filter(x=>x.name!==s.name).concat([{name:s.name.slice(0,80), url:s.url}]); act(()=>post('api/radio',{stations:st})).then(loadRadio); };
-    row.append(t,p,a); return row; }));
+    row.append(t,p);
+    if(ME==='admin'){ const a=document.createElement('button'); a.type='button'; a.textContent='Do ulubionych'; a.onclick=()=>{ const st=(RADIO.stations||[]).filter(x=>x.name!==s.name).concat([{name:s.name.slice(0,80), url:s.url}]); act(()=>post('api/radio',{stations:st})).then(loadRadio); }; row.append(a); }
+    return row; }));
   if(!r.results.length) $('rdres').textContent='Nic nie znaleziono.'; }catch(e){ toast(e.message,'err'); } };
 $('lsnb').onclick=async()=>{ const b=$('lsnb'); b.disabled=true; b.textContent='Słucham 10 s…';
   try{ const r=await fetch('api/listen?seconds=10'); if(!r.ok){ const j=await r.json().catch(()=>({})); throw new Error(j.error||('Błąd '+r.status)); }
@@ -8893,7 +8963,7 @@ async function loadUsers(){ const r=await api('api/users');
     const c=document.createElement('td'); const d=document.createElement('button'); d.type='button'; d.textContent='Usuń'; d.onclick=()=>act(()=>api('api/users/'+encodeURIComponent(u.name),{method:'DELETE'})).then(loadUsers); c.append(d); tr.append(a,b,c); return tr; }));
   if(!r.users.length){ const tr=document.createElement('tr'); const td=document.createElement('td'); td.className='hint'; td.textContent='Brak kont — logowanie tokenem.'; tr.append(td); $('ustab').append(tr); } }
 $('usf').addEventListener('submit', e=>{ e.preventDefault(); act(()=>post('api/users',{name:$('usname').value.trim(), password:$('uspass').value, role:$('usrole').value})).then(()=>{ $('uspass').value=''; loadUsers(); }); });
-function peerRow(p, known){ const tr=document.createElement('tr'); const a=document.createElement('td'); const l=document.createElement('a'); l.href='http://'+p.host+':'+location.port+'/'; l.textContent=p.host; l.target='_blank'; l.style.color='var(--blue)'; a.append(l);
+function peerRow(p, known){ const tr=document.createElement('tr'); const a=document.createElement('td'); const l=document.createElement('a'); l.href=location.protocol+'//'+p.host+(location.port?':'+location.port:'')+'/'; l.textContent=p.host; l.target='_blank'; l.style.color='var(--blue)'; a.append(l);
   const b=document.createElement('td'); b.textContent=known?(p.ok?((p.name||'')+' · '+(p.mode||'')+' · '+(p.version||'')):'błąd: '+p.error):((p.name||'')+' '+(p.version||'')+' — nie dodany');
   const c=document.createElement('td'); const w=document.createElement('div'); w.className='row'; w.style.gap='6px';
   if(known){ const cp=document.createElement('button'); cp.type='button'; cp.textContent='Kopiuj ustawienia tam'; cp.onclick=()=>{ if(confirm('Zastąpić ustawienia kiosku '+p.host+' ustawieniami tego kiosku?')) act(()=>post('api/peers/copy',{host:p.host})); };
@@ -8918,6 +8988,8 @@ function applyLight(){ // wersja light: bez mowy — chowa przyciski i pola zwi�
   const qs=$('qsayf'); hide(qs && (qs.closest('.block')||qs)); hide(document.querySelector('[data-proxy="saytime"]'));
   const v=$('voice'); if(v) hide(v.closest('.field')||v.parentElement); hide($('voicehint'));
   const b=$('bsay'); if(b) hide(b.closest('label')||b);
+  const mg=$('mhgens'); if(mg) hide(mg.closest('label')||mg);
+  const mp=$('mhprivs'); if(mp) hide(mp.closest('label')||mp);
   const ch=$('chime'); if(ch) hide(ch.closest('.field'));        // gong i przyciszanie — tylko dla komunikatów głosowych
   const gl=document.querySelector('.subnav a[data-pane="glos"]'); if(gl) gl.textContent='Głośność';
   const gh=$('h-glos'); if(gh) gh.textContent='Głośność';
@@ -8949,6 +9021,8 @@ function showTab(id, focus){
   if(g==='dzwiek') loadRadio().catch(()=>{});
   if(adm && g==='system'){ loadUpdate().catch(e=>toast(e.message,'err')); loadUsers().catch(()=>{}); loadName().catch(()=>{}); loadRo().catch(()=>{}); loadCockpit().catch(()=>{}); }
   if(adm && id==='kioski') loadPeers().catch(()=>{});
+  if(adm && id==='mqtt'){ loadMqtt().catch(()=>{}); loadExt().catch(()=>{}); }
+  if(adm && id==='mesh') loadMesh().catch(()=>{});
   if(adm && id==='siec') loadWifi().catch(e=>toast(e.message,'err'));
   if(adm && id==='twarze') loadFaces().catch(e=>toast(e.message,'err'));
   // telefon: dolne zakładki i pasek „wstecz” w ustawieniach
@@ -8973,7 +9047,9 @@ document.querySelectorAll('.subnav').forEach(nav=>nav.addEventListener('keydown'
   const t=tabs[(i+d+tabs.length)%tabs.length]; if(t) showTab(t.dataset.pane, true);
 }));
 window.addEventListener('hashchange', ()=>showTab(location.hash.slice(1)));
-api('api/me').then(r=>{ ME=r.role; LIGHT=!!r.light; applyRole(); applyLight(); showTab(location.hash.slice(1)||'start'); }).catch(()=>{});
+api('api/me').then(r=>{ ME=r.role; LIGHT=!!r.light; applyRole(); applyLight(); showTab(location.hash.slice(1)||'start');
+  if(ME==='admin'){ loadConfig().catch(e=>toast(e.message,'err')); loadWeather().catch(()=>{}); loadDisplays().catch(()=>{}); loadMqtt().catch(()=>{}); loadMesh().catch(()=>{}); }
+}).catch(()=>{});
 applyRole(); showTab(location.hash.slice(1)||'start');
 
 
@@ -9110,7 +9186,7 @@ $('vecancel').onclick=()=>{ $('ved').hidden=true; VED_OLD=null; };
 $('vnew').onclick=()=>vedOpen(null).catch(e=>toast(e.message,'err'));
 $('vfromscreen').onclick=()=>{ const n=(prompt('Nazwa widoku dla tego, co jest teraz na ekranie:')||'').trim(); if(n) act(()=>post('api/views',{name:n}), 'Zapisano widok „'+n+'”').then(loadViews); };
 fillHelp('kecaj/kiosk','192.168.0.1');
-loadConfig().catch(e=>toast(e.message,'err')); loadVoices().catch(()=>{}); loadWeather().catch(()=>{}); loadDisplays().catch(()=>{}); loadViews().catch(()=>{}); loadMqtt().catch(()=>{}); loadMesh().catch(()=>{}); loadStatus(); setInterval(loadStatus, 15000);
+loadVoices().catch(()=>{}); loadViews().catch(()=>{}); loadStatus(); setInterval(loadStatus, 15000);
 </script></body></html>
 """
 

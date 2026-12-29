@@ -25,6 +25,8 @@ open_fw() {
     command -v iptables >/dev/null || return 0
     iptables -I "${FW_RULE[@]}" 2>/dev/null && FW_OPEN=1
     trap close_fw EXIT
+    trap 'close_fw; exit 130' INT
+    trap 'close_fw; exit 143' TERM
 }
 close_fw() { [ -n "${FW_OPEN:-}" ] && iptables -D "${FW_RULE[@]}" 2>/dev/null; FW_OPEN=; }
 

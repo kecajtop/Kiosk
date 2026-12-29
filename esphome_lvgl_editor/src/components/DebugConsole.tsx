@@ -55,6 +55,25 @@ export const DebugConsole: React.FC = () => {
     }
   }, [logs, isMinimized]);
 
+  const safeStringify = (value: any): string => {
+    const seen = new WeakSet();
+    try {
+      return JSON.stringify(
+        value,
+        (_k, v) => {
+          if (typeof v === 'object' && v !== null) {
+            if (seen.has(v)) return '[Circular]';
+            seen.add(v);
+          }
+          return v;
+        },
+        2
+      );
+    } catch {
+      return String(value);
+    }
+  };
+
   const addLog = (type: LogEntry['type'], message: string, data?: any) => {
     const entry: LogEntry = {
       id: logIdCounter.current++,
@@ -63,7 +82,9 @@ export const DebugConsole: React.FC = () => {
       message,
       data
     };
-    setLogs(prev => [...prev, entry]);
+    setTimeout(() => {
+      setLogs(prev => [...prev.slice(-299), entry]);
+    }, 0);
   };
 
   const clearLogs = () => {
@@ -267,7 +288,7 @@ export const DebugConsole: React.FC = () => {
                       wordBreak: 'break-all'
                     }}
                   >
-                    {JSON.stringify(log.data, null, 2)}
+                    {safeStringify(log.data)}
                   </pre>
                 )}
               </div>

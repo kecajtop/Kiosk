@@ -106,6 +106,12 @@ export const PropertiesPanel: React.FC = () => {
       );
     }
 
+    const parseNumInput = (raw: string) => {
+      if (raw.trim() === '') return undefined;
+      const n = parseFloat(raw);
+      return Number.isNaN(n) ? undefined : n;
+    };
+
     return (
       <div style={{ marginBottom: '8px' }}>
         <label style={{ display: 'block', marginBottom: '3px', fontSize: '11px', color: '#aaa' }}>
@@ -113,8 +119,8 @@ export const PropertiesPanel: React.FC = () => {
         </label>
         <input
           type={type}
-          value={value as string | number || ''}
-          onChange={(e) => handleChange(key as keyof Widget, type === 'number' ? parseFloat(e.target.value) : e.target.value)}
+          value={value !== undefined && value !== null ? String(value) : ''}
+          onChange={(e) => handleChange(key as keyof Widget, type === 'number' ? parseNumInput(e.target.value) : e.target.value)}
           style={{
             width: '100%',
             padding: '4px 6px',
@@ -130,6 +136,11 @@ export const PropertiesPanel: React.FC = () => {
   };
 
   const renderFieldGroup = (fields: Array<{label: string, key: string, type?: 'text' | 'number'}>) => {
+    const parseNumInput = (raw: string) => {
+      if (raw.trim() === '') return undefined;
+      const n = parseFloat(raw);
+      return Number.isNaN(n) ? undefined : n;
+    };
     return (
       <div style={{ display: 'grid', gridTemplateColumns: `repeat(${fields.length}, 1fr)`, gap: '6px', marginBottom: '8px' }}>
         {fields.map(field => {
@@ -141,8 +152,8 @@ export const PropertiesPanel: React.FC = () => {
               </label>
               <input
                 type={field.type || 'number'}
-                value={value || ''}
-                onChange={(e) => handleChange(field.key as keyof Widget, field.type === 'text' ? e.target.value : parseFloat(e.target.value))}
+                value={value !== undefined && value !== null ? String(value) : ''}
+                onChange={(e) => handleChange(field.key as keyof Widget, field.type === 'text' ? e.target.value : parseNumInput(e.target.value))}
                 style={{
                   width: '100%',
                   padding: '4px 6px',
@@ -789,14 +800,15 @@ export const PropertiesPanel: React.FC = () => {
                     onClick={() => {
                       const page = getCurrentPage();
                       const widgetIndex = page?.widgets.findIndex(w => w.id === selectedWidget?.id);
-                      if (widgetIndex !== undefined && widgetIndex !== -1) {
+                      const basePath = selectedWidgetPath ?? (widgetIndex !== undefined && widgetIndex !== -1 ? `${widgetIndex}` : null);
+                      if (basePath !== null) {
                         const newWidget: any = {
                           type: config.type,
                           x: 10,
                           y: 10,
                           ...config.defaultProps
                         };
-                        addNestedWidget(`${widgetIndex}`, newWidget);
+                        addNestedWidget(basePath, newWidget);
                       }
                       setShowAddWidgetMenu(false);
                     }}
@@ -834,8 +846,9 @@ export const PropertiesPanel: React.FC = () => {
               onSelectWidget={(path) => {
                 const page = getCurrentPage();
                 const widgetIndex = page?.widgets.findIndex(w => w.id === selectedWidget?.id);
-                if (widgetIndex !== undefined && widgetIndex !== -1) {
-                  const fullPath = `${widgetIndex}.${path}`;
+                const basePath = selectedWidgetPath ?? (widgetIndex !== undefined && widgetIndex !== -1 ? `${widgetIndex}` : null);
+                if (basePath !== null) {
+                  const fullPath = `${basePath}.${path}`;
                   selectWidgetByPath(fullPath);
                 }
               }}
@@ -845,9 +858,10 @@ export const PropertiesPanel: React.FC = () => {
                 
                 const page = getCurrentPage();
                 const widgetIndex = page?.widgets.findIndex(w => w.id === selectedWidget?.id);
-                if (widgetIndex === undefined || widgetIndex === -1) return;
+                const basePath = selectedWidgetPath ?? (widgetIndex !== undefined && widgetIndex !== -1 ? `${widgetIndex}` : null);
+                if (basePath === null) return;
                 
-                const fullParentPath = parentPath ? `${widgetIndex}.${parentPath}` : `${widgetIndex}`;
+                const fullParentPath = parentPath ? `${basePath}.${parentPath}` : basePath;
                 
                 const newWidget: any = {
                   type: config.type,
@@ -861,8 +875,9 @@ export const PropertiesPanel: React.FC = () => {
               onDeleteWidget={(path) => {
                 const page = getCurrentPage();
                 const widgetIndex = page?.widgets.findIndex(w => w.id === selectedWidget?.id);
-                if (widgetIndex !== undefined && widgetIndex !== -1) {
-                  const fullPath = `${widgetIndex}.${path}`;
+                const basePath = selectedWidgetPath ?? (widgetIndex !== undefined && widgetIndex !== -1 ? `${widgetIndex}` : null);
+                if (basePath !== null) {
+                  const fullPath = `${basePath}.${path}`;
                   deleteNestedWidget(fullPath);
                 }
               }}

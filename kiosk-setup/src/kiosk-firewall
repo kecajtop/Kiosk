@@ -46,8 +46,20 @@ refresh() {
     esac
     # shellcheck disable=SC2086
     fill_set kiosk_allowed "$(host_of "$KIOSK_URL")" "$(host_of "$UPDATE_URL")" $UBUNTU_DOMAINS $gh
+    set -f
     for u in $(printf '%s' "$KIOSK_RTSP_URLS" | tr ',' ' '); do cams+=("$(host_of "$u")"); done
+    set +f
     fill_set kiosk_cameras "${cams[@]}"
+}
+
+set_fw_state() {
+    [ "${KIOSK_FW_KEEP_STATE:-}" = 1 ] && return 0
+    mkdir -p "$(dirname "$FWCONF")"
+    if [ -f "$FWCONF" ] && grep -q '^FIREWALL_ENABLED=' "$FWCONF"; then
+        sed -i "s/^FIREWALL_ENABLED=.*/FIREWALL_ENABLED=$1/" "$FWCONF"
+    else
+        echo "FIREWALL_ENABLED=$1" >> "$FWCONF"
+    fi
 }
 
 off() {
@@ -57,7 +69,7 @@ off() {
     # Reguły dostępu do SSH/VNC/panelu/MPD dodane przez pakiet.
     iptables -S INPUT 2>/dev/null \
         | grep -E -- "--dport (${PORTS// /|}) " \
-        | grep -E -- '(-s [0-9]|-j DROP)' \
+        | grep -E -- '(-s [0-9]|-i lo|-j DROP)' \
         | sed 's/^-A /-D /' \
         | while read -r rule; do
               # shellcheck disable=SC2086
@@ -73,11 +85,11 @@ save() { command -v netfilter-persistent >/dev/null && netfilter-persistent save
 on() {
     local ADMIN_IPS="" dns net ip p
     [ -r "$FWCONF" ] && . "$FWCONF"
-    off   # od czystego stanu, bez dublowania reguł
+    KIOSK_FW_KEEP_STATE=1 off   # od czystego stanu, bez dublowania reguł
     refresh
     iptables -A OUTPUT -o lo -j ACCEPT
     iptables -A OUTPUT -m state --state ESTABLISHED,RELATED -j ACCEPT
-    for dns in $(awk '/^nameserver/ {print $2}' /etc/resolv.conf); do
+    for dns in $(awk '/^nameserver/ {print $2}' /etc/resolv.conf /run/systemd/resolve/resolv.conf 2>/dev/null | sort -u); do
         is_ip "$dns" || continue
         iptables -A OUTPUT -p udp -d "$dns" --dport 53 -j ACCEPT
         iptables -A OUTPUT -p tcp -d "$dns" --dport 53 -j ACCEPT
@@ -96,6 +108,7 @@ on() {
 
     # Ruch przychodzący: SSH, VNC, panel WWW, MPD.
     if [ -n "$ADMIN_IPS" ]; then
+        for p in $PORTS; do iptables -A INPUT -i lo -p tcp --dport "$p" -j ACCEPT; done
         for ip in ${ADMIN_IPS//,/ }; do
             for p in $PORTS; do iptables -A INPUT -p tcp -s "$ip" --dport "$p" -j ACCEPT; done
         done
@@ -123,8 +136,8 @@ case "${1:-status}" in
         else
             echo "Firewall kiosku: wyłączony (internet bez ograniczeń)"
         fi ;;
-    on)      on; save; echo "Firewall kiosku włączony: do internetu tylko adres kiosku i serwery Ubuntu, sieć lokalna bez ograniczeń." ;;
-    off)     off; save; echo "Firewall kiosku wyłączony — internet bez ograniczeń (także po restarcie)." ;;
+    on)      on; set_fw_state on; save; echo "Firewall kiosku włączony: do internetu tylko adres kiosku i serwery Ubuntu, sieć lokalna bez ograniczeń." ;;
+    off)     off; set_fw_state off; save; echo "Firewall kiosku wyłączony — internet bez ograniczeń (także po restarcie)." ;;
     refresh) if active; then refresh; save; fi ;;
     allow-github)
         if active; then

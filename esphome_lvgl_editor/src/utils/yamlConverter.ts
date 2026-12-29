@@ -61,8 +61,8 @@ const parseColor = (colorStr: string | number | undefined): Color | undefined =>
     ? '0x' + colorStr.toString(16).padStart(6, '0')
     : colorStr;
     
-  // Remove 0x prefix if present
-  const hex = hexStr.toString().replace('0x', '').padStart(6, '0');
+  // Remove # or 0x/0X prefix if present
+  const hex = hexStr.toString().trim().replace(/^(#|0x)/i, '').padStart(6, '0');
   
   return {
     r: parseInt(hex.substring(0, 2), 16),
@@ -98,6 +98,10 @@ const widgetToYaml = (widget: Widget): any => {
   if ((widget as any).border_opa    && !skip('border_opa'))    baseProps.border_opa    = (widget as any).border_opa;
   if (widget.radius !== undefined   && !skip('radius'))        baseProps.radius        = widget.radius;
   if ((widget as any).pad_all !== undefined && !skip('pad_all'))   baseProps.pad_all   = (widget as any).pad_all;
+  if ((widget as any).pad_top !== undefined && !skip('pad_top'))   baseProps.pad_top   = (widget as any).pad_top;
+  if ((widget as any).pad_right !== undefined && !skip('pad_right')) baseProps.pad_right = (widget as any).pad_right;
+  if ((widget as any).pad_bottom !== undefined && !skip('pad_bottom')) baseProps.pad_bottom = (widget as any).pad_bottom;
+  if ((widget as any).pad_left !== undefined && !skip('pad_left')) baseProps.pad_left = (widget as any).pad_left;
   if ((widget as any).pad_row !== undefined && !skip('pad_row'))   baseProps.pad_row   = (widget as any).pad_row;
   if ((widget as any).pad_column !== undefined && !skip('pad_column')) baseProps.pad_column = (widget as any).pad_column;
   if (widget.opacity !== undefined) baseProps.opacity = widget.opacity;
@@ -106,7 +110,14 @@ const widgetToYaml = (widget: Widget): any => {
   if (widget.styles)                         baseProps.styles    = widget.styles;
   if (widget.text_font  && !skip('text_font'))  baseProps.text_font  = widget.text_font;
   if (widget.text_align && !skip('text_align')) baseProps.text_align = widget.text_align;
+  if ((widget as any).text_letter_space !== undefined && !skip('text_letter_space')) baseProps.text_letter_space = (widget as any).text_letter_space;
+  if ((widget as any).text_line_space !== undefined && !skip('text_line_space')) baseProps.text_line_space = (widget as any).text_line_space;
   if ((widget as any).text_color && !skip('text_color')) baseProps.text_color = formatColor((widget as any).text_color);
+  if ((widget as any).layout !== undefined)     baseProps.layout     = (widget as any).layout;
+  if ((widget as any).flex_flow !== undefined)  baseProps.flex_flow  = (widget as any).flex_flow;
+  if ((widget as any).flex_align !== undefined) baseProps.flex_align = (widget as any).flex_align;
+  if ((widget as any).grid_rows !== undefined)  baseProps.grid_rows  = (widget as any).grid_rows;
+  if ((widget as any).grid_cols !== undefined)  baseProps.grid_cols  = (widget as any).grid_cols;
 
   const result: any = {};
 
@@ -327,8 +338,9 @@ export const yamlToConfig = (yamlString: string): LVGLConfig => {
       throw new Error('Invalid YAML format: parsed result is empty or not an object');
     }
     
-    // Extract style_definitions
-    const style_definitions = parsed.style_definitions || parsed.lvgl?.style_definitions || [];
+    // Extract style_definitions (normalize single object to array)
+    const rawStyles = parsed.style_definitions ?? parsed.lvgl?.style_definitions;
+    const style_definitions = Array.isArray(rawStyles) ? rawStyles : (rawStyles ? [rawStyles] : []);
     const parsedStyles = style_definitions.map((style: any) => {
       const styleObj: StyleDefinition = { id: style.id };
       if (style.text_color != null) styleObj.text_color = parseColor(style.text_color);
@@ -359,8 +371,9 @@ export const yamlToConfig = (yamlString: string): LVGLConfig => {
       return styleObj;
     });
 
-    // Extract font definitions
-    const fonts = parsed.font || parsed.lvgl?.font || [];
+    // Extract font definitions (normalize single object to array)
+    const rawFonts = parsed.font ?? parsed.lvgl?.font;
+    const fonts = Array.isArray(rawFonts) ? rawFonts : (rawFonts ? [rawFonts] : []);
     const parsedFonts = fonts.map((font: any) => {
       const fontObj: any = {
         file: font.file,
@@ -411,12 +424,7 @@ export const yamlToConfig = (yamlString: string): LVGLConfig => {
     };
   } catch (error) {
     console.error('Error parsing YAML:', error);
-    return {
-      pages: [{
-        id: 'main_page',
-        widgets: []
-      }]
-    };
+    throw error;
   }
 };
 
@@ -709,6 +717,7 @@ const parseWidget = (w: any, index: number, styles: StyleDefinition[] = [], font
           if (widgetData.text_letter_space !== undefined) baseWidget.text_letter_space = widgetData.text_letter_space;
           if (widgetData.text_line_space !== undefined) baseWidget.text_line_space = widgetData.text_line_space;
           if (widgetData.text_color != null) baseWidget.text_color = parseColor(widgetData.text_color);
+          if (widgetData.opacity !== undefined) baseWidget.opacity = widgetData.opacity;
           if (widgetData.hidden !== undefined) baseWidget.hidden = widgetData.hidden;
           if (widgetData.layout) baseWidget.layout = widgetData.layout;
           if (widgetData.flex_flow) baseWidget.flex_flow = widgetData.flex_flow;
@@ -736,6 +745,11 @@ const parseWidget = (w: any, index: number, styles: StyleDefinition[] = [], font
               if (widgetData.text_color != null) baseWidget.text_color = parseColor(widgetData.text_color);
               break;
             case 'button':
+              if (widgetData.checkable !== undefined) baseWidget.checkable = widgetData.checkable;
+              if (widgetData.widgets) {
+                baseWidget.widgets = widgetData.widgets.map((w: any, idx: number) => parseWidget(w, idx, styles, fonts));
+              }
+              break;
             case 'obj':
               if (widgetData.widgets) {
                 baseWidget.widgets = widgetData.widgets.map((w: any, idx: number) => parseWidget(w, idx, styles, fonts));
@@ -762,10 +776,18 @@ const parseWidget = (w: any, index: number, styles: StyleDefinition[] = [], font
               break;
             case 'slider':
             case 'bar':
+              if (widgetData.min_value !== undefined) baseWidget.min_value = widgetData.min_value;
+              if (widgetData.max_value !== undefined) baseWidget.max_value = widgetData.max_value;
+              if (widgetData.value !== undefined) baseWidget.value = widgetData.value;
+              if (widgetData.animated !== undefined) baseWidget.animated = widgetData.animated;
+              break;
             case 'arc':
               if (widgetData.min_value !== undefined) baseWidget.min_value = widgetData.min_value;
               if (widgetData.max_value !== undefined) baseWidget.max_value = widgetData.max_value;
               if (widgetData.value !== undefined) baseWidget.value = widgetData.value;
+              if (widgetData.start_angle !== undefined) baseWidget.start_angle = widgetData.start_angle;
+              if (widgetData.end_angle !== undefined) baseWidget.end_angle = widgetData.end_angle;
+              if (widgetData.rotation !== undefined) baseWidget.rotation = widgetData.rotation;
               break;
             case 'switch':
             case 'checkbox':
@@ -773,9 +795,13 @@ const parseWidget = (w: any, index: number, styles: StyleDefinition[] = [], font
               if (widgetData.text !== undefined) baseWidget.text = widgetData.text;
               break;
             case 'dropdown':
+              if (widgetData.options) baseWidget.options = widgetData.options;
+              if (widgetData.selected !== undefined) baseWidget.selected = widgetData.selected;
+              break;
             case 'roller':
               if (widgetData.options) baseWidget.options = widgetData.options;
               if (widgetData.selected !== undefined) baseWidget.selected = widgetData.selected;
+              if (widgetData.visible_row_count !== undefined) baseWidget.visible_row_count = widgetData.visible_row_count;
               break;
             case 'textarea':
               // Brakowało tego case'a w ogóle - `text`/`placeholder`/... z YAML nigdy nie
@@ -922,11 +948,25 @@ export const configToPagesYaml = (config: LVGLConfig): string => {
     });
   }
   
+  // Add bg_color if present
+  if (config.bg_color !== undefined) {
+    const bgColor = config.bg_color as any;
+    structure.bg_color = (typeof bgColor === 'object' && bgColor !== null && 'r' in bgColor)
+      ? formatColor(bgColor)
+      : bgColor;
+  }
+
   // Add pages
-  structure.pages = config.pages.map(page => ({
-    id: page.id,
-    widgets: page.widgets.map(widget => widgetToYaml(widget))
-  }));
+  structure.pages = config.pages.map(page => {
+    const p: any = {
+      id: page.id,
+      widgets: page.widgets.map(widget => widgetToYaml(widget))
+    };
+    if (page.page_wrap !== undefined) p.page_wrap = page.page_wrap;
+    if (page.layout !== undefined) p.layout = page.layout;
+    if (page.skip !== undefined) p.skip = page.skip;
+    return p;
+  });
   
   // Add top_layer if present
   if (config.top_layer && config.top_layer.widgets.length > 0) {
@@ -1138,7 +1178,7 @@ export const reconstructFullESPHomeYaml = (rawEsphomeYaml: string, lvglConfig: L
   try {
     const parsed = yaml.load(lvglYaml, { schema: ESP_HOME_SCHEMA }) as any;
     const lvgl = parsed?.lvgl || parsed || {};
-    const knownKeys = new Set(['style_definitions', 'pages', 'top_layer', 'bg_color', 'font']);
+    const knownKeys = new Set(['style_definitions', 'pages', 'top_layer', 'bg_color']);
     for (const k of Object.keys(lvgl)) {
       if (!knownKeys.has(k)) lvglMeta[k] = lvgl[k];
     }
@@ -1184,10 +1224,16 @@ export const reconstructFullESPHomeYaml = (rawEsphomeYaml: string, lvglConfig: L
     });
   }
 
-  lvglStructure.pages = lvglConfig.pages.map(page => ({
-    id: page.id,
-    widgets: page.widgets.map(w => widgetToYaml(w))
-  }));
+  lvglStructure.pages = lvglConfig.pages.map(page => {
+    const p: any = {
+      id: page.id,
+      widgets: page.widgets.map(w => widgetToYaml(w))
+    };
+    if (page.page_wrap !== undefined) p.page_wrap = page.page_wrap;
+    if (page.layout !== undefined) p.layout = page.layout;
+    if (page.skip !== undefined) p.skip = page.skip;
+    return p;
+  });
 
   if (lvglConfig.top_layer && lvglConfig.top_layer.widgets.length > 0) {
     lvglStructure.top_layer = { widgets: lvglConfig.top_layer.widgets.map(w => widgetToYaml(w)) };

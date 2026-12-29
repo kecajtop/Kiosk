@@ -200,12 +200,17 @@ class Grabber:
 
     def next(self, last, timeout=30):
         with self.cond:
-            self.cond.wait_for(lambda: self.seq != last, timeout)
-            return self.seq, self.frame
+            ok = self.cond.wait_for(lambda: self.seq != last, timeout)
+            return (self.seq, self.frame) if ok else (-1, None)
 
     def stop(self):
         try:
             self.p.terminate()
+            try:
+                self.p.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                self.p.kill()
+                self.p.wait(timeout=2)
         except Exception:
             pass
 
@@ -238,7 +243,9 @@ def watch(a):
                     last_snap = now
                     save_jpg(snap, annotate(img, res))
                     big = max(res, key=lambda r: r[0][2] * r[0][3])
-                    save_jpg(facef, crop_face(img, big[0]), 92)
+                    crop = crop_face(img, big[0])
+                    if crop.size > 0:
+                        save_jpg(facef, crop, 92)
                     with open(facef + ".json", "w") as fh:
                         json.dump({"t": now, "faces": len(res), "name": big[1]["name"]}, fh, ensure_ascii=False)
             elif had:

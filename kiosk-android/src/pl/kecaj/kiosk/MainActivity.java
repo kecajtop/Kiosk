@@ -76,6 +76,10 @@ public class MainActivity extends Activity {
 
     final Handler ui = new Handler(Looper.getMainLooper());
     final ExecutorService io = Executors.newCachedThreadPool();
+    ExecutorService scanPool;
+    int scanGen = 0;
+    final List<SslErrorHandler> pendingSsl = new ArrayList<SslErrorHandler>();
+    String pendingSslKey = null;
     SharedPreferences prefs;
     WebView web;
     FrameLayout webRoot;        // web + ewentualny widok pełnoekranowy (HTML5 fullscreen z panelu)
@@ -83,7 +87,7 @@ public class MainActivity extends Activity {
     WebChromeClient.CustomViewCallback fsCallback;
     JSONObject kiosk;           // {url, name, user, token}
     String base;                // http(s)://host:port/
-    boolean volKeys = true;
+    volatile boolean volKeys = true;
     int volAcc = 0, authTries = 0;
     ValueCallback<Uri[]> fileCb;
     final Runnable volSend = new Runnable() { public void run() { sendVolume(); } };
@@ -101,6 +105,28 @@ public class MainActivity extends Activity {
         if (cur == null) showSetup(null);
         else openKiosk(cur);
         if (System.currentTimeMillis() - prefs.getLong("updcheck", 0) > 24L * 3600 * 1000) checkUpdate(false);
+    }
+
+    @Override
+    protected void onDestroy() {
+        ui.removeCallbacksAndMessages(null);
+        scanGen++;
+        if (scanPool != null) { scanPool.shutdownNow(); scanPool = null; }
+        io.shutdownNow();
+        for (SslErrorHandler sh : pendingSsl) { try { sh.cancel(); } catch (Exception ignored) { } }
+        pendingSsl.clear();
+        pendingSslKey = null;
+        if (web != null) {
+            try {
+                ViewGroup p = (ViewGroup) web.getParent();
+                if (p != null) p.removeView(web);
+                web.stopLoading();
+                web.destroy();
+            } catch (Exception ignored) { }
+            web = null;
+        }
+        webRoot = null;
+        super.onDestroy();
     }
 
     @Override
@@ -127,7 +153,7 @@ public class MainActivity extends Activity {
 
     static final String UPDATE_URL = "https://raw.githubusercontent.com/kecajtop/Kiosk/main/android.json";
     static final String INSTALL_ACTION = "pl.kecaj.kiosk.INSTALL";
-    String updApk = "https://github.com/kecajtop/Kiosk/tree/main/releases";
+    volatile String updApk = "https://github.com/kecajtop/Kiosk/tree/main/releases";
 
     int myVersionCode() {
         try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionCode; } catch (Exception e) { return 0; }
@@ -139,22 +165,26 @@ public class MainActivity extends Activity {
 
     static byte[] download(String url, int limit) throws Exception {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
-        c.setConnectTimeout(10000);
-        c.setReadTimeout(30000);
-        c.setInstanceFollowRedirects(true);
-        int code = c.getResponseCode();
-        if (code != 200) throw new Exception("HTTP " + code);
-        InputStream in = c.getInputStream();
-        ByteArrayOutputStream buf = new ByteArrayOutputStream();
-        byte[] b = new byte[16384];
-        int n;
-        while ((n = in.read(b)) > 0) {
-            buf.write(b, 0, n);
-            if (buf.size() > limit) throw new Exception("plik za duży");
+        InputStream in = null;
+        try {
+            c.setConnectTimeout(10000);
+            c.setReadTimeout(30000);
+            c.setInstanceFollowRedirects(true);
+            int code = c.getResponseCode();
+            if (code != 200) throw new Exception("HTTP " + code);
+            in = c.getInputStream();
+            ByteArrayOutputStream buf = new ByteArrayOutputStream();
+            byte[] b = new byte[16384];
+            int n;
+            while ((n = in.read(b)) > 0) {
+                buf.write(b, 0, n);
+                if (buf.size() > limit) throw new Exception("plik za duży");
+            }
+            return buf.toByteArray();
+        } finally {
+            if (in != null) try { in.close(); } catch (Exception ignored) { }
+            c.disconnect();
         }
-        in.close();
-        c.disconnect();
-        return buf.toByteArray();
     }
 
     /** Sprawdza android.json w repozytorium; manual = przycisk (pokazuje też „masz najnowszą”). */
@@ -167,17 +197,21 @@ public class MainActivity extends Activity {
                 if (m.optString("url").length() > 0) updApk = m.optString("url");
                 final boolean newer = m.optInt("versionCode") > myVersionCode();
                 ui.post(new Runnable() { public void run() {
+                    if (isFinishing() || isDestroyed()) return;
                     if (newer && !manual && prefs.getBoolean("autoupd", true)) installUpdate(m);
                     else if (newer) updateDialog(m);
                     else if (manual) toast("Masz najnowszą wersję aplikacji (" + myVersionName() + ")");
                 } });
             } catch (final Exception e) {
-                if (manual) ui.post(new Runnable() { public void run() { toast("Nie udało się sprawdzić aktualizacji: " + e.getMessage()); } });
+                if (manual) ui.post(new Runnable() { public void run() {
+                    if (!isFinishing() && !isDestroyed()) toast("Nie udało się sprawdzić aktualizacji: " + e.getMessage());
+                } });
             }
         } });
     }
 
     void updateDialog(final JSONObject m) {
+        if (isFinishing() || isDestroyed()) return;
         new AlertDialog.Builder(this)
                 .setTitle("Nowa wersja aplikacji Kiosk")
                 .setMessage("Wersja " + m.optString("versionName") + " (masz " + myVersionName() + ").\n\n" + m.optString("notes"))
@@ -191,6 +225,8 @@ public class MainActivity extends Activity {
     void installUpdate(final JSONObject m) {
         toast("Pobieram wersję " + m.optString("versionName") + "…");
         io.execute(new Runnable() { public void run() {
+            android.content.pm.PackageInstaller.Session ses = null;
+            boolean committed = false;
             try {
                 byte[] apk = download(m.getString("url"), 30 * 1024 * 1024);
                 String sha = hex(MessageDigest.getInstance("SHA-256").digest(apk));
@@ -203,22 +239,31 @@ public class MainActivity extends Activity {
                     try { sp.getClass().getMethod("setRequireUserAction", int.class).invoke(sp, 2); } catch (Exception ignored) { }
                 }
                 int sid = pi.createSession(sp);
-                android.content.pm.PackageInstaller.Session ses = pi.openSession(sid);
+                ses = pi.openSession(sid);
                 OutputStream o = ses.openWrite("kiosk.apk", 0, apk.length);
-                o.write(apk);
-                ses.fsync(o);
-                o.close();
+                try {
+                    o.write(apk);
+                    ses.fsync(o);
+                } finally {
+                    o.close();
+                }
                 Intent it = new Intent(MainActivity.this, MainActivity.class).setAction(INSTALL_ACTION);
                 int flags = android.app.PendingIntent.FLAG_UPDATE_CURRENT
                         | (android.os.Build.VERSION.SDK_INT >= 31 ? 0x02000000 /* FLAG_MUTABLE */ : 0);
                 android.app.PendingIntent pend = android.app.PendingIntent.getActivity(MainActivity.this, 7, it, flags);
                 ses.commit(pend.getIntentSender());
-                ses.close();
+                committed = true;
             } catch (final Exception e) {
                 ui.post(new Runnable() { public void run() {
+                    if (isFinishing() || isDestroyed()) return;
                     toast("Aktualizacja nieudana: " + e.getMessage() + " — otwieram pobieranie w przeglądarce");
                     openInBrowser();
                 } });
+            } finally {
+                if (ses != null) {
+                    if (!committed) try { ses.abandon(); } catch (Exception ignored) { }
+                    try { ses.close(); } catch (Exception ignored) { }
+                }
             }
         } });
     }
@@ -227,11 +272,15 @@ public class MainActivity extends Activity {
         try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(updApk))); } catch (Exception ignored) { }
     }
 
+    boolean isWebVisible() {
+        return web != null && webRoot != null && webRoot.getParent() != null;
+    }
+
     @Override
     public void onBackPressed() {
         if (fsCustomView != null) { fsCallback.onCustomViewHidden(); return; }   // najpierw wyjdź z pełnego ekranu
-        if (web != null && web.getParent() != null && web.canGoBack()) web.goBack();
-        else if (web == null && current() != null) openKiosk(current());
+        if (isWebVisible() && web.canGoBack()) web.goBack();
+        else if (!isWebVisible() && current() != null) openKiosk(current());
         else super.onBackPressed();
     }
 
@@ -251,7 +300,7 @@ public class MainActivity extends Activity {
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
         int c = e.getKeyCode();
-        if (volKeys && web != null && web.getParent() != null
+        if (volKeys && isWebVisible()
                 && (c == KeyEvent.KEYCODE_VOLUME_UP || c == KeyEvent.KEYCODE_VOLUME_DOWN)) {
             if (e.getAction() == KeyEvent.ACTION_DOWN) {
                 volAcc += c == KeyEvent.KEYCODE_VOLUME_UP ? 5 : -5;
@@ -318,6 +367,7 @@ public class MainActivity extends Activity {
         Uri u = Uri.parse(s);
         String host = u.getHost();
         if (host == null || host.isEmpty()) return "";
+        if (host.startsWith("[") && host.endsWith("]")) host = host.substring(1, host.length() - 1);
         int port = u.getPort();
         String sch = u.getScheme().toLowerCase();
         if (port < 0) port = sch.equals("https") ? 8443 : 8088;
@@ -394,6 +444,11 @@ public class MainActivity extends Activity {
             web.setWebViewClient(new WebViewClient() {
                 @Override
                 public void onReceivedHttpAuthRequest(WebView v, HttpAuthHandler h, String host, String realm) {
+                    String baseHost = base == null ? null : Uri.parse(base).getHost();
+                    if (baseHost == null || host == null || !baseHost.equalsIgnoreCase(host)) {
+                        h.cancel();
+                        return;
+                    }
                     if (++authTries > 2) {
                         h.cancel();
                         showSetup("Kiosk odrzucił token lub hasło — sprawdź dane logowania.");
@@ -410,14 +465,36 @@ public class MainActivity extends Activity {
 
                 @Override
                 public void onReceivedSslError(WebView v, final SslErrorHandler h, SslError err) {
+                    final String baseHost = base == null ? null : Uri.parse(base).getHost();
+                    final String errHost = err.getUrl() == null ? null : Uri.parse(err.getUrl()).getHost();
+                    if (baseHost == null || errHost == null || !baseHost.equalsIgnoreCase(errHost)) {
+                        h.cancel();
+                        return;
+                    }
                     final String fp = fingerprint(err.getCertificate());
-                    final String host = Uri.parse(base).getHost();
-                    if (fp != null && fp.equals(prefs.getString("pin:" + host, null))) {
+                    if (fp != null && fp.equals(prefs.getString("pin:" + baseHost, null))) {
                         h.proceed();
                         return;
                     }
-                    trustDialog(host, fp, new Runnable() { public void run() { h.proceed(); } },
-                            new Runnable() { public void run() { h.cancel(); showSetup("Połączenie HTTPS odrzucone."); } });
+                    final String key = baseHost + "|" + fp;
+                    if (key.equals(pendingSslKey)) {
+                        pendingSsl.add(h);
+                        return;
+                    }
+                    pendingSslKey = key;
+                    pendingSsl.add(h);
+                    trustDialog(baseHost, fp, new Runnable() { public void run() {
+                        List<SslErrorHandler> hs = new ArrayList<SslErrorHandler>(pendingSsl);
+                        pendingSsl.clear();
+                        pendingSslKey = null;
+                        for (SslErrorHandler sh : hs) sh.proceed();
+                    } }, new Runnable() { public void run() {
+                        List<SslErrorHandler> hs = new ArrayList<SslErrorHandler>(pendingSsl);
+                        pendingSsl.clear();
+                        pendingSslKey = null;
+                        for (SslErrorHandler sh : hs) sh.cancel();
+                        if (!isFinishing() && !isDestroyed()) showSetup("Połączenie HTTPS odrzucone.");
+                    } });
                 }
 
                 @Override
@@ -490,6 +567,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void setVolumeKeys(boolean on) {
             volKeys = on;
             prefs.edit().putBoolean("volkeys", on).apply();
+            if (prefs.getBoolean("player", true) && current() != null) MediaService.start(MainActivity.this);
         }
         @JavascriptInterface public String version() { return myVersionName(); }
     }
@@ -526,52 +604,63 @@ public class MainActivity extends Activity {
     /** Surowe bajty z API kiosku (np. okładka); null przy błędzie HTTP. */
     static byte[] getBytes(SharedPreferences prefs, JSONObject k, String path, int timeout, int limit) throws Exception {
         HttpURLConnection c = (HttpURLConnection) new URL(k.optString("url") + path).openConnection();
-        pinTls(prefs, c, Uri.parse(k.optString("url")).getHost());
-        c.setConnectTimeout(timeout);
-        c.setReadTimeout(timeout);
-        if (k.has("token")) c.setRequestProperty("Authorization", authHeader(k));
-        if (c.getResponseCode() != 200) { c.disconnect(); return null; }
-        InputStream in = c.getInputStream();
-        ByteArrayOutputStream buf = new ByteArrayOutputStream();
-        byte[] b = new byte[16384];
-        int n;
-        while ((n = in.read(b)) > 0) { buf.write(b, 0, n); if (buf.size() > limit) break; }
-        in.close();
-        c.disconnect();
-        return buf.size() > limit ? null : buf.toByteArray();
+        InputStream in = null;
+        try {
+            pinTls(prefs, c, Uri.parse(k.optString("url")).getHost());
+            c.setConnectTimeout(timeout);
+            c.setReadTimeout(timeout);
+            if (k.has("token")) c.setRequestProperty("Authorization", authHeader(k));
+            if (c.getResponseCode() != 200) return null;
+            in = c.getInputStream();
+            ByteArrayOutputStream buf = new ByteArrayOutputStream();
+            byte[] b = new byte[16384];
+            int n;
+            while ((n = in.read(b)) > 0) { buf.write(b, 0, n); if (buf.size() > limit) break; }
+            return buf.size() > limit ? null : buf.toByteArray();
+        } finally {
+            if (in != null) try { in.close(); } catch (Exception ignored) { }
+            c.disconnect();
+        }
     }
 
     static JSONObject httpS(SharedPreferences prefs, JSONObject k, String path, String body, int timeout) throws Exception {
         HttpURLConnection c = (HttpURLConnection) new URL(k.optString("url") + path).openConnection();
-        pinTls(prefs, c, Uri.parse(k.optString("url")).getHost());
-        c.setConnectTimeout(timeout);
-        c.setReadTimeout(timeout);
-        if (k.has("token")) c.setRequestProperty("Authorization", authHeader(k));
-        if (body != null) {
-            c.setRequestMethod("POST");
-            c.setDoOutput(true);
-            c.setRequestProperty("Content-Type", "application/json");
-            OutputStream o = c.getOutputStream();
-            o.write(body.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            o.close();
+        InputStream in = null;
+        OutputStream o = null;
+        try {
+            pinTls(prefs, c, Uri.parse(k.optString("url")).getHost());
+            c.setConnectTimeout(timeout);
+            c.setReadTimeout(timeout);
+            if (k.has("token")) c.setRequestProperty("Authorization", authHeader(k));
+            if (body != null) {
+                c.setRequestMethod("POST");
+                c.setDoOutput(true);
+                c.setRequestProperty("Content-Type", "application/json");
+                o = c.getOutputStream();
+                o.write(body.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                o.close();
+                o = null;
+            }
+            int code = c.getResponseCode();
+            in = code < 400 ? c.getInputStream() : c.getErrorStream();
+            ByteArrayOutputStream buf = new ByteArrayOutputStream();
+            if (in != null) {
+                byte[] b = new byte[8192];
+                int n;
+                while ((n = in.read(b)) > 0) buf.write(b, 0, n);
+            }
+            String s = buf.toString("UTF-8");
+            if (code == 401) throw new SecurityException("zły token lub hasło");
+            JSONObject j;
+            try { j = new JSONObject(s); } catch (Exception e) { j = new JSONObject(); }
+            j.put("_code", code);
+            if (code >= 400 && !j.has("error")) j.put("error", "błąd " + code);
+            return j;
+        } finally {
+            if (o != null) try { o.close(); } catch (Exception ignored) { }
+            if (in != null) try { in.close(); } catch (Exception ignored) { }
+            c.disconnect();
         }
-        int code = c.getResponseCode();
-        InputStream in = code < 400 ? c.getInputStream() : c.getErrorStream();
-        ByteArrayOutputStream buf = new ByteArrayOutputStream();
-        if (in != null) {
-            byte[] b = new byte[8192];
-            int n;
-            while ((n = in.read(b)) > 0) buf.write(b, 0, n);
-            in.close();
-        }
-        c.disconnect();
-        String s = buf.toString("UTF-8");
-        if (code == 401) throw new SecurityException("zły token lub hasło");
-        JSONObject j;
-        try { j = new JSONObject(s); } catch (Exception e) { j = new JSONObject(); }
-        j.put("_code", code);
-        if (code >= 400 && !j.has("error")) j.put("error", "błąd " + code);
-        return j;
     }
 
     /** HTTPS z własnym certyfikatem kiosku: przyjmuj tylko certyfikat o zapamiętanym odcisku. */
@@ -618,7 +707,7 @@ public class MainActivity extends Activity {
     }
 
     void trustDialog(final String host, final String fp, final Runnable yes, final Runnable no) {
-        if (fp == null) { no.run(); return; }
+        if (fp == null || isFinishing() || isDestroyed()) { no.run(); return; }
         StringBuilder pretty = new StringBuilder();
         for (int i = 0; i < 32 && i < fp.length(); i += 2) pretty.append(fp, i, i + 2).append(i % 16 == 14 ? "\n" : ":");
         new AlertDialog.Builder(this)
@@ -689,7 +778,11 @@ public class MainActivity extends Activity {
         vk.setText("Przyciski głośności telefonu sterują kioskiem");
         vk.setTextColor(TEXT);
         vk.setChecked(volKeys);
-        vk.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() { public void onCheckedChanged(android.widget.CompoundButton cb, boolean on) { volKeys = on; prefs.edit().putBoolean("volkeys", on).apply(); } });
+        vk.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() { public void onCheckedChanged(android.widget.CompoundButton cb, boolean on) {
+            volKeys = on;
+            prefs.edit().putBoolean("volkeys", on).apply();
+            if (prefs.getBoolean("player", true) && current() != null) MediaService.start(MainActivity.this);
+        } });
         box.addView(vk);
 
         final CheckBox pl = new CheckBox(this);
@@ -823,9 +916,13 @@ public class MainActivity extends Activity {
 
     /** Szuka kiosków w sieci /24 telefonu (port 8088, /api/ping — bez logowania). */
     void scan() {
+        final int gen = ++scanGen;
+        if (scanPool != null) { scanPool.shutdownNow(); scanPool = null; }
         found.removeAllViews();
         final TextView info = text("Szukam…", MUTED, 14);
         found.addView(info);
+        final ExecutorService pool = Executors.newFixedThreadPool(48);
+        scanPool = pool;
         io.execute(new Runnable() { public void run() {
             final List<String[]> hits = Collections.synchronizedList(new ArrayList<String[]>());
             List<String> prefixes = new ArrayList<>();
@@ -841,33 +938,45 @@ public class MainActivity extends Activity {
                     }
                 }
             } catch (Exception ignored) { }
-            ExecutorService pool = Executors.newFixedThreadPool(48);
             for (final String p : prefixes) {
                 for (int i = 1; i < 255; i++) {
                     final String ip = p + i;
-                    pool.execute(new Runnable() { public void run() {
-                        try {
-                            HttpURLConnection c = (HttpURLConnection) new URL("http://" + ip + ":8088/api/ping").openConnection();
-                            c.setConnectTimeout(600);
-                            c.setReadTimeout(1500);
-                            if (c.getResponseCode() == 200) {
-                                ByteArrayOutputStream buf = new ByteArrayOutputStream();
-                                InputStream in = c.getInputStream();
-                                byte[] b = new byte[4096];
-                                int n;
-                                while ((n = in.read(b)) > 0) buf.write(b, 0, n);
-                                JSONObject j = new JSONObject(buf.toString("UTF-8"));
-                                if (j.optBoolean("kecaj"))
-                                    hits.add(new String[]{ip, j.optString("name", j.optString("hostname", ip)), j.optString("version")});
+                    try {
+                        pool.execute(new Runnable() { public void run() {
+                            HttpURLConnection c = null;
+                            InputStream in = null;
+                            try {
+                                c = (HttpURLConnection) new URL("http://" + ip + ":8088/api/ping").openConnection();
+                                c.setConnectTimeout(600);
+                                c.setReadTimeout(1500);
+                                if (c.getResponseCode() == 200) {
+                                    ByteArrayOutputStream buf = new ByteArrayOutputStream();
+                                    in = c.getInputStream();
+                                    byte[] b = new byte[4096];
+                                    int n;
+                                    while ((n = in.read(b)) > 0) {
+                                        buf.write(b, 0, n);
+                                        if (buf.size() > 65536) break;
+                                    }
+                                    if (buf.size() <= 65536) {
+                                        JSONObject j = new JSONObject(buf.toString("UTF-8"));
+                                        if (j.optBoolean("kecaj"))
+                                            hits.add(new String[]{ip, j.optString("name", j.optString("hostname", ip)), j.optString("version")});
+                                    }
+                                }
+                            } catch (Exception ignored) { }
+                            finally {
+                                if (in != null) try { in.close(); } catch (Exception ignored) { }
+                                if (c != null) c.disconnect();
                             }
-                            c.disconnect();
-                        } catch (Exception ignored) { }
-                    } });
+                        } });
+                    } catch (Exception ignored) { break; }
                 }
             }
             pool.shutdown();
-            try { pool.awaitTermination(30, TimeUnit.SECONDS); } catch (InterruptedException ignored) { }
+            try { pool.awaitTermination(30, TimeUnit.SECONDS); } catch (InterruptedException ignored) { pool.shutdownNow(); }
             ui.post(new Runnable() { public void run() {
+                if (gen != scanGen || isFinishing() || isDestroyed()) return;
                 found.removeAllViews();
                 if (prefixes.isEmpty()) { found.addView(text("Telefon nie jest w sieci Wi-Fi.", BAD, 14)); return; }
                 if (hits.isEmpty()) { found.addView(text("Nie znaleziono kiosków w sieci " + prefixes.get(0) + "0/24. Wpisz adres ręcznie.", MUTED, 14)); return; }

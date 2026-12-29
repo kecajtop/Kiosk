@@ -48,7 +48,8 @@ def read_json(path):
 
 
 def esc(t):
-    return str(t).replace("\\", "\\\\").replace("'", "\\'").replace("%", "%%")
+    s = str(t or "").replace("\\", "\\\\").replace("%", "%%")
+    return ("\\" + s) if s.startswith("@") else s
 
 
 def icon_mvg(name, item, x, y, scale, stroke):
@@ -150,11 +151,13 @@ def render_nowplaying(n, width, out):
         line1 = n["artist"] + " — " + line1
     line2 = " · ".join(x for x in (n.get("source"), n.get("station") if n.get("title") else "") if x)
     tw = width - h - int(h * 0.6)
+    text_col = ["(", "-background", CARD, "-fill", INK, "-font", FONT_BOLD, "-pointsize", str(pt),
+                "-size", "%dx" % tw, "caption:" + esc(line1[:90]), "-trim", "+repage", ")"]
+    if line2.strip():
+        text_col += ["(", "-background", CARD, "-fill", MUTED, "-font", FONT, "-pointsize", str(int(pt * 0.8)),
+                     "label:" + esc(line2[:90]), ")"]
     rows = ["(", icon, ")",
-            "(", "(", "-background", CARD, "-fill", INK, "-font", FONT_BOLD, "-pointsize", str(pt),
-            "-size", "%dx" % tw, "caption:" + esc(line1[:90]), "-trim", "+repage", ")",
-            "(", "-background", CARD, "-fill", MUTED, "-font", FONT, "-pointsize", str(int(pt * 0.8)),
-            "label:" + esc(line2[:90]), ")",
+            "("] + text_col + [
             "-background", CARD, "-gravity", "west", "-append", "-gravity", "west", "-splice", "%dx0" % int(h * 0.3), ")"]
     subprocess.run(["convert", "-respect-parentheses"] + rows +
                    ["-background", CARD, "-gravity", "center", "+append", "+repage",
@@ -189,6 +192,9 @@ def main():
     px = max(18, int(sh * 0.022))
     margin = int(sh * 0.02)
     tmp = tempfile.mkdtemp(prefix="kiosk-status-")
+    import atexit, shutil, signal, sys
+    atexit.register(shutil.rmtree, tmp, True)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
 
     root = tk.Tk()
     root.configure(cursor="none")

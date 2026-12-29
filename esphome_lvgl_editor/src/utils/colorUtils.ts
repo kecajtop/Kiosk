@@ -1,12 +1,12 @@
 // Utility functions for LVGL color handling
 
 export const parseHexColor = (hexValue: string | number | undefined): string => {
-  if (!hexValue) return '#000000';
+  if (hexValue === undefined || hexValue === null || hexValue === '') return '#000000';
   
-  // Convert to string and remove any 0x prefix
+  // Convert to string and remove any # or 0x/0X prefix
   let hexString = typeof hexValue === 'number' 
     ? hexValue.toString(16).padStart(6, '0')
-    : hexValue.toString().replace('0x', '');
+    : hexValue.toString().trim().replace(/^(#|0x)/i, '');
   
   // Pad with zeros if needed
   hexString = hexString.padStart(6, '0');
@@ -47,13 +47,19 @@ export const lightenColor = (rgb: { r: number; g: number; b: number }, percent: 
 
 // Get LVGL opacity value (0-255 to 0-1)
 export const parseOpacity = (opa: string | number | undefined): number => {
-  if (!opa) return 1;
+  if (opa === undefined || opa === null || opa === '') return 1;
   
-  // Handle named opacity values
+  // Handle named opacity values or percentage/numeric strings
   if (typeof opa === 'string') {
-    switch (opa.toUpperCase()) {
+    const upper = opa.trim().toUpperCase();
+    if (upper.endsWith('%')) {
+      const pct = parseFloat(upper.slice(0, -1));
+      if (!Number.isNaN(pct)) return Math.min(1, Math.max(0, pct / 100));
+    }
+    switch (upper) {
       case 'TRANSP': return 0;
       case 'COVER': return 1;
+      case 'OPA_0': return 0;
       case 'OPA_10': return 0.1;
       case 'OPA_20': return 0.2;
       case 'OPA_30': return 0.3;
@@ -63,7 +69,12 @@ export const parseOpacity = (opa: string | number | undefined): number => {
       case 'OPA_70': return 0.7;
       case 'OPA_80': return 0.8;
       case 'OPA_90': return 0.9;
-      default: return 1;
+      case 'OPA_100': return 1;
+      default: {
+        const num = Number(upper);
+        if (!Number.isNaN(num)) return Math.min(1, Math.max(0, num / 255));
+        return 1;
+      }
     }
   }
   

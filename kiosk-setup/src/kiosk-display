@@ -61,7 +61,7 @@ if [ "$KIOSK_SESSION" = desktop ]; then
     [ -n "$BRIGHT" ] && set -- "$@" --brightness "$BRIGHT"
     if [ "$DISPLAY_MAIN_MODE" != auto ] && [ -n "$DISPLAY_MAIN_MODE" ]; then
         set -- "$@" --mode "$DISPLAY_MAIN_MODE"
-    elif [ -z "$cur" ]; then
+    else
         set -- "$@" --auto
     fi
     # Wyłączony albo w lustrze z pulpitem (ta sama pozycja) -> obok pulpitu.

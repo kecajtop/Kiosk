@@ -216,6 +216,7 @@ function buildRow(t){
   const row=document.createElement('div'); row.className='dash';
   row.innerHTML=`<img alt="podgląd"
        style="width:120px;height:68px;object-fit:cover;background:var(--field);border:1px solid var(--line);border-radius:6px;flex-shrink:0"
+       onload="this.style.display=''; this.nextElementSibling.style.display='none'"
        onerror="this.style.display='none'; this.nextElementSibling.style.display='flex'">
     <div style="width:120px;height:68px;border:1px dashed var(--line);border-radius:6px;display:none;align-items:center;justify-content:center;text-align:center;font-size:11px;color:var(--muted);flex-shrink:0">brak<br>podglądu</div>
     <div style="flex:1;min-width:200px"><b class="nm"></b> <span class="tag"></span><br>
@@ -334,24 +335,33 @@ function render(){
 }
 async function loadVideos(id, e){
   const list=await api('api/timelapses/'+id+'/videos');
-  const mergeRow = list.length>=2
-    ? `<div class="vrow"><button data-act="mergeall">Scal wszystkie w jeden plik (${list.length})</button>
-       <span class="hint">Łączy wszystkie poniższe filmy w jeden, w kolejności nagrania. Działa w tle.</span></div>`
-    : '';
-  if(!list.length){ e.vids.innerHTML='<p class="hint">Brak gotowych filmów jeszcze.</p>'; return; }
-  e.vids.innerHTML=mergeRow+list.map(v=>
-    `<div class="vrow"><a href="api/videos/${id}/${v.name}" target="_blank">${v.name}</a>
-     <span class="hint">${fmtBytes(v.size)} · ${new Date(v.mtime*1000).toLocaleString()}</span>
-     <button class="danger" data-del="${v.name}" style="padding:2px 7px;font-size:12px">Usuń</button></div>`
-  ).join('');
-  e.vids.querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{
-    if(!confirm('Usunąć plik '+b.dataset.del+'?')) return;
-    await api('api/videos/'+id+'/'+b.dataset.del, 'DELETE');
-    loadVideos(id, e);
-  });
-  const mb=e.vids.querySelector('[data-act=mergeall]');
+  e.vids.replaceChildren();
+  if(!list.length){
+    const p=document.createElement('p'); p.className='hint'; p.textContent='Brak gotowych filmów jeszcze.';
+    e.vids.appendChild(p); return;
+  }
+  const mergeable=list.filter(v=>!v.name.includes('_scalone_'));
+  let mb=null;
+  if(mergeable.length>=2){
+    const mr=document.createElement('div'); mr.className='vrow';
+    mb=document.createElement('button'); mb.textContent='Scal wszystkie w jeden plik ('+mergeable.length+')';
+    const mh=document.createElement('span'); mh.className='hint'; mh.textContent='Łączy wszystkie dzienne filmy w jeden, w kolejności nagrania. Działa w tle.';
+    mr.append(mb, mh); e.vids.appendChild(mr);
+  }
+  for(const v of list){
+    const row=document.createElement('div'); row.className='vrow';
+    const a=document.createElement('a'); a.href='api/videos/'+encodeURIComponent(id)+'/'+encodeURIComponent(v.name); a.target='_blank'; a.textContent=v.name;
+    const h=document.createElement('span'); h.className='hint'; h.textContent=fmtBytes(v.size)+' · '+new Date(v.mtime*1000).toLocaleString();
+    const b=document.createElement('button'); b.className='danger'; b.style.cssText='padding:2px 7px;font-size:12px'; b.textContent='Usuń';
+    b.onclick=async()=>{
+      if(!confirm('Usunąć plik '+v.name+'?')) return;
+      await api('api/videos/'+encodeURIComponent(id)+'/'+encodeURIComponent(v.name), 'DELETE');
+      loadVideos(id, e);
+    };
+    row.append(a, h, b); e.vids.appendChild(row);
+  }
   if(mb) mb.onclick=async()=>{
-    if(!confirm('Scalić wszystkie '+list.length+' plików w jeden? Dla dużej liczby/dużych '+
+    if(!confirm('Scalić wszystkie '+mergeable.length+' plików w jeden? Dla dużej liczby/dużych '+
                 'plików może to potrwać dłużej - działa w tle, nowy plik pojawi się na '+
                 'liście automatycznie po zakończeniu.')) return;
     mb.disabled=true; mb.textContent='Scalanie w tle…';
@@ -403,6 +413,7 @@ async function act(a,id,e){
         sun_margin_min: +e.esunmarginval.value,
         person_detect: e.epersondetect.checked
       });
+      e.edit.hidden=true;
       editingIds.delete(id);
       await load();
     }catch(err){ alert(err.message); }

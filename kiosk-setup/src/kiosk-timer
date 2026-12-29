@@ -8,9 +8,13 @@ zakładka Automatyka → Minutnik). Kartę rysuje ImageMagick (czcionka DejaVu),
 Tk ją tylko wyświetla. Bez aktywnego minutnika karta się chowa.
 """
 import argparse
+import atexit
 import json
 import os
+import shutil
+import signal
 import subprocess
+import sys
 import tempfile
 import time
 import tkinter as tk
@@ -31,8 +35,11 @@ def read_state():
 
 def render(label, left, total, pt, out):
     mm, ss = divmod(max(0, int(left)), 60)
+    txt = str(label or "Minutnik").replace("\\", "\\\\").replace("%", "%%")
+    if txt.startswith("@"):
+        txt = "\\" + txt
     rows = ["(", "-background", BG, "-fill", ACCENT, "-font", FONT_BOLD, "-pointsize", str(int(pt * 0.8)),
-            "label:" + (label or "Minutnik"), ")",
+            "label:" + txt, ")",
             "(", "-background", BG, "-fill", INK, "-font", FONT_BOLD, "-pointsize", str(int(pt * 1.7)),
             "label:%d:%02d" % (mm, ss), ")"]
     pad = max(8, int(pt * 0.4))
@@ -58,7 +65,10 @@ def main():
     root.configure(bg=BG)
     label = tk.Label(root, borderwidth=0, highlightthickness=0, bg=BG)
     label.pack()
-    tmp = os.path.join(tempfile.mkdtemp(prefix="kiosk-timer-"), "t.png")
+    tmpdir = tempfile.mkdtemp(prefix="kiosk-timer-")
+    atexit.register(shutil.rmtree, tmpdir, True)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    tmp = os.path.join(tmpdir, "t.png")
     state = {"key": None, "img": None}
 
     def refresh():

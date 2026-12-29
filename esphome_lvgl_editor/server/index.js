@@ -148,19 +148,23 @@ function handleWriteFile(req, res, relPath) {
   // from an arbitrary path, which keeps this endpoint from being usable to plant files.
   if (!fs.existsSync(full)) return sendJson(res, 404, { error: 'File not found: ' + relPath });
 
-  let body = '';
+  const chunks = [];
+  let totalBytes = 0;
   let responded = false;
   req.on('data', (chunk) => {
     if (responded) return;
-    body += chunk;
-    if (body.length > MAX_UPLOAD_BYTES) {
+    totalBytes += chunk.length;
+    if (totalBytes > MAX_UPLOAD_BYTES) {
       responded = true;
       sendJson(res, 413, { error: 'File too large' });
       req.destroy();
+      return;
     }
+    chunks.push(chunk);
   });
   req.on('end', () => {
     if (responded) return;
+    const body = Buffer.concat(chunks).toString('utf8');
     if (body.trim().length === 0) {
       return sendJson(res, 400, { error: 'Refusing to write empty content — the file on disk was not touched.' });
     }
@@ -175,8 +179,9 @@ function handleWriteFile(req, res, relPath) {
 }
 
 function serveStatic(res, pathname) {
-  const filePath = path.join(DIST_DIR, pathname === '/' ? 'index.html' : pathname);
-  if (!filePath.startsWith(DIST_DIR)) {
+  const rel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
+  const filePath = path.resolve(DIST_DIR, rel);
+  if (filePath !== DIST_DIR && !filePath.startsWith(DIST_DIR + path.sep)) {
     res.writeHead(403);
     return res.end('Forbidden');
   }
@@ -202,8 +207,13 @@ function serveStatic(res, pathname) {
 const FILE_PREFIX = '/api/esphome/file/';
 
 const server = http.createServer((req, res) => {
-  const url = new URL(req.url, 'http://localhost');
-  const pathname = decodeURIComponent(url.pathname);
+  let pathname;
+  try {
+    const url = new URL(req.url || '/', 'http://localhost');
+    pathname = decodeURIComponent(url.pathname);
+  } catch (e) {
+    return sendJson(res, 400, { error: 'Invalid URL encoding' });
+  }
 
   if (pathname === '/api/esphome/files' && req.method === 'GET') {
     return handleListFiles(res);

@@ -32,11 +32,14 @@ case "${1:-status}" in
             echo "Wyłącz tryb (panel → System → Dysk tylko do odczytu albo sudo kiosk-ro off), uruchom ponownie, zainstaluj i włącz tryb z powrotem."
             exit 1
         fi
-        if ! python3 -m venv --help >/dev/null 2>&1; then
+        if ! python3 -c 'import ensurepip' >/dev/null 2>&1; then
+            apt-get update -q >/dev/null 2>&1 || true
             DEBIAN_FRONTEND=noninteractive apt-get install -y python3-venv || { echo "Brak python3-venv"; exit 1; }
         fi
         open_fw
         trap close_fw EXIT
+        trap 'close_fw; exit 130' INT
+        trap 'close_fw; exit 143' TERM
         rm -rf "$DIR.new"
         echo "Pobieram OpenCV (pip)…"
         python3 -m venv "$DIR.new" && "$DIR.new/bin/pip" install -q --upgrade pip && \

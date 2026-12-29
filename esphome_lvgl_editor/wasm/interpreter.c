@@ -119,6 +119,8 @@ static void apply_common_style(lv_obj_t *obj, cJSON *node) {
     if (has_key(node, "bg_color")) {
         lv_obj_set_style_bg_color(obj, hex_to_color(jstr(node, "bg_color", "#ffffff")), 0);
         lv_obj_set_style_bg_opa(obj, (int)jnum(node, "bg_opa", 255), 0);
+    } else if (has_key(node, "bg_opa")) {
+        lv_obj_set_style_bg_opa(obj, (int)jnum(node, "bg_opa", 255), 0);
     }
     if (has_key(node, "text_color")) {
         lv_obj_set_style_text_color(obj, hex_to_color(jstr(node, "text_color", "#000000")), 0);
@@ -145,12 +147,11 @@ static void apply_common_style(lv_obj_t *obj, cJSON *node) {
         lv_obj_set_style_text_font(obj, font_for_size((int)jnum(node, "text_font", 14)), 0);
     }
 
-    int has_w = has_key(node, "width");
-    int has_h = has_key(node, "height");
-    if (has_w || has_h) {
-        lv_obj_set_size(obj,
-                         has_w ? (int)jnum(node, "width", LV_SIZE_CONTENT) : LV_SIZE_CONTENT,
-                         has_h ? (int)jnum(node, "height", LV_SIZE_CONTENT) : LV_SIZE_CONTENT);
+    if (has_key(node, "width")) {
+        lv_obj_set_width(obj, (int)jnum(node, "width", LV_SIZE_CONTENT));
+    }
+    if (has_key(node, "height")) {
+        lv_obj_set_height(obj, (int)jnum(node, "height", LV_SIZE_CONTENT));
     }
 
     const char *align = jstr(node, "align", NULL);
@@ -166,13 +167,12 @@ static void build_node(lv_obj_t *parent, cJSON *node);
 
 /* ------------------------------------------------------------------- widget `line`/`meter` */
 
+static void free_pts_cb(lv_event_t *e) {
+    free(lv_event_get_user_data(e));
+}
+
 /* Zamienia punkty [x,y] z JSON (tablica par liczb) na lv_point_precise_t[] i podpina do
-   lv_line. UWAGA: lv_line_set_points() NIE kopiuje tablicy - LVGL trzyma sam wskaźnik i
-   czyta go przy każdym rysowaniu, więc tablica musi żyć co najmniej tak długo jak sam
-   obiekt linii. Każde wywołanie lv_preview_render() i tak czyści cały ekran (lv_obj_clean)
-   i buduje drzewo od zera, więc celowo NIE zwalniamy tej pamięci (malloc) - to narzędzie do
-   podglądu na żywo w przeglądarce, a nie firmware na docelowy mikrokontroler, więc kilka
-   krótkotrwałych alokacji na re-render to świadomy kompromis prostoty kodu. */
+   lv_line. Zwalnia bufor automatycznie przez LV_EVENT_DELETE przy czyszczeniu ekranu. */
 static void set_line_points_from_json(lv_obj_t *line_obj, cJSON *points) {
     if (!cJSON_IsArray(points)) return;
     int n = cJSON_GetArraySize(points);
@@ -190,6 +190,7 @@ static void set_line_points_from_json(lv_obj_t *line_obj, cJSON *points) {
         i++;
     }
     lv_line_set_points(line_obj, pts, n);
+    lv_obj_add_event_cb(line_obj, free_pts_cb, LV_EVENT_DELETE, pts);
 }
 
 /* Kąt (w stopniach, konwencja LVGL: 0 = godzina 3, rośnie zgodnie z ruchem wskazówek
@@ -240,29 +241,35 @@ static void add_needle(lv_obj_t *sc, cJSON *n, double range_from, double range_t
     lv_obj_set_style_line_rounded(needle_line, jbool(n, "rounded", 1), 0);
     double value = jnum(n, "value", (range_from + range_to) / 2);
 
+    lv_obj_update_layout(sc);
+    int32_t w = lv_obj_get_width(sc);
+    int32_t h = lv_obj_get_height(sc);
+    double radius = (w < h ? w : h) / 2.0;
+    double outer_r, inner_r;
     if (has_key(n, "radial_offset") || has_key(n, "length")) {
-        lv_obj_update_layout(sc);
-        int32_t w = lv_obj_get_width(sc);
-        int32_t h = lv_obj_get_height(sc);
-        double radius = (w < h ? w : h) / 2.0;
         double radial_offset = jnum_or_pct(n, "radial_offset", 0, radius);
         double length = jnum_or_pct(n, "length", radius * 0.8, radius);
-        double outer_r = radius - radial_offset;
-        double inner_r = outer_r - length;
-        double angle = angle_for_value(value, range_from, range_to, angle_range, rotation);
-        double rad = angle * M_PI / 180.0;
-        double cx = w / 2.0, cy = h / 2.0;
-        lv_point_precise_t *pts = (lv_point_precise_t *)malloc(sizeof(lv_point_precise_t) * 2);
-        if (!pts) return;
-        pts[0].x = (lv_value_precise_t)(cx + inner_r * cos(rad));
-        pts[0].y = (lv_value_precise_t)(cy + inner_r * sin(rad));
-        pts[1].x = (lv_value_precise_t)(cx + outer_r * cos(rad));
-        pts[1].y = (lv_value_precise_t)(cy + outer_r * sin(rad));
-        lv_line_set_points(needle_line, pts, 2);
+        outer_r = radius - radial_offset;
+        inner_r = outer_r - length;
     } else {
-        int r_mod = (int)jnum(n, "r_mod", -10);
-        lv_scale_set_line_needle_value(sc, needle_line, r_mod, (int)value);
+        /* Ręczne liczenie zamiast lv_scale_set_line_needle_value(): w LVGL 9.1.0 funkcja
+           używa pojedynczego statycznego bufora punktów (bug #5906) i nadpisuje poprzednie
+           wskazówki, a dla r_mod >= 0 interpretuje wartość jako absolutną długość w px. */
+        double r_mod = jnum(n, "r_mod", -10);
+        outer_r = radius + r_mod;
+        inner_r = 0.0;
     }
+    double angle = angle_for_value(value, range_from, range_to, angle_range, rotation);
+    double rad = angle * M_PI / 180.0;
+    double cx = w / 2.0, cy = h / 2.0;
+    lv_point_precise_t *pts = (lv_point_precise_t *)malloc(sizeof(lv_point_precise_t) * 2);
+    if (!pts) return;
+    pts[0].x = (lv_value_precise_t)(cx + inner_r * cos(rad));
+    pts[0].y = (lv_value_precise_t)(cy + inner_r * sin(rad));
+    pts[1].x = (lv_value_precise_t)(cx + outer_r * cos(rad));
+    pts[1].y = (lv_value_precise_t)(cy + outer_r * sin(rad));
+    lv_line_set_points(needle_line, pts, 2);
+    lv_obj_add_event_cb(needle_line, free_pts_cb, LV_EVENT_DELETE, pts);
 }
 
 /* Kolorowa sekcja tła tarczy (wskaźnik `arc:`, i uproszczony do jednego koloru `tick_style:`
@@ -281,6 +288,13 @@ static void add_arc_segment(lv_obj_t *sc, cJSON *a, double range_from, double ra
     int aw = (int)jnum(a, "width", 4);
     double a0 = angle_for_value(sv, range_from, range_to, angle_range, rotation);
     double a1 = angle_for_value(ev, range_from, range_to, angle_range, rotation);
+    if (a1 < a0) {
+        double tmp = a0;
+        a0 = a1;
+        a1 = tmp;
+    }
+    uint32_t start_deg = (a1 - a0 >= 360.0) ? 0 : wrap360(a0);
+    uint32_t end_deg = (a1 - a0 >= 360.0) ? 360 : wrap360(a1);
 
     lv_obj_t *arc_obj = lv_arc_create(sc);
     lv_obj_set_size(arc_obj, w, h);
@@ -290,8 +304,8 @@ static void add_arc_segment(lv_obj_t *sc, cJSON *a, double range_from, double ra
     lv_obj_set_style_arc_width(arc_obj, aw, LV_PART_INDICATOR);
     lv_obj_set_style_arc_color(arc_obj, hex_to_color(jstr(a, "color", "#0000ff")), LV_PART_INDICATOR);
     lv_obj_set_style_arc_rounded(arc_obj, false, LV_PART_INDICATOR);
-    lv_arc_set_bg_angles(arc_obj, wrap360(a0), wrap360(a1));
-    lv_arc_set_angles(arc_obj, wrap360(a0), wrap360(a1));
+    lv_arc_set_bg_angles(arc_obj, start_deg, end_deg);
+    lv_arc_set_angles(arc_obj, start_deg, end_deg);
     lv_obj_remove_flag(arc_obj, LV_OBJ_FLAG_CLICKABLE);
 }
 
@@ -507,13 +521,33 @@ static void flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map)
 
 EMSCRIPTEN_KEEPALIVE
 void lv_preview_init(int32_t width, int32_t height) {
-    lv_init();
+    static int lvgl_inited = 0;
+    if (width <= 0 || height <= 0) return;
+
+    if (!lvgl_inited) {
+        lv_init();
+        lvgl_inited = 1;
+    }
+
+    if (g_disp) {
+        lv_display_delete(g_disp);
+        g_disp = NULL;
+    }
+    if (g_draw_buf) {
+        free(g_draw_buf);
+        g_draw_buf = NULL;
+    }
+
+    size_t buf_size = (size_t)width * (size_t)height * 4; /* LV_COLOR_DEPTH 32 -> 4 B/px */
+    g_draw_buf = (uint8_t *)malloc(buf_size);
+    if (!g_draw_buf) {
+        g_width = 0;
+        g_height = 0;
+        return;
+    }
 
     g_width = width;
     g_height = height;
-    size_t buf_size = (size_t)width * (size_t)height * 4; /* LV_COLOR_DEPTH 32 -> 4 B/px */
-    g_draw_buf = (uint8_t *)malloc(buf_size);
-
     g_disp = lv_display_create(width, height);
     lv_display_set_buffers(g_disp, g_draw_buf, NULL, (uint32_t)buf_size, LV_DISPLAY_RENDER_MODE_FULL);
     /* Brak prawdziwego ekranu - nic nie trzeba "wysyłać" przy flush, bufor czytamy wprost z WASM -

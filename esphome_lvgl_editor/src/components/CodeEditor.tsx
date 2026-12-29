@@ -38,15 +38,20 @@ export const CodeEditor: React.FC = () => {
     let endLine = -1;
     let currentIndent = -1;
     
-    // Look for the widget ID in the YAML
+    // Look for the widget ID in the YAML (widgets emit `id: <id>` indented under `- <type>:`)
+    const idPattern = new RegExp(`^\\s*(?:-\\s+)?id:\\s*["']?${selectedWidgetId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}["']?\\s*$`);
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
-      if (line.includes(`- id: ${selectedWidgetId}`)) {
-        startLine = i + 1; // Monaco uses 1-based line numbers
-        currentIndent = line.search(/\S/); // Get indentation level
+      if (idPattern.test(line)) {
+        let blockStartIdx = i;
+        if (i > 0 && /^\s*-\s+[a-z_]+:\s*$/.test(lines[i - 1])) {
+          blockStartIdx = i - 1;
+        }
+        startLine = blockStartIdx + 1; // Monaco uses 1-based line numbers
+        currentIndent = lines[blockStartIdx].search(/\S/); // Get indentation level
         
         // Find the end of this widget block
-        for (let j = i + 1; j < lines.length; j++) {
+        for (let j = blockStartIdx + 1; j < lines.length; j++) {
           const nextLine = lines[j];
           const nextIndent = nextLine.search(/\S/);
           
@@ -88,10 +93,29 @@ export const CodeEditor: React.FC = () => {
   const handleEditorDidMount = (editor: any, monaco: any) => {
     editorRef.current = editor;
     
-    // Add keyboard shortcuts
-    editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KEY_S, () => {
-      handleApplyChanges();
+    // Add keyboard shortcuts (Monaco 0.31+ renamed KEY_S to KeyS)
+    const keyS = monaco.KeyCode.KeyS ?? monaco.KeyCode.KEY_S;
+    editor.addCommand(monaco.KeyMod.CtrlCmd | keyS, () => {
+      const liveValue = editorRef.current?.getValue?.();
+      if (typeof liveValue === 'string') {
+        applyYamlString(liveValue);
+      }
     });
+  };
+
+  const applyYamlString = (yamlText: string) => {
+    try {
+      const newConfig = yamlToConfig(yamlText);
+      isUpdatingFromEditor.current = true;
+      loadConfig(newConfig);
+      setParseError(null);
+      setHasUnsavedChanges(false);
+      setTimeout(() => {
+        isUpdatingFromEditor.current = false;
+      }, 100);
+    } catch (error) {
+      setParseError(error instanceof Error ? error.message : 'Invalid YAML syntax');
+    }
   };
 
   const handleEditorChange = (value: string | undefined) => {
@@ -117,18 +141,7 @@ export const CodeEditor: React.FC = () => {
   };
 
   const handleApplyChanges = () => {
-    try {
-      const newConfig = yamlToConfig(editorValue);
-      isUpdatingFromEditor.current = true;
-      loadConfig(newConfig);
-      setParseError(null);
-      setHasUnsavedChanges(false);
-      setTimeout(() => {
-        isUpdatingFromEditor.current = false;
-      }, 100);
-    } catch (error) {
-      setParseError(error instanceof Error ? error.message : 'Invalid YAML syntax');
-    }
+    applyYamlString(editorRef.current?.getValue?.() ?? editorValue);
   };
 
   const handleRevert = () => {

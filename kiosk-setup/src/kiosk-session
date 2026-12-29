@@ -60,7 +60,7 @@ freeze_frame() {
         import -silent -window root -crop "$MAIN_AREA" +repage "$FRAME" 2>/dev/null || return 0
         feh -x --no-menus -g "$MAIN_AREA" --title kiosk-frame "$FRAME" >/dev/null 2>&1 &
         FP=$!
-        ( sleep 8; kill "$FP" 2>/dev/null ) &
+        ( trap '' HUP; sleep 8; kill "$FP" 2>/dev/null ) &
         FROZEN=1
     fi
 }
@@ -71,6 +71,7 @@ if [ "$KIOSK_SESSION" = desktop ]; then
     # (np. w ustawieniach ekranu XFCE) -> przeładowanie kiosku.
     SPID=$$
     (
+        trap '' HUP
         while sleep 5; do
             kill -0 "$SPID" 2>/dev/null || exit 0
             [ -r "$SIG" ] || continue
@@ -124,7 +125,7 @@ while true; do
         if [ "$FROZEN" = 1 ]; then
             # Kadr zostaje pod nową zawartością; po chwili wraca zwykłe tło
             # (żeby np. niedziałająca kamera nie pokazywała starego obrazu).
-            ( sleep 8; feh --no-fehbg --image-bg black --bg-center "$LOGO" 2>/dev/null; rm -f "$FRAME" ) &
+            ( trap '' HUP; sleep 8; feh --no-fehbg --image-bg black --bg-center "$LOGO" 2>/dev/null; rm -f "$FRAME" ) &
         else
             feh --no-fehbg --image-bg black --bg-center "$LOGO" 2>/dev/null
         fi
@@ -133,6 +134,7 @@ while true; do
 
     # setsid: nowa grupa procesów (PID = PGID), żeby dało się zabić całą
     # zawartość (pętle, mpv, chromium) jednym kill.
+    [ "$RELOAD" = 1 ] && continue
     setsid /usr/local/bin/kiosk-layout &
     LPID=$!
     wait "$LPID"

@@ -114,7 +114,7 @@ def exif_gps(path):
         lon = dms(gps[0x0004])
         if ascii_value(gps[0x0003]).upper().startswith("W"):
             lon = -lon
-        if -90 <= lat <= 90 and -180 <= lon <= 180:
+        if -85.0511 <= lat <= 85.0511 and -180 <= lon <= 180:
             return (lat, lon)
     except Exception:
         pass
@@ -164,7 +164,12 @@ def fetch_tile(x, y, z):
 def build_map_badge(lat, lon, size=MAP_SIZE, zoom=MAP_ZOOM):
     """Mały kafelek mapy (zaokrąglony, z obwódką i znacznikiem) wycentrowany na (lat, lon), albo
     None (brak internetu / brak kafelków w pamięci — zdjęcie i tak się wyświetli, bez mapki)."""
-    fx, fy = _frac_tile(lat, lon, zoom)
+    if not (-85.0511 <= lat <= 85.0511 and -180 <= lon <= 180):
+        return None
+    try:
+        fx, fy = _frac_tile(lat, lon, zoom)
+    except Exception:
+        return None
     xt, yt = int(fx), int(fy)
     center = fetch_tile(xt, yt, zoom)
     if not center:
@@ -178,6 +183,7 @@ def build_map_badge(lat, lon, size=MAP_SIZE, zoom=MAP_ZOOM):
             if p:
                 args += [p, "-geometry", "+%d+%d" % ((dx + 1) * 256, (dy + 1) * 256), "-composite"]
     args.append(canvas)
+    badge = None
     try:
         subprocess.run(args, check=True, capture_output=True, timeout=15)
         cx = 256 + (fx - xt) * 256
@@ -198,6 +204,11 @@ def build_map_badge(lat, lon, size=MAP_SIZE, zoom=MAP_ZOOM):
             check=True, capture_output=True, timeout=15)
         return badge
     except Exception:
+        if badge:
+            try:
+                os.unlink(badge)
+            except OSError:
+                pass
         return None
     finally:
         try:
@@ -210,7 +221,7 @@ def build_map_badge(lat, lon, size=MAP_SIZE, zoom=MAP_ZOOM):
 
 def build_frame(src, w, h, out):
     """Zdjęcie przycięte/wypełniające WxH (jak feh --zoom fill), z mapką GPS w rogu, jeśli jest."""
-    subprocess.run(["convert", src, "-auto-orient", "-resize", "%dx%d^" % (w, h),
+    subprocess.run(["convert", src + "[0]", "-auto-orient", "-resize", "%dx%d^" % (w, h),
                      "-gravity", "center", "-extent", "%dx%d" % (w, h), out],
                     check=True, capture_output=True, timeout=30)
     gps = exif_gps(src)
@@ -244,6 +255,7 @@ def main():
     ap.add_argument("--geometry", required=True, help="WxH+X+Y")
     ap.add_argument("--seconds", type=int, default=12)
     a = ap.parse_args()
+    a.seconds = max(2, a.seconds)
     wh, x, y = a.geometry.split("+", 1)[0], *map(int, a.geometry.split("+")[1:3])
     w, h = map(int, wh.split("x"))
 
@@ -258,17 +270,20 @@ def main():
 
     state = {"order": [], "i": 0, "img": None}
 
-    def rescan():
+    def reload_photos():
         files = list_photos()
         random.shuffle(files)
         state["order"] = files
         state["i"] = 0
-        root.after(RESCAN_MS, rescan)
+
+    def rescan_loop():
+        reload_photos()
+        root.after(RESCAN_MS, rescan_loop)
 
     def next_photo():
         root.lift()
         if not state["order"]:
-            rescan()
+            reload_photos()
         if not state["order"]:
             root.after(a.seconds * 1000, next_photo)
             return
@@ -291,9 +306,9 @@ def main():
                 os.unlink(out)
             except OSError:
                 pass
-        root.after(max(2, a.seconds) * 1000, next_photo)
+        root.after(a.seconds * 1000, next_photo)
 
-    rescan()
+    rescan_loop()
     next_photo()
     root.mainloop()
 

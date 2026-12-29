@@ -104,9 +104,12 @@ class Worker:
         self.id = d["id"]
         self.display = display
         self.stop_flag = threading.Event()
+        self.pending = None
         self.log_lines = []
+        self._ff_err = []
         self.status = "start…"
         self.procs = []
+        self._procs_lock = threading.Lock()
         self.cur_w, self.cur_h = 1920, 1080  # aktualizowane w _start_all; czyta je /api/snapshot
         self.thread = threading.Thread(target=self._run, args=(dict(d),), daemon=True)
         self.thread.start()
@@ -131,6 +134,16 @@ class Worker:
         except Exception:
             pass
 
+    def _pump_ffmpeg_log(self, ff):
+        try:
+            for raw in iter(ff.stderr.readline, b""):
+                line = raw.decode(errors="replace").strip()
+                if line:
+                    self._ff_err.append(line[:300])
+                    del self._ff_err[:-20]
+        except Exception:
+            pass
+
     def update(self, d):
         self.pending = dict(d)
 
@@ -139,20 +152,23 @@ class Worker:
         self._kill_all()
 
     def _kill_all(self):
-        for p in self.procs:
+        with self._procs_lock:
+            procs = list(self.procs)
+            self.procs = []
+        for p in procs:
             try:
                 p.terminate()
             except Exception:
                 pass
-        for p in self.procs:
+        for p in procs:
             try:
                 p.wait(timeout=5)
             except Exception:
                 try:
                     p.kill()
+                    p.wait(timeout=3)
                 except Exception:
                     pass
-        self.procs = []
 
     def _ext_dir(self, ha_url, token):
         d = os.path.join(RUN_DIR, "ext-" + self.id)
@@ -173,7 +189,7 @@ class Worker:
         # momencie wstrzyknięcia, nie z góry w Pythonie. "refresh_token" dla tokenu
         # długoterminowego to pusty string (pole wymagane, ale nieużywane bez odświeżania).
         tok = json.dumps({"hassUrl": ha_url, "clientId": None, "access_token": token,
-                           "refresh_token": "", "expires_in": 1800})
+                           "refresh_token": "", "expires_in": 315360000})
         with open(os.path.join(d, "content.js"), "w") as f:
             f.write(
                 "try{"
@@ -244,7 +260,8 @@ class Worker:
 
         xvfb = subprocess.Popen(["Xvfb", ":%d" % self.display, "-screen", "0", "%dx%dx24" % (w, h),
                                   "-nolisten", "tcp"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        self.procs.append(xvfb)
+        with self._procs_lock:
+            self.procs.append(xvfb)
         t0 = time.time()
         while not os.path.exists("/tmp/.X11-unix/X%d" % self.display):
             if time.time() - t0 > 15 or xvfb.poll() is not None:
@@ -264,7 +281,8 @@ class Worker:
             args += ["--load-extension=" + ext, "--disable-extensions-except=" + ext]
         args.append(url)
         chromium = subprocess.Popen(args, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-        self.procs.append(chromium)
+        with self._procs_lock:
+            self.procs.append(chromium)
         # Chromium nigdy sam "nie pada" przy błędzie strony (złym tokenie, złej ścieżce,
         # błędzie JS) - proces żyje dalej, tylko pokazuje pustą/białą stronę. Bez czytania
         # jego stderr na żywo taki błąd był całkowicie niewidoczny w Logu strumienia.
@@ -272,21 +290,25 @@ class Worker:
         time.sleep(3)   # chwila na start Chromium i załadowanie dashboardu, zanim ffmpeg zacznie chwytać ekran
 
         gop = max(1, round(fps * 2))  # przy fps<1 (np. 0.2 = 1 klatka/5s) każda klatka = keyframe
+        self._ff_err = []
         ff = subprocess.Popen(
             ["ffmpeg", "-nostdin", "-loglevel", "error", "-f", "x11grab", "-video_size", "%dx%d" % (w, h),
              "-framerate", str(fps), "-i", ":%d" % self.display, "-c:v", "libx264", "-preset", "ultrafast",
              "-tune", "zerolatency", "-pix_fmt", "yuv420p", "-g", str(gop), "-f", "rtsp",
              "rtsp://127.0.0.1:%d/%s" % (MTX_RTSP_PORT, self.id)],
             env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-        self.procs.append(ff)
+        with self._procs_lock:
+            self.procs.append(ff)
+        threading.Thread(target=self._pump_ffmpeg_log, args=(ff,), daemon=True).start()
         return xvfb, chromium, ff
 
     def _run(self, d):
-        self.pending = None
+        cur = d
         backoff = 2
         while not self.stop_flag.is_set():
-            cur = self.pending if self.pending is not None else d
-            self.pending = None
+            if self.pending is not None:
+                cur = self.pending
+                self.pending = None
             try:
                 self._log("start (display :%d, %sx%s@%sfps)" % (self.display, cur.get("width"), cur.get("height"),
                                                                    cur.get("fps")))
@@ -298,19 +320,10 @@ class Worker:
                             if p.poll() is not None]
                     if dead:
                         self.status = "błąd — próbuję ponownie"
-                        # Stop whatever is still alive FIRST. If e.g. chromium died but
-                        # ffmpeg is still running, ff.stderr is a live pipe that nothing
-                        # has closed yet — reading from it below would block forever
-                        # (ffmpeg logs nothing at -loglevel error while idle), freezing
-                        # this thread and leaving the stream stuck instead of restarting.
                         self._kill_all()
-                        err = b""
-                        try:
-                            err = ff.stderr.read(2000) if ff.stderr else b""
-                        except Exception:
-                            pass
+                        err_txt = " | ".join(self._ff_err[-5:])
                         self._log("proces padł (%s), restart za %ds (%s)" %
-                                   (",".join(dead), backoff, err.decode(errors="replace")[:300]))
+                                   (",".join(dead), backoff, err_txt[:300]))
                         break
                     time.sleep(1)
             except Exception as e:
@@ -350,7 +363,9 @@ def reconcile():
         wanted = {d["id"]: dict(d, ha_url=c["ha_url"], token=c["token"]) for d in c["dashboards"]}
         for wid in list(WORKERS):
             if wid not in wanted:
-                WORKERS.pop(wid).stop()
+                w = WORKERS.pop(wid)
+                w.stop()
+                w.thread.join(timeout=6)
         used_displays = {w.display for w in WORKERS.values()}
         nxt = 101
         for wid, d in wanted.items():
@@ -405,7 +420,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(body)
 
-    def _read_body(self):
+    def _read_body(self, limit=1_000_000):
         """Proxy Ingress HA (zwłaszcza z ingress_stream: true) czasem przekazuje POST
         bez nagłówka Content-Length, tylko z Transfer-Encoding: chunked — wtedy samo
         czytanie self.rfile.read(Content-Length) dawało puste body (Content-Length=0),
@@ -413,18 +428,35 @@ class Handler(BaseHTTPRequestHandler):
         te = (self.headers.get("Transfer-Encoding") or "").lower()
         if "chunked" in te:
             chunks = []
+            total = 0
             while True:
-                size_line = self.rfile.readline().strip()
+                raw_line = self.rfile.readline(1024)
+                if not raw_line:
+                    self.close_connection = True
+                    raise ValueError("przerwane połączenie")
+                size_line = raw_line.strip()
                 if not size_line:
                     continue
                 size = int(size_line.split(b";", 1)[0], 16)
+                if size < 0 or total + size > limit:
+                    self.close_connection = True
+                    raise ValueError("za duże zapytanie")
                 if size == 0:
-                    self.rfile.readline()
+                    while self.rfile.readline(1024) not in (b"\r\n", b"\n", b""):
+                        pass
                     break
-                chunks.append(self.rfile.read(size))
-                self.rfile.read(2)  # CRLF po danych chunku
+                data = self.rfile.read(size)
+                if len(data) < size:
+                    self.close_connection = True
+                    raise ValueError("przerwane połączenie")
+                chunks.append(data)
+                total += size
+                self.rfile.readline(8)  # CRLF po danych chunku
             return b"".join(chunks)
         n = int(self.headers.get("Content-Length") or 0)
+        if n < 0 or n > limit:
+            self.close_connection = True
+            raise ValueError("za duże zapytanie")
         return self.rfile.read(n) if n else b""
 
     def body_json(self):
@@ -545,8 +577,11 @@ class Handler(BaseHTTPRequestHandler):
                 w = WORKERS.get(mr.group(1))
             if not w:
                 raise KeyError(mr.group(1))
-            w.update(dict(next(x for x in load()["dashboards"] if x["id"] == mr.group(1)),
-                           ha_url=load()["ha_url"], token=load()["token"]))
+            c = load()
+            dash = next((x for x in c["dashboards"] if x["id"] == mr.group(1)), None)
+            if not dash:
+                raise KeyError(mr.group(1))
+            w.update(dict(dash, ha_url=c["ha_url"], token=c["token"]))
             return self.send(200, {"ok": True})
         return self.send(404, {"error": "nie znaleziono"})
 
@@ -573,6 +608,7 @@ class PublicHandler(BaseHTTPRequestHandler):
             w = WORKERS.get(wid)
         if not w:
             self.send_response(404)
+            self.send_header("Content-Length", "0")
             self.end_headers()
         return w
 
@@ -587,6 +623,7 @@ class PublicHandler(BaseHTTPRequestHandler):
                 jpg = grab_jpeg(w)
             except Exception as e:
                 self.send_response(503)
+                self.send_header("Content-Length", "0")
                 self.end_headers()
                 log("podgląd JPG błąd (%s): %r" % (ms.group(1), e))
                 return
@@ -605,6 +642,7 @@ class PublicHandler(BaseHTTPRequestHandler):
             # ffmpeg->mpjpeg robi całe oklejanie multipart/x-mixed-replace samo - wystarczy
             # przelać jego stdout bezpośrednio do klienta. Osobny proces ffmpeg na każdego
             # oglądającego (x11grab pozwala na wielu czytelników tego samego ekranu X11).
+            self.close_connection = True
             p = subprocess.Popen(
                 ["ffmpeg", "-nostdin", "-loglevel", "error", "-f", "x11grab",
                  "-video_size", "%dx%d" % (w.cur_w, w.cur_h), "-framerate", "2",
@@ -614,6 +652,7 @@ class PublicHandler(BaseHTTPRequestHandler):
                 self.send_response(200)
                 self.send_header("Content-Type", "multipart/x-mixed-replace;boundary=ffmpeg")
                 self.send_header("Cache-Control", "no-store")
+                self.send_header("Connection", "close")
                 self.end_headers()
                 while True:
                     chunk = p.stdout.read(65536)
@@ -628,8 +667,13 @@ class PublicHandler(BaseHTTPRequestHandler):
                     p.wait(timeout=3)
                 except Exception:
                     p.kill()
+                    try:
+                        p.wait(timeout=2)
+                    except Exception:
+                        pass
             return
         self.send_response(404)
+        self.send_header("Content-Length", "0")
         self.end_headers()
 
 

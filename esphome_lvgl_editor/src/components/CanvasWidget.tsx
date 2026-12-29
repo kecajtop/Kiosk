@@ -50,7 +50,7 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
   const [isDragging, setIsDragging] = useState(false);
   const [isResizing, setIsResizing] = useState(false);
   const [resizeDirection, setResizeDirection] = useState<string>('');
-  const [dragStart, setDragStart] = useState({ x: 0, y: 0, width: 0, height: 0 });
+  const [dragStart, setDragStart] = useState({ x: 0, y: 0, width: 0, height: 0, origX: 0, origY: 0 });
   const widgetRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   
@@ -524,18 +524,18 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
     updateFn(widget.id || '', updates);
   };
 
-  const snapValue = (value: number, isPosition: boolean = false, currentSize: number = 0) => {
+  const snapValue = (value: number, axis?: 'x' | 'y', currentSize: number = 0) => {
     if (!snapToGrid) return value;
     
     // Snap to edges with higher priority (within 10px threshold)
     const edgeThreshold = 10;
     
-    if (isPosition) {
-      // Snap to left edge (0)
+    if (axis) {
+      // Snap to left/top edge (0)
       if (Math.abs(value) < edgeThreshold) return 0;
       
-      // Snap to right/bottom edge (displaySize - widget size)
-      const maxPosition = (isPosition ? boundsWidth : boundsHeight) - currentSize;
+      // Snap to right/bottom edge (bounds - widget size)
+      const maxPosition = (axis === 'x' ? boundsWidth : boundsHeight) - currentSize;
       if (Math.abs(value - maxPosition) < edgeThreshold) return maxPosition;
     }
     
@@ -563,7 +563,9 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
       x: e.clientX,
       y: e.clientY,
       width,
-      height
+      height,
+      origX: widget.x ?? 0,
+      origY: widget.y ?? 0
     });
   };
 
@@ -579,7 +581,9 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
       x: e.clientX,
       y: e.clientY,
       width,
-      height
+      height,
+      origX: widget.x ?? 0,
+      origY: widget.y ?? 0
     });
   };
 
@@ -590,7 +594,7 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
         if (canvas) {
           const canvasRect = canvas.getBoundingClientRect();
           
-          // Calculate new position based on mouse movement
+          // Calculate cumulative offset from mousedown so grid snapping never stalls slow drags
           const deltaX = (e.clientX - dragStart.x) / scaleFactor;
           const deltaY = (e.clientY - dragStart.y) / scaleFactor;
           const canvasWidth = parentBounds?.width ?? (canvasRect.width / scaleFactor);
@@ -603,43 +607,39 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
           const widgetHeight = typeof autoSize.height === 'number' ? autoSize.height : 50;
           
           // Calculate new position based on alignment
-          let newX = widget.x + deltaX;
-          let newY = widget.y + deltaY;
+          let newX = dragStart.origX + deltaX;
+          let newY = dragStart.origY + deltaY;
           
           // For RIGHT alignment, x is offset from right edge (typically negative)
           if (align.includes('RIGHT')) {
-            // When dragging right-aligned widgets, maintain offset from right edge
-            const currentLeft = canvasWidth - widgetWidth + (widget.x || 0);
+            const currentLeft = canvasWidth - widgetWidth + dragStart.origX;
             const newLeft = currentLeft + deltaX;
             newX = newLeft - (canvasWidth - widgetWidth);
           }
           // For CENTER/_MID horizontal alignment, x is offset from center
           else if (align.includes('CENTER') || align.includes('_MID')) {
-            const currentLeft = (canvasWidth - widgetWidth) / 2 + (widget.x || 0);
+            const currentLeft = (canvasWidth - widgetWidth) / 2 + dragStart.origX;
             const newLeft = currentLeft + deltaX;
             newX = newLeft - (canvasWidth - widgetWidth) / 2;
           }
           
           // For BOTTOM alignment, y is offset from bottom edge
           if (align.includes('BOTTOM')) {
-            const currentTop = canvasHeight - widgetHeight + (widget.y || 0);
+            const currentTop = canvasHeight - widgetHeight + dragStart.origY;
             const newTop = currentTop + deltaY;
             newY = newTop - (canvasHeight - widgetHeight);
           }
           // For vertical MID/CENTER alignment
           else if ((align === 'CENTER' || align.includes('MID') || align.includes('_LEFT') || align.includes('_RIGHT')) && !align.includes('OUT_')) {
-            const currentTop = (canvasHeight - widgetHeight) / 2 + (widget.y || 0);
+            const currentTop = (canvasHeight - widgetHeight) / 2 + dragStart.origY;
             const newTop = currentTop + deltaY;
             newY = newTop - (canvasHeight - widgetHeight) / 2;
           }
           
           updateCurrentWidget({
-            x: snapValue(newX, true, widgetWidth),
-            y: snapValue(newY, true, widgetHeight)
+            x: snapValue(newX, 'x', widgetWidth),
+            y: snapValue(newY, 'y', widgetHeight)
           });
-          
-          // Update drag start for next movement
-          setDragStart({ x: e.clientX, y: e.clientY, width: dragStart.width, height: dragStart.height });
         }
       } else if (isResizing) {
         const deltaX = (e.clientX - dragStart.x) / scaleFactor;
@@ -647,29 +647,29 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
         
         let newWidth = dragStart.width;
         let newHeight = dragStart.height;
-        let newX = widget.x;
-        let newY = widget.y;
+        let newX = dragStart.origX;
+        let newY = dragStart.origY;
         
         if (resizeDirection.includes('e')) {
           newWidth = Math.max(20, dragStart.width + deltaX);
         }
         if (resizeDirection.includes('w')) {
           newWidth = Math.max(20, dragStart.width - deltaX);
-          newX = widget.x + deltaX;
+          newX = dragStart.origX + (dragStart.width - newWidth);
         }
         if (resizeDirection.includes('s')) {
           newHeight = Math.max(20, dragStart.height + deltaY);
         }
         if (resizeDirection.includes('n')) {
           newHeight = Math.max(20, dragStart.height - deltaY);
-          newY = widget.y + deltaY;
+          newY = dragStart.origY + (dragStart.height - newHeight);
         }
         
         updateCurrentWidget({
           width: snapValue(newWidth),
           height: snapValue(newHeight),
-          x: snapValue(newX),
-          y: snapValue(newY)
+          x: snapValue(newX, 'x', newWidth),
+          y: snapValue(newY, 'y', newHeight)
         });
       }
     };
@@ -692,16 +692,16 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
   }, [isDragging, isResizing, resizeDirection, dragStart, widget.id, widget.x, widget.y, widget.width, widget.height, scaleFactor, parentBounds, updateWidget, updateNestedWidget, updateTopLayerWidget]);
 
   const renderWidget = () => {
-    // Merge widget properties with applied styles
-    const effectiveBgColor = appliedStyles.bg_color || widget.bg_color;
-    const effectiveTextColor = appliedStyles.text_color || ('text_color' in widget ? widget.text_color : null);
-    const effectiveBorderColor = appliedStyles.border_color || widget.border_color;
-    const effectiveBorderWidth = appliedStyles.border_width ?? widget.border_width;
-    const effectiveRadius = appliedStyles.radius ?? widget.radius;
-    const effectiveTextFont = appliedStyles.text_font || widget.text_font;
-    const effectiveBgGradColor = appliedStyles.bg_grad_color;
-    const effectiveBgGradDir = appliedStyles.bg_grad_dir;
-    const effectiveBgOpa = appliedStyles.bg_opa ?? widget.opacity;
+    // Merge widget properties with applied styles (widget's own properties take precedence over shared style)
+    const effectiveBgColor = widget.bg_color ?? appliedStyles.bg_color;
+    const effectiveTextColor = ('text_color' in widget ? widget.text_color : undefined) ?? appliedStyles.text_color;
+    const effectiveBorderColor = widget.border_color ?? appliedStyles.border_color;
+    const effectiveBorderWidth = widget.border_width ?? appliedStyles.border_width;
+    const effectiveRadius = widget.radius ?? appliedStyles.radius;
+    const effectiveTextFont = widget.text_font || appliedStyles.text_font;
+    const effectiveBgGradColor = (widget as any).bg_grad_color ?? appliedStyles.bg_grad_color;
+    const effectiveBgGradDir = (widget as any).bg_grad_dir ?? appliedStyles.bg_grad_dir;
+    const effectiveBgOpa = (widget as any).bg_opa ?? widget.opacity ?? appliedStyles.bg_opa;
     const effectivePadAll = appliedStyles.pad_all ?? 0;
     const fontEntry = effectiveTextFont ? fontRegistry.get(effectiveTextFont) : undefined;
     const usesIconFont = Boolean(fontEntry?.hasIcons);
@@ -751,7 +751,7 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
       border: effectiveBorderWidth
         ? `${effectiveBorderWidth}px solid ${borderColorStr}`
         : 'none',
-      opacity: effectiveBgOpa ? parseOpacity(effectiveBgOpa) : 1,
+      opacity: effectiveBgOpa !== undefined ? parseOpacity(effectiveBgOpa) : 1,
       display: 'flex',
       alignItems: 'center',
       justifyContent: 'center',

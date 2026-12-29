@@ -8,7 +8,7 @@
 // CanvasWidget.tsx, co jest jawnie udokumentowane jako znane ograniczenie v1.
 import { LVGLConfig, Widget } from '../types/widgets';
 import { getFontRegistry } from './fontRegistry';
-import { parseHexColor, colorToRgb } from './colorUtils';
+import { parseHexColor, colorToRgb, parseOpacity } from './colorUtils';
 import { normalizeStyleNames } from './yamlConverter';
 
 const SUPPORTED_FONT_SIZES = [12, 14, 16, 20, 24, 28, 32, 36, 40, 48];
@@ -139,34 +139,36 @@ function serializeWidget(widget: Widget, config: LVGLConfig, fontRegistry: Retur
   if (typeof w.height === 'number') node.height = w.height;
   if (w.align) node.align = String(w.align).toUpperCase();
 
-  const bg = styles.bg_color ?? w.bg_color;
+  const bg = w.bg_color ?? styles.bg_color;
   if (bg !== undefined) {
     node.bg_color = toHex(bg);
-    const opa = styles.bg_opa ?? w.opacity;
-    if (opa !== undefined) node.bg_opa = typeof opa === 'number' ? opa : 255;
   }
-  const textColor = styles.text_color ?? w.text_color;
+  const opa = w.bg_opa ?? w.opacity ?? styles.bg_opa;
+  if (opa !== undefined) {
+    node.bg_opa = Math.round(parseOpacity(opa) * 255);
+  }
+  const textColor = w.text_color ?? styles.text_color;
   if (textColor !== undefined) node.text_color = toHex(textColor);
 
-  const borderColor = styles.border_color ?? w.border_color;
-  const borderWidth = styles.border_width ?? w.border_width;
+  const borderColor = w.border_color ?? styles.border_color;
+  const borderWidth = w.border_width ?? styles.border_width;
   if (borderWidth !== undefined) {
     node.border_width = borderWidth;
     node.border_color = toHex(borderColor) ?? '#555555';
   }
 
-  const radius = styles.radius ?? w.radius;
+  const radius = w.radius ?? styles.radius;
   if (radius !== undefined) node.radius = radius;
 
-  const padAll = styles.pad_all ?? w.pad_all;
+  const padAll = w.pad_all ?? styles.pad_all;
   if (padAll !== undefined) node.pad_all = padAll;
   (['top', 'right', 'bottom', 'left'] as const).forEach(side => {
     const key = `pad_${side}` as const;
-    const value = styles[key] ?? w[key];
+    const value = w[key] ?? styles[key];
     if (value !== undefined) (node as any)[key] = value;
   });
 
-  const fontId = styles.text_font || w.text_font;
+  const fontId = w.text_font || styles.text_font;
   if (fontId) {
     const entry = fontRegistry.get(fontId);
     if (entry) node.text_font = nearestSupportedFontSize(entry.size);

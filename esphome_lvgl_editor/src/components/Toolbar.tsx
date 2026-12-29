@@ -152,10 +152,13 @@ export const Toolbar: React.FC<ToolbarProps> = ({ viewMode, onViewModeChange, on
     const width = prompt('Enter display width:', displaySize.width.toString());
     const height = prompt('Enter display height:', displaySize.height.toString());
     if (width && height) {
-      setDisplaySize({
-        width: parseInt(width),
-        height: parseInt(height)
-      });
+      const w = parseInt(width, 10);
+      const h = parseInt(height, 10);
+      if (!Number.isInteger(w) || !Number.isInteger(h) || w < 32 || w > 4096 || h < 32 || h > 4096) {
+        alert('Invalid display size. Width and height must be integers between 32 and 4096.');
+        return;
+      }
+      setDisplaySize({ width: w, height: h });
       setDisplayPreset('Custom');
     }
   };

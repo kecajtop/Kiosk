@@ -9,6 +9,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.media.AudioAttributes;
 import android.media.MediaMetadata;
 import android.media.VolumeProvider;
 import android.media.session.MediaSession;
@@ -23,6 +24,7 @@ import org.json.JSONObject;
 
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Odtwarzacz kiosku w systemie Android: powiadomienie z okładką i przyciskami (także na ekranie
@@ -38,14 +40,18 @@ public class MediaService extends Service {
 
     final Handler ui = new Handler(Looper.getMainLooper());
     final ExecutorService io = Executors.newSingleThreadExecutor();
+    final AtomicBoolean fetching = new AtomicBoolean(false);
     SharedPreferences prefs;
     MediaSession session;
     VolumeProvider volume;
-    JSONObject kiosk;
-    String kioskName = "Kiosk", title = "", sub = "", artKey = "";
-    Bitmap art;
+    volatile JSONObject kiosk;
+    volatile String kioskName = "Kiosk", artKey = "";
+    String title = "", sub = "";
+    volatile Bitmap art;
+    volatile boolean destroyed = false;
     boolean playing, started, polling;
-    int vol = 50, volStep = 0;
+    volatile int vol = 50;
+    int volStep = 0;
 
     final Runnable poll = new Runnable() { public void run() { refresh(); } };
     final Runnable sendVol = new Runnable() { public void run() {
@@ -102,8 +108,20 @@ public class MediaService extends Service {
                 ui.postDelayed(sendVol, 250);
             }
         };
-        session.setPlaybackToRemote(volume);
+        applyVolumeMode();
         session.setActive(true);
+    }
+
+    void applyVolumeMode() {
+        if (session == null) return;
+        if (prefs.getBoolean("volkeys", true)) {
+            session.setPlaybackToRemote(volume);
+        } else {
+            session.setPlaybackToLocal(new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build());
+        }
     }
 
     @Override
@@ -120,17 +138,19 @@ public class MediaService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
+        applyVolumeMode();
         kioskName = kiosk.optString("name", "Kiosk");
         if (A_TOGGLE.equals(a)) command("api/audio/toggle", "{}");
         else if (A_NEXT.equals(a)) command("api/radio/step", "{\"dir\":1}");
         else if (A_PREV.equals(a)) command("api/radio/step", "{\"dir\":-1}");
         else refresh();
-        if (!polling) { polling = true; ui.postDelayed(poll, 4000); }
+        if (!polling) { polling = true; schedulePoll(); }
         return START_NOT_STICKY;
     }
 
     @Override
     public void onDestroy() {
+        destroyed = true;
         polling = false;
         ui.removeCallbacksAndMessages(null);
         if (session != null) { session.setActive(false); session.release(); }
@@ -138,34 +158,56 @@ public class MediaService extends Service {
         super.onDestroy();
     }
 
+    void schedulePoll() {
+        if (!polling || destroyed) return;
+        ui.removeCallbacks(poll);
+        PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+        boolean screenOn = pm == null || pm.isInteractive();
+        ui.postDelayed(poll, screenOn ? 4000 : 15000);
+    }
+
     /** Polecenie do kiosku, potem odświeżenie stanu. */
     void command(final String path, final String body) {
         final JSONObject k = kiosk;
-        if (k == null) return;
+        if (k == null || destroyed) return;
         io.execute(new Runnable() { public void run() {
+            if (destroyed) return;
             try { MainActivity.httpS(prefs, k, path, body, 8000); } catch (Exception ignored) { }
-            try { Thread.sleep(700); } catch (InterruptedException ignored) { }
+            try { Thread.sleep(700); } catch (InterruptedException ignored) { return; }
             fetch();
         } });
     }
 
     void refresh() {
-        io.execute(new Runnable() { public void run() { fetch(); } });
-        if (polling) {
-            ui.removeCallbacks(poll);
-            PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
-            boolean screenOn = pm == null || pm.isInteractive();
-            ui.postDelayed(poll, screenOn ? 4000 : 15000);
-        }
+        if (destroyed || !fetching.compareAndSet(false, true)) return;
+        io.execute(new Runnable() { public void run() {
+            try {
+                if (!destroyed) fetch();
+            } finally {
+                fetching.set(false);
+                ui.post(new Runnable() { public void run() { schedulePoll(); } });
+            }
+        } });
+    }
+
+    static Bitmap decodeScaled(byte[] b, int maxDim) {
+        BitmapFactory.Options o = new BitmapFactory.Options();
+        o.inJustDecodeBounds = true;
+        BitmapFactory.decodeByteArray(b, 0, b.length, o);
+        int sample = 1;
+        while (o.outWidth / sample > maxDim || o.outHeight / sample > maxDim) sample *= 2;
+        BitmapFactory.Options o2 = new BitmapFactory.Options();
+        o2.inSampleSize = sample;
+        return BitmapFactory.decodeByteArray(b, 0, b.length, o2);
     }
 
     /** Stan kiosku → sesja multimediów i powiadomienie (wątek w tle). */
     void fetch() {
         final JSONObject k = kiosk;
-        if (k == null) return;
+        if (k == null || destroyed) return;
         try {
             JSONObject st = MainActivity.httpS(prefs, k, "api/status", null, 6000);
-            if (st.optInt("_code") != 200) return;
+            if (destroyed || st.optInt("_code") != 200) return;
             JSONObject np = st.optJSONObject("now_playing");
             JSONObject au = st.optJSONObject("audio");
             boolean pl = np != null && "playing".equals(np.optString("state"));
@@ -185,13 +227,15 @@ public class MediaService extends Service {
                 newArt = null;
                 if (!key.isEmpty()) {
                     byte[] b = MainActivity.getBytes(prefs, k, "api/nowplaying/art", 8000, 3_000_000);
-                    if (b != null) newArt = BitmapFactory.decodeByteArray(b, 0, b.length);
+                    if (b != null) newArt = decodeScaled(b, 512);
                 }
             }
+            if (destroyed) return;
             final String fKey = key, fTitle = nt, fSub = s.toString(), fName = name;
             final boolean fPl = pl;
             final Bitmap fArt = newArt;
             ui.post(new Runnable() { public void run() {
+                if (destroyed) return;
                 artKey = fKey; art = fArt; title = fTitle; sub = fSub; kioskName = fName; playing = fPl; vol = v;
                 if (volStep == 0) volume.setCurrentVolume(v);
                 update();
@@ -200,6 +244,7 @@ public class MediaService extends Service {
     }
 
     void update() {
+        if (destroyed || session == null) return;
         MediaMetadata.Builder m = new MediaMetadata.Builder()
                 .putString(MediaMetadata.METADATA_KEY_TITLE, title)
                 .putString(MediaMetadata.METADATA_KEY_ARTIST, sub.isEmpty() ? "Kiosk " + kioskName : sub)

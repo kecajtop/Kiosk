@@ -22,17 +22,19 @@ export const Canvas: React.FC = () => {
     if (currentPageIndex < pages.length - 1) setCurrentPage(pages[currentPageIndex + 1].id);
   }, [currentPageIndex, pages, setCurrentPage]);
 
-  // Keyboard navigation: arrow keys for prev/next page
+  // Keyboard navigation: arrow keys for prev/next page (only when no widget is selected)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
-      if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); goToPrevPage(); }
-      if (e.key === 'ArrowRight' || e.key === 'PageDown') { e.preventDefault(); goToNextPage(); }
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || target?.closest('.monaco-editor')) return;
+      const hasWidgetSelected = Boolean(selectedWidgetId || selectedWidgetPath);
+      if (e.key === 'PageUp' || (!hasWidgetSelected && e.key === 'ArrowLeft')) { e.preventDefault(); goToPrevPage(); }
+      if (e.key === 'PageDown' || (!hasWidgetSelected && e.key === 'ArrowRight')) { e.preventDefault(); goToNextPage(); }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [goToPrevPage, goToNextPage]);
+  }, [goToPrevPage, goToNextPage, selectedWidgetId, selectedWidgetPath]);
 
   const [, drop] = useDrop(() => ({
     accept: 'widget',
@@ -61,7 +63,9 @@ export const Canvas: React.FC = () => {
             id: widgetId,
             type: item.config.type as WidgetType,
             x: Math.round(x),
-            y: Math.round(y)
+            y: Math.round(y),
+            ...(typeof item.config.defaultProps.width === 'number' ? { _explicitWidth: true } : {}),
+            ...(typeof item.config.defaultProps.height === 'number' ? { _explicitHeight: true } : {})
           } as Widget;
 
           if (editMode === 'top_layer') {
@@ -72,7 +76,7 @@ export const Canvas: React.FC = () => {
         }
       }
     },
-  }));
+  }), [displaySize, scaleFactor, editMode, addWidget, addTopLayerWidget]);
 
   const handleCanvasClick = (e: React.MouseEvent) => {
     if (e.target === e.currentTarget) {

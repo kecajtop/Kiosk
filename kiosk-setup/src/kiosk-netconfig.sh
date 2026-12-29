@@ -16,7 +16,9 @@ if ! command -v wpa_supplicant >/dev/null; then
 fi
 echo "Wygodniej: panel WWW → Połączenia → Wi-Fi i sieć (skanowanie sieci, cofnięcie zmian po 2 min)."
 echo "Dostępne interfejsy sieciowe:"
-ip -brief link show | awk '{print "  - "$1}' | grep -v lo
+ip -brief link show | awk '$1 != "lo" {print "  - "$1}'
+
+yaml_str() { python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$1"; }
 
 read -rp "Nazwa interfejsu do skonfigurowania: " IFACE
 read -rp "Tryb [dhcp/static]: " MODE
@@ -33,6 +35,8 @@ if [ "$MODE" = "static" ]; then
         read -rp "SSID sieci WiFi: " SSID
         read -rsp "Hasło WiFi: " PASSWORD
         echo ""
+        SSID_Q=$(yaml_str "$SSID")
+        PASS_Q=$(yaml_str "$PASSWORD")
         cat > "$NETPLAN_FILE" <<EOF
 network:
   version: 2
@@ -46,8 +50,8 @@ network:
       nameservers:
         addresses: [$DNS]
       access-points:
-        "$SSID":
-          password: "$PASSWORD"
+        $SSID_Q:
+          password: $PASS_Q
 EOF
     else
         cat > "$NETPLAN_FILE" <<EOF
@@ -70,6 +74,8 @@ else
         read -rp "SSID sieci WiFi: " SSID
         read -rsp "Hasło WiFi: " PASSWORD
         echo ""
+        SSID_Q=$(yaml_str "$SSID")
+        PASS_Q=$(yaml_str "$PASSWORD")
         cat > "$NETPLAN_FILE" <<EOF
 network:
   version: 2
@@ -77,8 +83,8 @@ network:
     $IFACE:
       dhcp4: yes
       access-points:
-        "$SSID":
-          password: "$PASSWORD"
+        $SSID_Q:
+          password: $PASS_Q
 EOF
     else
         cat > "$NETPLAN_FILE" <<EOF

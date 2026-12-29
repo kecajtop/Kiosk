@@ -315,8 +315,8 @@ def sun_day_extended(margin_min):
     błąd tego przybliżenia jest pomijalnie mały wobec marginesu rzędu kilkunastu-kilkudziesięciu
     minut, o jaki tu chodzi."""
     with SUN_LOCK:
-        above, next_rising, next_setting = SUN["above_horizon"], SUN["next_rising"], SUN["next_setting"]
-    if above is None:
+        above, next_rising, next_setting, updated = SUN["above_horizon"], SUN["next_rising"], SUN["next_setting"], SUN["updated"]
+    if above is None or updated == 0 or (time.time() - updated) > 600:
         return None
     if above:
         return True   # słońce już nad horyzontem - to na pewno "dzień", margines nieistotny
@@ -460,7 +460,7 @@ def capture_frame(rtsp_url, out_path, timeout=15, transport="tcp"):
     (nie trzyma strumienia otwartego cały czas), co jest proste i odporne na typowe
     rozłączenia RTSP między kolejnymi przechwyceniami (zwykle raz na kilka minut, nie ma więc
     znaczenia czas 1-2 s samego nawiązania połączenia)."""
-    tmp = out_path + ".tmp"
+    tmp = "%s.tmp.%d" % (out_path, threading.get_ident())
     try:
         p = subprocess.run(
             # "-f mjpeg" wymusza format wyjścia wprost - bez tego ffmpeg zgaduje go z
@@ -542,7 +542,7 @@ def capture_once(tid, t):
     fdir = os.path.join(frames_root(), tid)
     os.makedirs(fdir, exist_ok=True)
     ts = int(time.time())
-    path = os.path.join(fdir, "%010d.jpg" % ts)
+    path, ts = _free_frame_path(fdir, ts)
     try:
         capture_frame(t["rtsp_url"], path, transport=t.get("transport", "tcp"))
         rt_set(tid, status="działa", last_capture_ts=ts)
@@ -581,7 +581,11 @@ RENDER_LOCK = threading.Lock()   # tylko jeden render na raz w całym dodatku (p
 
 
 def enqueue_render(tid, reason, day=None):
-    RENDER_QUEUE.put((tid, reason, day))
+    RENDER_QUEUE.put(("render", tid, reason, day))
+
+
+def enqueue_merge(tid):
+    RENDER_QUEUE.put(("merge", tid, None, None))
 
 
 def _niced(cmd):
@@ -594,9 +598,12 @@ def _niced(cmd):
 
 def render_worker_loop():
     while True:
-        tid, reason, day = RENDER_QUEUE.get()
+        kind, tid, reason, day = RENDER_QUEUE.get()
         try:
-            do_render(tid, reason, day)
+            if kind == "merge":
+                merge_all_videos(tid)
+            else:
+                do_render(tid, reason, day)
         except Exception as e:
             rt_log(tid, "renderowanie nie powiodło się: %r" % e)
             rt_set(tid, rendering=False)
@@ -617,11 +624,12 @@ def do_render(tid, reason, day=None):
     fdir = os.path.join(frames_root(), tid)
     day = day or time.strftime("%Y-%m-%d")
     try:
-        day_start = time.mktime(time.strptime(day, "%Y-%m-%d"))
+        d_obj = datetime.date.fromisoformat(day)
+        day_start = time.mktime(d_obj.timetuple())
+        day_end = time.mktime((d_obj + datetime.timedelta(days=1)).timetuple())
     except ValueError:
         rt_log(tid, "renderowanie (%s): zły format dnia %r" % (reason, day))
         return
-    day_end = day_start + 86400
     now_ts = int(time.time())
     try:
         names = sorted(n for n in os.listdir(fdir) if n.endswith(".jpg"))
@@ -713,7 +721,7 @@ def merge_all_videos(tid):
     vdir = os.path.join(videos_root(), tid)
     try:
         names = sorted(n for n in os.listdir(vdir)
-                        if n.endswith(".mp4") and ".tmp" not in n)
+                        if n.endswith(".mp4") and ".tmp" not in n and "_scalone_" not in n)
     except OSError:
         names = []
     if len(names) < 2:
@@ -722,7 +730,7 @@ def merge_all_videos(tid):
 
     rt_set(tid, rendering=True)
     rt_log(tid, "scalanie %d plików wideo w jeden…" % len(names))
-    listfile = os.path.join(RUN_DIR, "merge-%s.txt" % tid)
+    listfile = os.path.join(RUN_DIR, "merge-%s-%s.txt" % (tid, secrets.token_hex(4)))
     out_name = "%s_scalone_%s.mp4" % (tid, time.strftime("%Y%m%d-%H%M%S"))
     out_path = os.path.join(vdir, out_name)
     tmp_path = out_path + ".tmp.mp4"
@@ -937,7 +945,7 @@ class Worker:
         today = time.strftime("%Y-%m-%d")
         if today != self.last_render_date and time.strftime("%H:%M") >= rtm:
             self.last_render_date = today
-            yesterday = time.strftime("%Y-%m-%d", time.localtime(time.time() - 86400))
+            yesterday = (datetime.date.today() - datetime.timedelta(days=1)).isoformat()
             enqueue_render(self.id, "harmonogram %s" % rtm, day=yesterday)
 
 
@@ -982,7 +990,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(body)
 
-    def _read_body(self):
+    def _read_body(self, limit=1_000_000):
         # Proxy Ingress HA (z ingress_stream: true) czasem przekazuje POST/PUT bez nagłówka
         # Content-Length, tylko z Transfer-Encoding: chunked (sprawdzone i naprawione już w
         # dodatku Dashboard RTSP) - trzeba samemu zdekodować chunked, inaczej body wychodzi
@@ -990,18 +998,35 @@ class Handler(BaseHTTPRequestHandler):
         te = (self.headers.get("Transfer-Encoding") or "").lower()
         if "chunked" in te:
             chunks = []
+            total = 0
             while True:
-                size_line = self.rfile.readline().strip()
+                raw_line = self.rfile.readline(1024)
+                if not raw_line:
+                    self.close_connection = True
+                    raise ValueError("przerwane połączenie")
+                size_line = raw_line.strip()
                 if not size_line:
                     continue
                 size = int(size_line.split(b";", 1)[0], 16)
+                if size < 0 or total + size > limit:
+                    self.close_connection = True
+                    raise ValueError("za duże zapytanie")
                 if size == 0:
-                    self.rfile.readline()
+                    while self.rfile.readline(1024) not in (b"\r\n", b"\n", b""):
+                        pass
                     break
-                chunks.append(self.rfile.read(size))
-                self.rfile.read(2)
+                data = self.rfile.read(size)
+                if len(data) < size:
+                    self.close_connection = True
+                    raise ValueError("przerwane połączenie")
+                chunks.append(data)
+                total += size
+                self.rfile.readline(8)
             return b"".join(chunks)
         n = int(self.headers.get("Content-Length") or 0)
+        if n < 0 or n > limit:
+            self.close_connection = True
+            raise ValueError("za duże zapytanie")
         return self.rfile.read(n) if n else b""
 
     def body_json(self):
@@ -1016,20 +1041,27 @@ class Handler(BaseHTTPRequestHandler):
             size = os.path.getsize(path_on_disk)
         except OSError:
             raise KeyError(path_on_disk)
-        start, end, status = 0, size - 1, 200
+        start, end, status = 0, max(0, size - 1), 200
         rng = self.headers.get("Range")
         if rng and rng.startswith("bytes="):
-            try:
-                a, _, b = rng[6:].partition("-")
-                if a:
-                    start = int(a)
-                if b:
-                    end = int(b)
+            m = re.match(r"^bytes=(\d*)-(\d*)$", rng.strip())
+            if m and (m.group(1) or m.group(2)):
+                if m.group(1):
+                    start = int(m.group(1))
+                    end = int(m.group(2)) if m.group(2) else size - 1
+                else:
+                    req_len = int(m.group(2))
+                    start = max(0, size - req_len) if req_len > 0 else size
+                    end = size - 1
+                end = min(end, size - 1)
+                if size == 0 or start >= size or start > end:
+                    self.send_response(416)
+                    self.send_header("Content-Range", "bytes */%d" % size)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
                 status = 206
-            except ValueError:
-                pass
-        end = min(end, size - 1)
-        length = max(0, end - start + 1)
+        length = size if status == 200 else (end - start + 1)
         self.send_response(status)
         self.send_header("Content-Type", "video/mp4")
         self.send_header("Accept-Ranges", "bytes")
@@ -1185,7 +1217,7 @@ class Handler(BaseHTTPRequestHandler):
             out = []
             try:
                 for n in sorted(os.listdir(vdir), reverse=True):
-                    if not n.endswith(".mp4"):
+                    if not n.endswith(".mp4") or ".tmp" in n or not FILE_RE.match(n):
                         continue
                     p = os.path.join(vdir, n)
                     out.append({"name": n, "size": os.path.getsize(p), "mtime": int(os.path.getmtime(p))})
@@ -1205,10 +1237,8 @@ class Handler(BaseHTTPRequestHandler):
             tid = mm.group(1)
             if not any(x["id"] == tid for x in load()["timelapses"]):
                 raise KeyError(tid)
-            # W osobnym wątku (jak render) - może potrwać dłużej dla dużej liczby/dużych
-            # plików, więc odpowiedź HTTP wraca od razu, a panel odpytuje "rendering" w
-            # /api/status (ten sam wzorzec/pole co zwykły render).
-            threading.Thread(target=merge_all_videos, args=(tid,), daemon=True).start()
+            # W kolejce renderera (serializowane razem z renderowaniem, bez wyścigu na flagę rendering).
+            enqueue_merge(tid)
             return self.send(200, {"ok": True})
 
         mc = re.match(r"^/api/timelapses/([a-z0-9]{1,20})/capture-now$", path)
@@ -1291,7 +1321,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise KeyError(mf.group(2))
             return self._serve_video(p)
 
-        if self.command == "DELETE" and mf and FILE_RE.match(mf.group(2)):
+        if self.command == "DELETE" and mf and FILE_RE.match(mf.group(2)) and ".tmp" not in mf.group(2):
             p = os.path.join(videos_root(), mf.group(1), mf.group(2))
             if not os.path.isfile(p):
                 raise KeyError(mf.group(2))
