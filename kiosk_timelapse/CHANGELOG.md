@@ -1,3 +1,6 @@
+## 1.4.1
+- **Nowa kolorowa ikona i logo dodatku (`icon.png` 256×256, `logo.png` 512×512)** zamiast domyślnej szarej ikony Home Assistant.
+
 ## 1.4.0
 - **Naprawa podglądu timelapse'ów na Androidzie (Home Assistant / WebView):** filmy MP4 nie otwierają się już przez `target="_blank"` jako surowy strumień bez przycisku zamknięcia (gdzie systemowy przycisk Wstecz zamykał całą aplikację). Zamiast tego dodano **wbudowany pełnoekranowy odtwarzacz wideo** z:
   - zawsze widocznym paskiem górnym z dużym przyciskiem **`← Wróć`** i **`✕`**,

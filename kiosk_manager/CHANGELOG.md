@@ -1,3 +1,6 @@
+## 1.5.1
+- **Nowa kolorowa ikona i logo dodatku (`icon.png` 256×256, `logo.png` 512×512)** — spójny, wyrazisty styl wizualny ze wszystkimi dodatkami z repozytorium Kiosk.
+
 ## 1.5.0
 - **Harmonogram tygodniowy automatycznego włączania/wyłączania kiosków.** Nowy przycisk
   „Harmonogram” przy każdym kiosku (obok „Zasilanie…”) — dla każdego dnia tygodnia osobno

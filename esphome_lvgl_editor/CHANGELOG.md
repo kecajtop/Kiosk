@@ -1,3 +1,6 @@
+## 1.8.1
+- **Nowa kolorowa ikona i logo dodatku (`icon.png` 256×256, `logo.png` 512×512)** — spójny, żywy styl ze wszystkimi dodatkami z repozytorium Kiosk.
+
 ## 1.8.0
 Gruntowna poprawa wierności podglądu/emulacji względem rzeczywistego urządzenia ESPHome — zarówno na płótnie edycji (CSS), jak i w „Prawdziwym LVGL” (WASM):
 

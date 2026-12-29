@@ -1,3 +1,6 @@
+## 1.5.1
+- **Nowa kolorowa ikona i logo dodatku (`icon.png` 256×256, `logo.png` 512×512)** zamiast domyślnej szarej ikony Home Assistant.
+
 ## 1.5.0
 - **Odświeżony, mobilny interfejs panelu** (spójny z Kioski i Timelapse RTSP): lista strumieni jest teraz na samej górze strony, sekcje „Nowy dashboard” oraz „Ustawienia połączenia HA” są zwijane (`<details>`), a wszystkie pola formularza dopasowują się responsywnie do ekranów telefonów bez rozjeżdżania na boki.
 - **Powiększany podgląd strumienia:** kliknięcie miniaturki otwiera pełnoekranowy podgląd z przyciskiem `← Wróć`, `↻ Odśwież podgląd` oraz obsługą systemowego przycisku Wstecz na Androidzie (`popstate`).

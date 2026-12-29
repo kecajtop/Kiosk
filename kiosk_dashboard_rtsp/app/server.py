@@ -39,7 +39,7 @@ ID_RE = re.compile(r"^[a-z0-9]{1,20}$")
 # wszystkie dashboardy nagle zniknęły (ten sam mechanizm naprawiony w Timelapse RTSP 1.1.4,
 # zgłoszony tam jako "znika kamera").
 LOCK = threading.Lock()
-ADDON_VERSION = "1.5.0"          # = version w config.yaml
+ADDON_VERSION = "1.5.1"          # = version w config.yaml
 
 CHROMIUM_BIN = shutil.which("chromium-browser") or shutil.which("chromium") or "/usr/bin/chromium-browser"
 
