@@ -72,8 +72,8 @@ import javax.net.ssl.X509TrustManager;
  * (zaufanie po potwierdzeniu odcisku SHA-256, tylko dla tego adresu).
  */
 public class MainActivity extends Activity {
-    static final int BG = 0xFF0A0C08, CARD = 0xFF0F120D, FIELD = 0xFF080A06, INK = 0xFFD9DCCB, TEXT = 0xFFC2C6B4,
-            MUTED = 0xFF868B78, AMBER = 0xFFF5B400, AMBERBG = 0xFF231E0C, LINE = 0xFF2C3127, BAD = 0xFFEF5B50;
+    static final int BG = 0xFF0B0F17, CARD = 0xFF141B29, FIELD = 0xFF0F1623, INK = 0xFFF1F5F9, TEXT = 0xFFCBD5E1,
+            MUTED = 0xFF94A3B8, AMBER = 0xFFF59E0B, AMBERBG = 0xFF2B210B, LINE = 0xFF263248, BAD = 0xFFF87171;
     static final int FILE_REQ = 7;
 
     final Handler ui = new Handler(Looper.getMainLooper());
@@ -418,7 +418,7 @@ public class MainActivity extends Activity {
             s.setDomStorageEnabled(true);
             s.setMediaPlaybackRequiresUserGesture(false);
             s.setSupportMultipleWindows(false);
-            s.setUserAgentString(s.getUserAgentString() + " KioskApp/1.7");
+            s.setUserAgentString(s.getUserAgentString() + " KioskApp/1.8");
             // Zoom (pinch) ekranu kiosku/podglądu: domyślnie WebView ma to wyłączone,
             // trzeba włączyć wprost; kontrolki na ekranie zbędne (gest wystarcza).
             s.setSupportZoom(true);
@@ -765,14 +765,16 @@ public class MainActivity extends Activity {
                 .show();
     }
 
-    // ------------------------------------------------------------------ ekran ustawień
+    // ------------------------------------------------------------------ ekran ustawień (3 zakładki)
 
     EditText addr, user, token;
     TextView status;
     LinearLayout found;
     Button goBtn;
+    int setupTab = 0;   // 0 = Kioski, 1 = Sterowanie, 2 = Aplikacja
 
     void showSetup(String err) {
+        if (err != null && !err.isEmpty()) setupTab = 0;
         LinearLayout box = column();
         final JSONObject cur = current();
 
@@ -782,134 +784,186 @@ public class MainActivity extends Activity {
             box.addView(back);
         }
 
-        box.addView(title("Kiosk"));
-        box.addView(text("Panel kiosku kecaj na telefonie. Przyciski głośności telefonu sterują głośnością kiosku.", MUTED, 14));
+        box.addView(title("Ustawienia aplikacji"));
+        box.addView(text("Kiosk " + myVersionName() + (cur != null ? " · aktywny: " + cur.optString("name", "Kiosk") : " · brak połączenia"), MUTED, 13));
 
-        JSONArray a = saved();
-        if (a.length() > 0) {
-            LinearLayout sec = card();
-            sec.addView(cardLabel("Zapisane kioski"));
-            String curUrl = cur == null ? "" : cur.optString("url");
-            for (int i = 0; i < a.length(); i++) {
-                final JSONObject k = a.optJSONObject(i);
-                if (k == null) continue;
-                boolean isCur = curUrl.equals(k.optString("url"));
-                Button b = button((isCur ? "✓ " : "") + k.optString("name", "Kiosk") + "\n" + k.optString("url"), isCur);
-                b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { save(k); openKiosk(k, true); } });
-                b.setOnLongClickListener(new View.OnLongClickListener() { public boolean onLongClick(View v) {
-                    new AlertDialog.Builder(MainActivity.this).setMessage("Usunąć z listy: " + k.optString("name") + "?")
-                            .setPositiveButton("Usuń", new android.content.DialogInterface.OnClickListener() { public void onClick(android.content.DialogInterface d, int w) { forget(k.optString("url")); showSetup(null); } })
-                            .setNegativeButton("Anuluj", null).show();
-                    return true;
-                } });
-                sec.addView(b);
-            }
-            sec.addView(text("Przytrzymaj kiosk, aby usunąć go z listy.", MUTED, 12));
-            box.addView(sec);
+        // Segmentowany pasek 3 zakładek zamiast jednej długiej listy
+        LinearLayout tabs = new LinearLayout(this);
+        tabs.setOrientation(LinearLayout.HORIZONTAL);
+        tabs.setPadding(dp(4), dp(4), dp(4), dp(4));
+        tabs.setBackground(box(CARD, LINE, 14));
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tlp.topMargin = dp(12);
+        tabs.setLayoutParams(tlp);
+
+        final String[] tabNames = {"Kioski", "Sterowanie", "Aplikacja"};
+        for (int i = 0; i < tabNames.length; i++) {
+            final int idx = i;
+            boolean active = (setupTab == i);
+            Button tb = new Button(this);
+            tb.setText(tabNames[i]);
+            tb.setAllCaps(false);
+            tb.setTypeface(Typeface.SANS_SERIF, Typeface.BOLD);
+            tb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+            tb.setTextColor(active ? BG : MUTED);
+            tb.setBackground(active ? box(AMBER, AMBER, 10) : box(0x00000000, 0x00000000, 10));
+            tb.setMinHeight(dp(40));
+            tb.setPadding(dp(8), dp(6), dp(8), dp(6));
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            if (i > 0) blp.leftMargin = dp(4);
+            tb.setLayoutParams(blp);
+            tb.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    if (setupTab != idx) {
+                        setupTab = idx;
+                        showSetup(null);
+                    }
+                }
+            });
+            tabs.addView(tb);
         }
+        box.addView(tabs);
 
-        LinearLayout connSec = card();
-        connSec.addView(cardLabel("Połączenie z kioskiem"));
-        Button scan = button("🔍 Szukaj kiosków w sieci Wi-Fi", false);
-        found = new LinearLayout(this);
-        found.setOrientation(LinearLayout.VERTICAL);
-        scan.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { scan(); } });
-        connSec.addView(scan);
-        connSec.addView(found);
-
-        addr = field("Adres, np. 192.168.0.214 albo https://192.168.0.214:8443", InputType.TYPE_TEXT_VARIATION_URI);
-        user = field("Użytkownik (konto domownika; puste = administrator)", InputType.TYPE_CLASS_TEXT);
-        token = field("Token lub hasło", InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        if (cur != null) {
-            addr.setText(cur.optString("url"));
-            user.setText(cur.optString("user").equals("kiosk") ? "" : cur.optString("user"));
-            token.setText(cur.optString("token"));
-        }
-        connSec.addView(addr);
-        connSec.addView(user);
-        connSec.addView(token);
-        final CheckBox showTok = new CheckBox(this);
-        showTok.setText("Pokaż token");
-        showTok.setTextColor(MUTED);
-        showTok.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
-            public void onCheckedChanged(android.widget.CompoundButton cb, boolean on) {
-                int pos = token.getSelectionEnd();
-                token.setInputType(InputType.TYPE_CLASS_TEXT | (on ? InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD : InputType.TYPE_TEXT_VARIATION_PASSWORD));
-                token.setTypeface(Typeface.MONOSPACE);
-                if (pos >= 0) token.setSelection(Math.min(pos, token.getText().length()));
+        if (setupTab == 0) {
+            JSONArray a = saved();
+            if (a.length() > 0) {
+                LinearLayout sec = card();
+                sec.addView(cardLabel("Zapisane kioski"));
+                String curUrl = cur == null ? "" : cur.optString("url");
+                for (int i = 0; i < a.length(); i++) {
+                    final JSONObject k = a.optJSONObject(i);
+                    if (k == null) continue;
+                    boolean isCur = curUrl.equals(k.optString("url"));
+                    Button b = button((isCur ? "● " : "") + k.optString("name", "Kiosk") + "\n" + k.optString("url"), isCur);
+                    b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { save(k); openKiosk(k, true); } });
+                    b.setOnLongClickListener(new View.OnLongClickListener() { public boolean onLongClick(View v) {
+                        new AlertDialog.Builder(MainActivity.this).setMessage("Usunąć z listy: " + k.optString("name") + "?")
+                                .setPositiveButton("Usuń", new android.content.DialogInterface.OnClickListener() { public void onClick(android.content.DialogInterface d, int w) { forget(k.optString("url")); showSetup(null); } })
+                                .setNegativeButton("Anuluj", null).show();
+                        return true;
+                    } });
+                    sec.addView(b);
+                }
+                sec.addView(text("Przytrzymaj kiosk, aby usunąć go z listy.", MUTED, 12));
+                box.addView(sec);
             }
-        });
-        connSec.addView(showTok);
-        connSec.addView(text("Token administratora: na kiosku sudo kiosk-mode api-token (albo panel → System → Konta).", MUTED, 12));
 
-        goBtn = button("Połącz", true);
-        goBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { connect(); } });
-        connSec.addView(goBtn);
-        status = text(err == null ? "" : err, err == null ? MUTED : BAD, 14);
-        connSec.addView(status);
-        box.addView(connSec);
+            LinearLayout connSec = card();
+            connSec.addView(cardLabel("Połącz z kioskiem"));
+            Button scan = button("🔍 Szukaj kiosków w sieci Wi-Fi", false);
+            found = new LinearLayout(this);
+            found.setOrientation(LinearLayout.VERTICAL);
+            scan.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { scan(); } });
+            connSec.addView(scan);
+            connSec.addView(found);
 
-        LinearLayout optSec = card();
-        optSec.addView(cardLabel("Sterowanie i widok startowy"));
-        final CheckBox vk = new CheckBox(this);
-        vk.setText("Przyciski głośności telefonu sterują kioskiem");
-        vk.setTextColor(TEXT);
-        vk.setChecked(volKeys);
-        vk.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() { public void onCheckedChanged(android.widget.CompoundButton cb, boolean on) {
-            volKeys = on;
-            prefs.edit().putBoolean("volkeys", on).apply();
-            if (prefs.getBoolean("player", true) && current() != null) MediaService.start(MainActivity.this);
-        } });
-        optSec.addView(vk);
+            addr = field("Adres, np. 192.168.0.214 albo https://192.168.0.214:8443", InputType.TYPE_TEXT_VARIATION_URI);
+            user = field("Użytkownik (konto domownika; puste = administrator)", InputType.TYPE_CLASS_TEXT);
+            token = field("Token lub hasło", InputType.TYPE_TEXT_VARIATION_PASSWORD);
+            if (cur != null) {
+                addr.setText(cur.optString("url"));
+                user.setText(cur.optString("user").equals("kiosk") ? "" : cur.optString("user"));
+                token.setText(cur.optString("token"));
+            }
+            connSec.addView(addr);
+            connSec.addView(user);
+            connSec.addView(token);
+            final CheckBox showTok = new CheckBox(this);
+            showTok.setText("Pokaż token");
+            showTok.setTextColor(MUTED);
+            showTok.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+                public void onCheckedChanged(android.widget.CompoundButton cb, boolean on) {
+                    int pos = token.getSelectionEnd();
+                    token.setInputType(InputType.TYPE_CLASS_TEXT | (on ? InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD : InputType.TYPE_TEXT_VARIATION_PASSWORD));
+                    token.setTypeface(Typeface.MONOSPACE);
+                    if (pos >= 0) token.setSelection(Math.min(pos, token.getText().length()));
+                }
+            });
+            connSec.addView(showTok);
+            connSec.addView(text("Token administratora: na kiosku sudo kiosk-mode api-token (lub System → Konta).", MUTED, 12));
 
-        final CheckBox pl = new CheckBox(this);
-        pl.setText("Odtwarzacz w powiadomieniu i na ekranie blokady (okładka, ⏮ ⏯ ⏭, głośność kiosku w tle)");
-        pl.setTextColor(TEXT);
-        pl.setChecked(prefs.getBoolean("player", true));
-        pl.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
-            public void onCheckedChanged(android.widget.CompoundButton cb, boolean on) {
-                prefs.edit().putBoolean("player", on).apply();
-                if (on) { if (current() != null) startPlayer(); } else MediaService.stop(MainActivity.this);
+            goBtn = button("Połącz", true);
+            goBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { connect(); } });
+            connSec.addView(goBtn);
+            status = text(err == null ? "" : err, err == null ? MUTED : BAD, 14);
+            connSec.addView(status);
+            box.addView(connSec);
+        } else if (setupTab == 1) {
+            LinearLayout ctrlSec = card();
+            ctrlSec.addView(cardLabel("Przyciski i odtwarzacz"));
+            final CheckBox vk = new CheckBox(this);
+            vk.setText("Przyciski głośności telefonu sterują kioskiem");
+            vk.setTextColor(TEXT);
+            vk.setChecked(volKeys);
+            vk.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() { public void onCheckedChanged(android.widget.CompoundButton cb, boolean on) {
+                volKeys = on;
+                prefs.edit().putBoolean("volkeys", on).apply();
+                if (prefs.getBoolean("player", true) && current() != null) MediaService.start(MainActivity.this);
             } });
-        optSec.addView(pl);
+            ctrlSec.addView(vk);
 
-        optSec.addView(label("Widok po otwarciu"));
-        final String[][] views = {{"start", "Pilot — radio, głośność, ekran"}, {"kamery", "Kamery"}, {"radio", "Radio i muzyka (wyszukiwarka stacji)"}, {"ustawienia", "Ustawienia"}};
-        android.widget.RadioGroup rg = new android.widget.RadioGroup(this);
-        String curStart = prefs.getString("start", "start");
-        for (int i = 0; i < views.length; i++) {
-            android.widget.RadioButton rb = new android.widget.RadioButton(this);
-            rb.setId(1000 + i);
-            rb.setText(views[i][1]);
-            rb.setTextColor(TEXT);
-            rb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-            rb.setMinHeight(dp(44));
-            rg.addView(rb);
-            if (views[i][0].equals(curStart)) rg.check(1000 + i);
-        }
-        rg.setOnCheckedChangeListener(new android.widget.RadioGroup.OnCheckedChangeListener() {
-            public void onCheckedChanged(android.widget.RadioGroup g, int id) {
-                int i = id - 1000;
-                if (i >= 0 && i < views.length) prefs.edit().putString("start", views[i][0]).apply();
+            final CheckBox pl = new CheckBox(this);
+            pl.setText("Odtwarzacz w powiadomieniu i na ekranie blokady (okładka, ⏮ ⏯ ⏭, głośność w tle)");
+            pl.setTextColor(TEXT);
+            pl.setChecked(prefs.getBoolean("player", true));
+            pl.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+                public void onCheckedChanged(android.widget.CompoundButton cb, boolean on) {
+                    prefs.edit().putBoolean("player", on).apply();
+                    if (on) { if (current() != null) startPlayer(); } else MediaService.stop(MainActivity.this);
+                } });
+            ctrlSec.addView(pl);
+            box.addView(ctrlSec);
+
+            LinearLayout viewSec = card();
+            viewSec.addView(cardLabel("Widok po otwarciu aplikacji"));
+            final String[][] views = {
+                {"start", "Pilot — radio, głośność, ekran"},
+                {"kamery", "Kamery — podgląd na żywo"},
+                {"radio", "Audio — radio i muzyka"},
+                {"ustawienia", "Ustawienia — kategorie funkcji"}
+            };
+            android.widget.RadioGroup rg = new android.widget.RadioGroup(this);
+            String curStart = prefs.getString("start", "start");
+            for (int i = 0; i < views.length; i++) {
+                android.widget.RadioButton rb = new android.widget.RadioButton(this);
+                rb.setId(1000 + i);
+                rb.setText(views[i][1]);
+                rb.setTextColor(TEXT);
+                rb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+                rb.setMinHeight(dp(44));
+                rg.addView(rb);
+                if (views[i][0].equals(curStart)) rg.check(1000 + i);
             }
-        });
-        optSec.addView(rg);
-        box.addView(optSec);
+            rg.setOnCheckedChangeListener(new android.widget.RadioGroup.OnCheckedChangeListener() {
+                public void onCheckedChanged(android.widget.RadioGroup g, int id) {
+                    int i = id - 1000;
+                    if (i >= 0 && i < views.length) prefs.edit().putString("start", views[i][0]).apply();
+                }
+            });
+            viewSec.addView(rg);
+            box.addView(viewSec);
+        } else {
+            LinearLayout appSec = card();
+            appSec.addView(cardLabel("Wersja i aktualizacje"));
+            appSec.addView(text("Kiosk " + myVersionName() + " — aktualizacje z github.com/kecajtop/Kiosk (sprawdzane raz dziennie).", MUTED, 13));
+            final CheckBox au = new CheckBox(this);
+            au.setText("Aktualizuj aplikację automatycznie");
+            au.setTextColor(TEXT);
+            au.setChecked(prefs.getBoolean("autoupd", true));
+            au.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+                public void onCheckedChanged(android.widget.CompoundButton cb, boolean on) { prefs.edit().putBoolean("autoupd", on).apply(); } });
+            appSec.addView(au);
+            Button upd = button("Sprawdź aktualizację aplikacji", true);
+            upd.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { checkUpdate(true); } });
+            appSec.addView(upd);
+            box.addView(appSec);
 
-        LinearLayout appSec = card();
-        appSec.addView(cardLabel("Aplikacja"));
-        appSec.addView(text("Kiosk " + myVersionName() + " — aktualizacje z github.com/kecajtop/Kiosk (sprawdzane raz dziennie).", MUTED, 13));
-        final CheckBox au = new CheckBox(this);
-        au.setText("Aktualizuj aplikację automatycznie");
-        au.setTextColor(TEXT);
-        au.setChecked(prefs.getBoolean("autoupd", true));
-        au.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
-            public void onCheckedChanged(android.widget.CompoundButton cb, boolean on) { prefs.edit().putBoolean("autoupd", on).apply(); } });
-        appSec.addView(au);
-        Button upd = button("Sprawdź aktualizację aplikacji", false);
-        upd.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { checkUpdate(true); } });
-        appSec.addView(upd);
-        box.addView(appSec);
+            LinearLayout secInfo = card();
+            secInfo.addView(cardLabel("Bezpieczeństwo"));
+            secInfo.addView(text("Połączenia HTTPS z własnym certyfikatem kiosku są przypinane (SHA-256) wyłącznie dla konkretnego adresu po pierwszym zatwierdzeniu.", MUTED, 13));
+            box.addView(secInfo);
+        }
+
         setContentView(scroll(box));
     }
 
@@ -1089,17 +1143,17 @@ public class MainActivity extends Activity {
     }
 
     TextView title(String t) {
-        TextView v = text(t, AMBER, 26);
-        v.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-        v.setPadding(0, 0, 0, dp(8));
+        TextView v = text(t, INK, 24);
+        v.setTypeface(Typeface.SANS_SERIF, Typeface.BOLD);
+        v.setPadding(0, dp(8), 0, dp(2));
         return v;
     }
 
     TextView label(String t) {
         TextView v = text(t.toUpperCase(), MUTED, 12);
-        v.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-        v.setLetterSpacing(0.12f);
-        v.setPadding(0, dp(22), 0, dp(6));
+        v.setTypeface(Typeface.SANS_SERIF, Typeface.BOLD);
+        v.setLetterSpacing(0.08f);
+        v.setPadding(0, dp(16), 0, dp(6));
         return v;
     }
 
@@ -1108,7 +1162,7 @@ public class MainActivity extends Activity {
         v.setText(t);
         v.setTextColor(color);
         v.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
-        v.setTypeface(Typeface.MONOSPACE);
+        v.setTypeface(Typeface.SANS_SERIF);
         v.setPadding(0, dp(4), 0, dp(4));
         return v;
     }
@@ -1116,8 +1170,8 @@ public class MainActivity extends Activity {
     LinearLayout card() {
         LinearLayout l = new LinearLayout(this);
         l.setOrientation(LinearLayout.VERTICAL);
-        l.setPadding(dp(14), dp(12), dp(14), dp(14));
-        l.setBackground(box(CARD, LINE));
+        l.setPadding(dp(16), dp(14), dp(16), dp(16));
+        l.setBackground(box(CARD, LINE, 14));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.topMargin = dp(14);
         l.setLayoutParams(lp);
@@ -1126,17 +1180,21 @@ public class MainActivity extends Activity {
 
     TextView cardLabel(String t) {
         TextView v = text(t.toUpperCase(), AMBER, 12);
-        v.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-        v.setLetterSpacing(0.12f);
-        v.setPadding(0, dp(2), 0, dp(6));
+        v.setTypeface(Typeface.SANS_SERIF, Typeface.BOLD);
+        v.setLetterSpacing(0.08f);
+        v.setPadding(0, dp(2), 0, dp(8));
         return v;
     }
 
     GradientDrawable box(int fill, int stroke) {
+        return box(fill, stroke, 12);
+    }
+
+    GradientDrawable box(int fill, int stroke, int radiusDp) {
         GradientDrawable g = new GradientDrawable();
         g.setColor(fill);
         g.setStroke(dp(1), stroke);
-        g.setCornerRadius(dp(8));
+        g.setCornerRadius(dp(radiusDp));
         return g;
     }
 
@@ -1144,11 +1202,11 @@ public class MainActivity extends Activity {
         Button b = new Button(this);
         b.setText(t);
         b.setAllCaps(false);
-        b.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        b.setTypeface(Typeface.SANS_SERIF, Typeface.BOLD);
         b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         b.setTextColor(primary ? AMBER : INK);
-        b.setBackground(box(primary ? AMBERBG : CARD, primary ? 0xFF7A5E12 : LINE));
-        b.setMinHeight(dp(52));
+        b.setBackground(box(primary ? AMBERBG : FIELD, primary ? 0xFF8C6310 : LINE, 12));
+        b.setMinHeight(dp(50));
         b.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
         b.setPadding(dp(16), dp(10), dp(16), dp(10));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);

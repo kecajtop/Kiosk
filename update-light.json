@@ -1,9 +1,9 @@
 {
     "package": "kiosk-setup-light",
-    "version": "1:1.0.62",
-    "url": "https://raw.githubusercontent.com/kecajtop/Kiosk/main/releases/kiosk-setup-light_1.0.62_amd64.deb",
-    "sha256": "d9a519eb5b6cb7cbb68d955c098f2dc9677bb7b67667ad03c99ea36257599f04",
-    "size": 493772,
+    "version": "1:1.0.63",
+    "url": "https://raw.githubusercontent.com/kecajtop/Kiosk/main/releases/kiosk-setup-light_1.0.63_amd64.deb",
+    "sha256": "795f15d8ae0d77983eea3809181e208b0becf51df0f1570f874cb0b070eaea10",
+    "size": 495158,
     "date": "2026-12-29",
-    "notes": "Naprawa: wyslanie timelapse'u na ekran kiosku potrafilo nic nie pokazac. kiosk-session dawalo tylko 1 s na czyste zamkniecie starej zawartosci przed wymuszonym zabiciem (kill -KILL), co moglo zostawiac osierocona blokade profilu Chromium (SingletonLock) i nowe Chromium sie nie uruchamialo. Teraz odpytuje grupe procesow co 0,1 s przez maks. 2 s."
+    "notes": "Interfejs mobilny / Android: posegregowane centrum Ustawien (siatka 6 kolorowych kategorii + wyszukiwarka funkcji zamiast 35-pozycyjnej listy), nowa 4-zakladkowa dolna belka (Pilot, Kamery, Audio, Ustawienia) oraz pasek podzakladek u gory dla szybkiego przelaczania w ramach kategorii."
 }

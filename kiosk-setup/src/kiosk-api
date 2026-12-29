@@ -9270,15 +9270,68 @@ body{touch-action:manipulation;overscroll-behavior-y:contain;-webkit-tap-highlig
 .pvolv{text-align:center;color:var(--amber);font-weight:700;font-size:22px;font-family:var(--mono);font-variant-numeric:tabular-nums}
 .quick button.on,#pscr.on{color:var(--amber);border-color:var(--amberline);background:var(--amberbg)}
 
-/* Ustawienia jako lista (telefon) */
-.mgroup{margin:0 0 18px}
-.mgroup .mh{display:flex;gap:10px;align-items:center;margin:0 0 8px;font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
-.mgroup .mh svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
-.mlist{border:1px solid var(--line);border-radius:14px;background:var(--card);overflow:hidden;box-shadow:var(--shadow-sm)}
-.mlist a,.mlist button{display:flex;width:100%;justify-content:space-between;align-items:center;min-height:52px;padding:0 16px;color:var(--ink);text-decoration:none;border:0;border-top:1px solid var(--line);border-radius:0;background:none;font:inherit;font-size:15px;font-weight:500;text-align:left;cursor:pointer;box-shadow:none}
+/* Ustawienia posegregowane (telefon / aplikacja Android) */
+.msearchwrap{position:relative;margin:0 0 12px}
+.msearchwrap input{
+  width:100%;padding:12px 38px 12px 38px;border-radius:14px;border:1px solid var(--line);
+  background:var(--card);color:var(--ink);font-size:15px;min-height:46px;box-shadow:var(--shadow-sm);
+}
+.msearchwrap input:focus{border-color:var(--amber);outline:none}
+.msearchwrap .msic{position:absolute;left:13px;top:50%;transform:translateY(-50%);color:var(--muted);pointer-events:none;font-size:15px}
+.msearchwrap .msclr{
+  position:absolute;right:8px;top:50%;transform:translateY(-50%);min-height:30px;width:30px;padding:0;
+  border:0;background:var(--block);color:var(--muted);border-radius:999px;font-size:16px;display:inline-flex;align-items:center;justify-content:center;
+}
+.mquick{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin:0 0 14px}
+.mquick button{
+  display:flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:8px 12px;
+  border-radius:12px;background:var(--card);border:1px solid var(--line);color:var(--ink);
+  font-size:13.5px;font-weight:600;box-shadow:var(--shadow-sm);
+}
+.mquick button:hover{border-color:var(--amberline);color:var(--amber)}
+.mgrid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:0 0 14px}
+.mcat{
+  display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding:14px;text-align:left;
+  border-radius:16px;background:var(--card);border:1px solid var(--line);color:var(--ink);
+  box-shadow:var(--shadow-sm);cursor:pointer;min-height:112px;transition:border-color .15s,transform .12s;
+}
+.mcat:active{transform:scale(.98)}
+.mcat:hover{border-color:var(--amberline)}
+.mcat-top{display:flex;width:100%;align-items:center;justify-content:space-between;gap:8px}
+.mcat-ic{
+  width:38px;height:38px;border-radius:11px;display:inline-flex;align-items:center;justify-content:center;
+  background:var(--amberbg);color:var(--amber);border:1px solid var(--amberline);flex:0 0 auto;
+}
+.mcat-ic svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.mcat[data-g="komunikaty"] .mcat-ic{background:rgba(56,189,248,.13);color:#38bdf8;border-color:rgba(56,189,248,.30)}
+.mcat[data-g="dzwiek"] .mcat-ic{background:rgba(168,85,247,.14);color:#c084fc;border-color:rgba(168,85,247,.30)}
+.mcat[data-g="auto"] .mcat-ic{background:rgba(52,211,153,.13);color:#34d399;border-color:rgba(52,211,153,.30)}
+.mcat[data-g="polaczenia"] .mcat-ic{background:rgba(34,211,238,.13);color:#22d3ee;border-color:rgba(34,211,238,.30)}
+.mcat[data-g="system"] .mcat-ic{background:rgba(148,163,184,.14);color:#cbd5e1;border-color:rgba(148,163,184,.30)}
+.mcat-cnt{
+  font-size:11.5px;font-weight:700;font-family:var(--mono);padding:2px 8px;border-radius:999px;
+  background:var(--block);color:var(--muted);border:1px solid var(--line);
+}
+.mcat-name{font-size:15px;font-weight:700;color:var(--ink);line-height:1.2}
+.mcat-sub{font-size:12px;color:var(--muted);line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.mcats{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;margin:0 0 12px;padding:2px 0}
+.mcats::-webkit-scrollbar{display:none}
+.mcats button{
+  flex:0 0 auto;min-height:36px;padding:0 12px;border-radius:999px;background:var(--card);
+  border:1px solid var(--line);color:var(--muted);font-size:13px;font-weight:600;
+}
+.mcats button.on{background:linear-gradient(135deg,var(--amber),var(--amber2));color:#0B0F17;border-color:transparent}
+.mgroup{margin:0 0 16px}
+.mgroup .mh{display:flex;gap:8px;align-items:center;margin:0 0 8px;font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.mgroup .mh svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.mlist{border:1px solid var(--line);border-radius:16px;background:var(--card);overflow:hidden;box-shadow:var(--shadow-sm)}
+.mlist a,.mlist button{display:flex;width:100%;justify-content:space-between;align-items:center;gap:10px;min-height:56px;padding:10px 16px;color:var(--ink);text-decoration:none;border:0;border-top:1px solid var(--line);border-radius:0;background:none;font:inherit;font-size:15px;font-weight:600;text-align:left;cursor:pointer;box-shadow:none}
 .mlist>:first-child{border-top:0}
 .mlist a:hover,.mlist button:hover{background:var(--block);transform:none}
-.mlist .chev{color:var(--muted);font-size:20px}
+.mlist .mtxt{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
+.mlist .mdesc{font-size:12.5px;font-weight:400;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mlist .mtag{font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;background:var(--block);color:var(--muted);border:1px solid var(--line);flex:0 0 auto}
+.mlist .chev{color:var(--muted);font-size:20px;flex:0 0 auto}
 .mlist small{color:var(--muted);font-size:12px;margin-left:10px}
 
 #vncov{position:fixed;inset:0;z-index:30;background:#000;display:flex;flex-direction:column}
@@ -9291,24 +9344,27 @@ body{touch-action:manipulation;overscroll-behavior-y:contain;-webkit-tap-highlig
 img.shot{display:block;width:100%;border-radius:var(--r);border:1px solid var(--line);background:#000;aspect-ratio:16/9;object-fit:contain}
 
 @media (max-width:860px){
-  nav.groups,.subnav,header.top .stat,#theme{display:none!important}
+  nav.groups,header.top .stat,#theme{display:none!important}
+  .subnav:not([hidden]){display:flex;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;width:100%;margin:4px 0 12px;padding:4px;border-radius:12px}
+  .subnav::-webkit-scrollbar{display:none}
+  .subnav a{flex:0 0 auto;min-height:36px;padding:0 13px;font-size:13px}
   header.top{grid-template-columns:auto minmax(0,1fr);margin-bottom:8px;padding:10px 14px}
   header.top img{height:30px}
   #tabbar{
-    display:grid;grid-template-columns:repeat(3,1fr);position:fixed;left:0;right:0;bottom:0;z-index:10;
+    display:grid;grid-template-columns:repeat(4,1fr);position:fixed;left:0;right:0;bottom:0;z-index:10;
     background:var(--card);border-top:1px solid var(--line);box-shadow:0 -8px 28px rgba(0,0,0,.35);
     backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);
     padding-bottom:env(safe-area-inset-bottom);
   }
   #tabbar a{
     display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-height:60px;
-    color:var(--muted);text-decoration:none;font-size:11.5px;font-weight:600;letter-spacing:.02em;
+    color:var(--muted);text-decoration:none;font-size:11px;font-weight:600;letter-spacing:.01em;
     transition:color .15s;
   }
-  #tabbar a svg{width:23px;height:23px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+  #tabbar a svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
   #tabbar a.on{color:var(--amber);box-shadow:inset 0 2.5px 0 var(--amber)}
-  #backbar:not([hidden]){display:flex;align-items:center;gap:8px;margin:0 0 8px;min-height:44px}
-  #backbar a{color:var(--amber);text-decoration:none;font-weight:700;font-size:15px;display:flex;align-items:center;min-height:42px;padding:0 12px;border-radius:999px;background:var(--amberbg)}
+  #backbar:not([hidden]){display:flex;align-items:center;gap:8px;margin:0 0 6px;min-height:42px}
+  #backbar a{color:var(--amber);text-decoration:none;font-weight:700;font-size:14px;display:flex;align-items:center;min-height:38px;padding:0 12px;border-radius:999px;background:var(--amberbg)}
   #backbar span{color:var(--muted);font-size:13px;font-weight:600}
   .card{background:none;border:0;padding:0;margin-bottom:10px;overflow:visible;box-shadow:none;backdrop-filter:none}
   .card>*,.card>.lead{margin-left:0!important;margin-right:0!important}
@@ -9994,6 +10050,7 @@ usługi systemowe, konta, sieć, terminal w przeglądarce. Instalowany z serwer�
 <nav id="tabbar" aria-label="Główne zakładki">
 <a href="#/start" data-tab="start"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h10v18H7zM12 7.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM10 16h4"/></svg><span>Pilot</span></a>
 <a href="#/kamery" data-tab="kamery"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h12v10H3zM15 10l6-3v10l-6-3"/></svg><span>Kamery</span></a>
+<a href="#/radio" data-tab="dzwiek"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9zM16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/></svg><span>Audio</span></a>
 <a href="#/ustawienia" data-tab="menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg><span>Ustawienia</span></a>
 </nav>
 <script>
@@ -10159,44 +10216,6 @@ async function loadMesh(){
   $('mhmapbtn').classList.toggle('on', Boolean(m.map_active));
   if($('mhrelbtn')){
     $('mhrelbtn').hidden = !m.enabled || m.conn_type !== 'tcp';
-    $('mhrelbtn').textContent = (m.paused_s > 0) ? ('🔌 Połącz ponownie teraz ('+Math.ceil(m.paused_s/60)+' min)') : '🔓 Zwolnij port 4403 (5 min)';
-    $('mhrelbtn').dataset.paused = m.paused_s > 0 ? '1' : '';
-  }
-}
-const toggleMeshMap=()=>act(()=>post('api/meshtastic/map',{toggle:true})).then(()=>{ loadStatus(); loadMesh().catch(()=>{}); });
-$('pmeshmap').onclick=toggleMeshMap;
-$('mhmapbtn').onclick=toggleMeshMap;
-$('mhrelbtn').onclick=()=>{ const resume=$('mhrelbtn').dataset.paused==='1'; act(()=>post('api/meshtastic/release',{minutes:resume?0:5})).then(()=>setTimeout(()=>loadMesh().catch(()=>{}),1200)); };
-document.querySelectorAll('input[name=mhconn]').forEach(r=>r.onchange=()=>{ $('mhtcpf').hidden=$('mhconnser').checked; $('mhserf').hidden=$('mhconntcp').checked; });
-$('mhf').addEventListener('submit', e=>{ e.preventDefault(); act(()=>post('api/meshtastic',{
-  enabled:$('mhen').checked, conn_type:$('mhconnser').checked?'serial':'tcp', tcp_host:$('mhhost').value.trim(), serial_port:$('mhport').value.trim(),
-  general:{enabled:$('mhgen').checked, bubble:$('mhgenb').checked, say:$('mhgens').checked},
-  private:{enabled:$('mhpriv').checked, bubble:$('mhprivb').checked, say:$('mhprivs').checked}, map_minutes:Number($('mhmapmin').value)||0})).then(()=>setTimeout(loadMesh, 2500)); });
-document.querySelectorAll('input[name=mode]').forEach(r=>r.addEventListener('change', showFields));
-$('pct').addEventListener('input', ()=>{ $('pctv').textContent=$('pct').value; });
-$('clk').addEventListener('change', showClock);
-$('f').addEventListener('submit', e=>{ e.preventDefault(); act(()=>post('api/mode', {mode:mode(), url:$('url').value.trim(), cameras:$('cams').value.split(/\s+/).filter(Boolean), usb_device:$('dev').value.trim(), web_percent:Number($('pct').value), clock:$('clk').value, clock_position:$('clkpos').value, clock_size:$('clksize').value}), 'Na ekranie: '+names[mode()]); });
-$('restart').onclick=()=>act(()=>post('api/restart'), 'Ekran odświeżony');
-
-$('bf').addEventListener('submit', e=>{ e.preventDefault(); act(()=>post('api/bubble',{title:$('btitle').value.trim(), text:$('btext').value.trim(), level:$('blevel').value, seconds:Number($('bsec').value||0), say:$('bsay').checked}), 'Dymek na ekranie'); });
-$('bhide').onclick=()=>act(()=>post('api/bubble',{hide:true}), 'Dymek ukryty');
-// ---- przyciski głośności telefonu / klawiatury → głośność kiosku (zbiera szybkie naciśnięcia w jeden krok)
-const VOLKEY_UP=new Set(['AudioVolumeUp','VolumeUp']), VOLKEY_DN=new Set(['AudioVolumeDown','VolumeDown']);
-let volKeys=(()=>{ try{ const v=localStorage.getItem('kioskVolKeys'); if(v!==null) return v==='1'; }catch(e){} return matchMedia('(pointer:coarse)').matches; })();
-let volAcc=0, volKT=0, volSeen=false;
-function volStep(d){ volAcc+=d; clearTimeout(volKT); volKT=setTimeout(()=>{ const s=volAcc; volAcc=0; if(!s) return;
-  post('api/audio',{volume_step:s}).then(r=>{ const m=/(\d+)%/.exec(r.output||''); if(m){ $('vol').value=m[1]; $('volv').textContent=m[1]; $('pvol').textContent=m[1]+'%'; } toast('Kiosk — '+(r.output||'głośność'),'okm'); }).catch(e=>toast(e.message,'err')); }, 250); }
-function volKeysHint(){ $('volkeys').checked=volKeys; $('volkeyst').textContent=!volKeys?'':(volSeen?'Działa — przeglądarka przekazuje przyciski głośności.':'Naciśnij przycisk głośności na telefonie. Jeśli nic się nie dzieje, ta przeglądarka nie przekazuje go stronom (częste w Chrome na Androidzie) — użyj przycisków −/+ w Pilocie albo aplikacji Kiosk na Androida (tam przyciski głośności działają zawsze).'); }
-document.addEventListener('keydown', e=>{ if(!volKeys) return; const k=e.key, c=e.keyCode;
-  const up=VOLKEY_UP.has(k)||c===175||c===24, dn=VOLKEY_DN.has(k)||c===174||c===25; if(!up&&!dn) return;
-  e.preventDefault(); volSeen=true; volKeysHint(); volStep(up?5:-5); }, true);
-$('volkeys').onchange=()=>{ volKeys=$('volkeys').checked; try{ localStorage.setItem('kioskVolKeys', volKeys?'1':'0'); }catch(e){} volKeysHint(); };
-$('volm').onclick=()=>volStep(-5); $('volp').onclick=()=>volStep(5);
-volKeysHint();
-// ---- aplikacja Kiosk na Androida (window.KioskApp): przyciski głośności obsługuje aplikacja
-const APP=window.KioskApp||null;
-if(APP){ volKeys=false; document.documentElement.classList.add('inapp');
-  const lbl=$('volkeys').parentElement; lbl.lastChild.textContent=' Przyciski głośności telefonu sterują kioskiem (aplikacja Kiosk)';
   try{ $('volkeys').checked=APP.volumeKeys(); }catch(e){}
   $('volkeys').onchange=()=>{ try{ APP.setVolumeKeys($('volkeys').checked); }catch(e){} $('volkeyst').textContent=$('volkeys').checked?'Działa zawsze, gdy aplikacja jest otwarta.':'Przyciski głośności zmieniają głośność telefonu.'; };
   $('volkeyst').textContent=$('volkeys').checked?'Działa zawsze, gdy aplikacja jest otwarta.':'';
@@ -10539,22 +10558,182 @@ $('dcf').addEventListener('submit', async e=>{ e.preventDefault(); const cmd=$('
   out.scrollTop=out.scrollHeight; setTimeout(loadStatus, 2000); });
 // ---- rotacja, noc, zdjęcia, kalendarz, ruch, nagrania, Frigate, radio, interkom, asystent, jasność, powiadomienia, konta, kioski
 let EXT=null, ME='admin', clDirty=false;
-// ---- Ustawienia jako lista (telefon) i Kamery
-let KMT=0;
-function buildMenu(){ const mk=(t,c)=>{ const e=document.createElement(t); if(c) e.className=c; return e; }; const out=[];
-  const top=mk('div','mgroup'), tl=mk('div','mlist');
-  const th=mk('button'); th.type='button'; th.append(mk('span'), Object.assign(mk('span','chev'),{textContent:'◐'})); th.firstChild.textContent=$('theme').textContent.replace(/^◐\s*/,'');
-  th.onclick=()=>{ $('theme').click(); th.firstChild.textContent=$('theme').textContent.replace(/^◐\s*/,''); }; tl.append(th);
-  if(window.KioskApp){ const ab=mk('button'); ab.type='button'; ab.append(Object.assign(mk('span'),{textContent:'Aplikacja Kiosk — kiosk, token, przyciski głośności'}), Object.assign(mk('span','chev'),{textContent:'›'})); ab.onclick=()=>{ try{ window.KioskApp.settings(); }catch(e){} }; tl.append(ab); }
-  top.append(tl); out.push(top);
-  document.querySelectorAll('#groups a[data-group]').forEach(ga=>{ const g=ga.dataset.group; if(['start','kamery','menu'].includes(g)) return;
+// ---- Ustawienia posegregowane (telefon / Android) i Kamery
+let KMT=0, MENU_CAT=null, MENU_Q='';
+const PANE_DESC={
+  tryb:'Strona WWW, kamery RTSP, zegar i ikony',
+  widoki:'Zapisane układy ekranu i przełączanie',
+  monitory:'Rozdzielczość, obrót, drugi ekran',
+  zasilanie:'Jasność, wygaszanie, wyłączanie',
+  dymek:'Powiadomienia tekstowe na ekranie',
+  powiedz:'Synteza mowy, godzina i pogoda głosowo',
+  alarm:'Pełnoekranowy alert i podgląd kamery',
+  pasek:'Przewijany pasek RSS i komunikatów',
+  glos:'Suwak głośności, głos lektora i gong',
+  radio:'Ulubione stacje, wyszukiwarka, YouTube',
+  interkom:'Nagrywanie wiadomości i podsłuch',
+  asystent:'Integracja asystenta głosowego HA',
+  harmonogram:'Akcje o zadanych godzinach i dniach',
+  obecnosc:'Tryb nocny i czujnik obecności',
+  zdjecia:'Pokaz slajdów i wygaszacz zdjęć',
+  kalendarz:'Wydarzenia z Google Calendar / iCal',
+  minutnik:'Odliczanie czasu na ekranie kiosku',
+  ruch:'Wykrywanie ruchu i zapis klipów',
+  twarze:'Rozpoznawanie osób na kamerach',
+  pogoda:'Źródło pogody (HA / Open-Meteo)',
+  siec:'Połączenie Wi-Fi i adresacja sieci',
+  mqtt:'Broker MQTT i encje Home Assistant',
+  mesh:'Stacje LoRa, powiadomienia i mapa',
+  frigate:'Integracja Frigate NVR i go2rtc',
+  kioski:'Sterowanie wieloma kioskami naraz',
+  pomoc:'Lista komend MQTT, API i przykłady HA',
+  nazwa:'Nazwa kiosku, hostname i logo',
+  konta:'Konta domowników, token i HTTPS',
+  aktualizacje:'Aktualizacja systemu i kopia zapasowa',
+  dysk:'Ochrona karty SD/dysku (tryb RO)',
+  ochrona:'Powiadomienia HA i zapora sieciowa',
+  cockpit:'Panel administracyjny Ubuntu (9090)',
+  debug:'Podgląd ekranu, wykresy, logi i konsola',
+};
+const CAT_SUB={
+  ekran:'Tryb, widoki, monitory, jasność',
+  komunikaty:'Dymki, mowa, alarm, pasek RSS',
+  dzwiek:'Radio, YouTube, głośność, interkom',
+  auto:'Harmonogram, noc, ruch, pogoda',
+  polaczenia:'Wi-Fi, MQTT, Meshtastic, kioski',
+  system:'Nazwa, konta, aktualizacje, logi',
+};
+function collectMenuCats(){
+  const cats=[];
+  document.querySelectorAll('#groups a[data-group]').forEach(ga=>{
+    const g=ga.dataset.group;
+    if(['start','kamery','menu'].includes(g)) return;
     const grp=document.querySelector('.group[data-group="'+g+'"]'); if(!grp) return;
-    const links=[...grp.querySelectorAll('.subnav a[data-pane]')].filter(a=>{ const p=document.getElementById(a.dataset.pane); return p && paneOk(p) && !a.hidden; });
+    const links=[...grp.querySelectorAll('.subnav a[data-pane]')].filter(a=>{
+      const p=document.getElementById(a.dataset.pane); return p && paneOk(p) && !a.hidden;
+    });
     if(!links.length) return;
-    const d=mk('div','mgroup'), h=mk('div','mh'), l=mk('div','mlist'); const ic=ga.querySelector('svg'); if(ic) h.append(ic.cloneNode(true)); h.append(ga.textContent.trim());
-    links.forEach(a=>{ const r=mk('a'); r.href='#/'+a.dataset.pane; r.append(Object.assign(mk('span'),{textContent:a.textContent}), Object.assign(mk('span','chev'),{textContent:'›'})); l.append(r); });
-    d.append(h,l); out.push(d); });
-  $('menulist').replaceChildren(...out); }
+    cats.push({
+      id:g,
+      name:ga.textContent.trim(),
+      icon:ga.querySelector('svg'),
+      sub:CAT_SUB[g]||links.slice(0,3).map(a=>a.textContent.trim()).join(', '),
+      items:links.map(a=>({pane:a.dataset.pane, title:a.textContent.trim(), desc:PANE_DESC[a.dataset.pane]||''})),
+    });
+  });
+  return cats;
+}
+function buildMenu(){
+  const mk=(t,c)=>{ const e=document.createElement(t); if(c) e.className=c; return e; };
+  const cats=collectMenuCats();
+  if(MENU_CAT && !cats.some(c=>c.id===MENU_CAT)) MENU_CAT=null;
+  const out=[];
+
+  // Pasek wyszukiwania wszystkich funkcji
+  const sw=mk('div','msearchwrap');
+  const sic=mk('span','msic'); sic.textContent='🔍';
+  const inp=mk('input'); inp.type='search'; inp.id='msearch'; inp.value=MENU_Q;
+  inp.placeholder='Szukaj ustawień (np. Wi-Fi, zegar, MQTT, radio)…';
+  inp.setAttribute('aria-label','Szukaj ustawień');
+  const clr=mk('button','msclr'); clr.type='button'; clr.textContent='×'; clr.hidden=!MENU_Q; clr.setAttribute('aria-label','Wyczyść');
+  inp.oninput=()=>{ MENU_Q=inp.value; clr.hidden=!MENU_Q; renderMenuBody(body, cats); };
+  clr.onclick=()=>{ MENU_Q=''; inp.value=''; clr.hidden=true; renderMenuBody(body, cats); inp.focus(); };
+  sw.append(sic, inp, clr);
+  out.push(sw);
+
+  // Szybkie skróty (motyw + ustawienia natywnej aplikacji Android)
+  const qk=mk('div','mquick');
+  const th=mk('button'); th.type='button';
+  const syncTh=()=>{ th.textContent='◐ '+$('theme').textContent.replace(/^◐\s*/,''); };
+  syncTh();
+  th.onclick=()=>{ $('theme').click(); syncTh(); };
+  qk.append(th);
+  if(window.KioskApp){
+    const ab=mk('button'); ab.type='button'; ab.textContent='📱 Aplikacja Kiosk';
+    ab.onclick=()=>{ try{ window.KioskApp.settings(); }catch(e){} };
+    qk.append(ab);
+  }
+  out.push(qk);
+
+  const body=mk('div');
+  renderMenuBody(body, cats);
+  out.push(body);
+  $('menulist').replaceChildren(...out);
+}
+const tabMenuLink=document.querySelector('#tabbar a[data-tab="menu"]');
+if(tabMenuLink) tabMenuLink.addEventListener('click', ()=>{ MENU_CAT=null; MENU_Q=''; if(!$('ustawienia').hidden) buildMenu(); });
+function renderMenuBody(body, cats){
+  const mk=(t,c)=>{ const e=document.createElement(t); if(c) e.className=c; return e; };
+  const q=MENU_Q.trim().toLowerCase();
+  if(q){
+    const hits=[];
+    cats.forEach(c=>c.items.forEach(it=>{
+      if((it.title+' '+it.desc+' '+c.name+' '+it.pane).toLowerCase().includes(q)) hits.push({...it, cat:c.name, catId:c.id});
+    }));
+    if(!hits.length){
+      const p=mk('p','hint'); p.textContent='Brak wyników dla „'+MENU_Q.trim()+'”.';
+      body.replaceChildren(p); return;
+    }
+    const g=mk('div','mgroup'), l=mk('div','mlist');
+    hits.forEach(it=>{
+      const r=mk('a'); r.href='#/'+it.pane;
+      const tx=mk('div','mtxt');
+      tx.append(Object.assign(mk('span'),{textContent:it.title}));
+      if(it.desc) tx.append(Object.assign(mk('span','mdesc'),{textContent:it.desc}));
+      r.append(tx, Object.assign(mk('span','mtag'),{textContent:it.cat}), Object.assign(mk('span','chev'),{textContent:'›'}));
+      r.onclick=()=>{ MENU_CAT=it.catId; };
+      l.append(r);
+    });
+    g.append(l); body.replaceChildren(g); return;
+  }
+
+  // Widok wybranej kategorii: paski przełączania kategorii + czysta lista 4–8 funkcji
+  if(MENU_CAT){
+    const cur=cats.find(c=>c.id===MENU_CAT);
+    if(cur){
+      const chips=mk('div','mcats');
+      const allB=mk('button'); allB.type='button'; allB.textContent='‹ Kategorie';
+      allB.onclick=()=>{ MENU_CAT=null; renderMenuBody(body, cats); };
+      chips.append(allB);
+      cats.forEach(c=>{
+        const b=mk('button'); b.type='button'; b.textContent=c.name;
+        if(c.id===cur.id) b.className='on';
+        b.onclick=()=>{ MENU_CAT=c.id; renderMenuBody(body, cats); };
+        chips.append(b);
+      });
+      const d=mk('div','mgroup'), h=mk('div','mh'), l=mk('div','mlist');
+      if(cur.icon) h.append(cur.icon.cloneNode(true));
+      h.append(cur.name+' ('+cur.items.length+')');
+      cur.items.forEach(it=>{
+        const r=mk('a'); r.href='#/'+it.pane;
+        const tx=mk('div','mtxt');
+        tx.append(Object.assign(mk('span'),{textContent:it.title}));
+        if(it.desc) tx.append(Object.assign(mk('span','mdesc'),{textContent:it.desc}));
+        r.append(tx, Object.assign(mk('span','chev'),{textContent:'›'}));
+        l.append(r);
+      });
+      d.append(h, l);
+      body.replaceChildren(chips, d);
+      const onChip=chips.querySelector('button.on');
+      if(onChip && chips.scrollWidth>chips.clientWidth) chips.scrollLeft=onChip.offsetLeft-(chips.clientWidth-onChip.offsetWidth)/2;
+      return;
+    }
+  }
+
+  // Domyślny widok: kafelki 6 kategorii (koniec z 35-pozycyjną listą!)
+  const grid=mk('div','mgrid');
+  cats.forEach(c=>{
+    const tile=mk('button','mcat'); tile.type='button'; tile.dataset.g=c.id;
+    const top=mk('div','mcat-top');
+    const ic=mk('span','mcat-ic'); if(c.icon) ic.append(c.icon.cloneNode(true));
+    const cnt=mk('span','mcat-cnt'); cnt.textContent=String(c.items.length);
+    top.append(ic, cnt);
+    tile.append(top, Object.assign(mk('div','mcat-name'),{textContent:c.name}), Object.assign(mk('div','mcat-sub'),{textContent:c.sub}));
+    tile.onclick=()=>{ MENU_CAT=c.id; renderMenuBody(body, cats); };
+    grid.append(tile);
+  });
+  body.replaceChildren(grid);
+}
 function kmShot(){ const i=$('kmshot'); i.onerror=()=>{ $('kmshott').textContent='Brak podglądu ekranu (kiosk nie odpowiada albo ekran wyłączony).'; }; i.onload=()=>{ $('kmshott').textContent='Stan z '+new Date().toLocaleTimeString('pl-PL'); }; i.src='api/screenshot?t='+Date.now(); }
 async function loadKamery(){ kmShot(); if(ME!=='admin') return;
   try{ const c=await api('api/config'); const cams=c.cameras||[];
@@ -10849,10 +11028,17 @@ function showTab(id, focus){
   if(adm && id==='mesh') loadMesh().catch(()=>{});
   if(adm && id==='siec') loadWifi().catch(e=>toast(e.message,'err'));
   if(adm && id==='twarze') loadFaces().catch(e=>toast(e.message,'err'));
-  // telefon: dolne zakładki i pasek „wstecz” w ustawieniach
-  const top=['start','kamery','menu'].includes(g);
+  // telefon: 4 dolne zakładki (Pilot, Kamery, Audio, Ustawienia) i pasek „wstecz” w podstronach ustawień
+  const top=['start','kamery','dzwiek','menu'].includes(g);
   document.querySelectorAll('#tabbar a').forEach(a=>a.classList.toggle('on', a.dataset.tab===(top?g:'menu')));
-  $('backbar').hidden=top; if(!top){ const ga=document.querySelector('#groups a[data-group="'+g+'"] span'); $('backgrp').textContent=ga?'· '+ga.textContent:''; }
+  $('backbar').hidden=top;
+  if(!top){
+    MENU_CAT=g;
+    const ga=document.querySelector('#groups a[data-group="'+g+'"] span');
+    const backA=$('backbar').querySelector('a');
+    if(backA) backA.textContent='‹ '+(ga?ga.textContent:'Ustawienia');
+    $('backgrp').textContent='· Ustawienia';
+  }
   if(id==='ustawienia') buildMenu();
   if(g==='start') loadRadio().catch(()=>{});
   clearInterval(KMT); KMT=0; if(id==='kamery'){ loadKamery(); KMT=setInterval(()=>{ if(!document.hidden) kmShot(); },6000); }
