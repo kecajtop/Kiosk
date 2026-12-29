@@ -3062,6 +3062,8 @@ class MqttBridge:
                                       "command_topic": p + "/alert/set", "payload_press": "OFF"}),
             ("text", "ticker", {"name": "Komunikat na pasku", "icon": "mdi:message-text", "max": 255,
                                 "command_topic": p + "/ticker/set"}),
+            ("text", "play", {"name": "Odtwórz z adresu", "icon": "mdi:youtube", "max": 255,
+                              "command_topic": p + "/play/set"}),
             ("binary_sensor", "session", dict(st, name="Sesja ekranu", device_class="running", entity_category="diagnostic",
                                               value_template="{{ 'ON' if value_json.screen_running else 'OFF' }}")),
             ("sensor", "cameras", dict(st, name="Aktywne kamery", icon="mdi:cctv", state_class="measurement",

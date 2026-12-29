@@ -1,5 +1,11 @@
 # Zmiany
 
+## 1.0.49 (2026-12-29)
+- **YouTube z Home Assistant bez zapisywania w ulubionych.** Nowa encja tekstowa
+  „Odtwórz z adresu” (`<prefiks>/play/set`, auto-wykrycie MQTT) — wklej z karty encji
+  w HA dowolny adres (w tym link YouTube: film, transmisja na żywo, kanał) i kiosk
+  od razu go odtworzy, tak samo jak „Odtwórz z adresu” w panelu WWW.
+
 ## 1.0.48 (2026-12-29)
 - **Meshtastic: automatyczne wyszukiwanie węzła w sieci.** Ustawienia → Meshtastic →
   przy adresie IP nowy przycisk **„Szukaj w sieci”** — przeszukuje lokalną sieć

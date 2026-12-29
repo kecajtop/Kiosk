@@ -574,6 +574,8 @@ harmonogram → „Radio (budzik)” — głośność narasta przez minutę.
 transmisja na żywo (`.../live`) albo sam link do kanału (`youtube.com/@nazwa`,
 `.../c/nazwa`, `.../channel/ID`) — z kanału kiosk sam gra jego aktualną transmisję na żywo.
 Strumień audio ściąga **yt-dlp** (doinstalowywany sam, przy pierwszym użyciu).
+W HA: encja tekstowa „Odtwórz z adresu” (`<prefiks>/play/set`) — wklej dowolny adres
+(w tym link YouTube) wprost z karty encji, bez zapisywania go najpierw w ulubionych.
 
 ### Interkom i asystent głosowy
 - **Interkom:** z telefonu „Nagraj” (wiadomość gra na kiosku), „Posłuchaj kiosku

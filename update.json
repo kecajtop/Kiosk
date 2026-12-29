@@ -1,9 +1,9 @@
 {
     "package": "kiosk-setup",
-    "version": "1:1.0.48",
-    "url": "https://raw.githubusercontent.com/kecajtop/Kiosk/main/releases/kiosk-setup_1.0.48_amd64.deb",
-    "sha256": "05f987639ce2b5305553d442f57b2cae78970b5aee08716aa9dece185111f5bd",
-    "size": 23081988,
+    "version": "1:1.0.49",
+    "url": "https://raw.githubusercontent.com/kecajtop/Kiosk/main/releases/kiosk-setup_1.0.49_amd64.deb",
+    "sha256": "29e0fd88a4bd530dafd65337864901daf6bc84566250b257f386dbcde5622bef",
+    "size": 23084352,
     "date": "2026-12-29",
-    "notes": "Meshtastic: automatyczne wyszukiwanie wezla w sieci (przycisk 'Szukaj w sieci' przy adresie IP)."
+    "notes": "Nowa encja tekstowa w HA 'Odtworz z adresu' (play/set) - wklej dowolny adres, w tym link YouTube, bez zapisywania w ulubionych."
 }
