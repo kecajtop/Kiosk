@@ -54,7 +54,7 @@ ID_RE = re.compile(r"^[a-z0-9]{1,20}$")
 TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 FILE_RE = re.compile(r"^[A-Za-z0-9_.-]{1,120}$")
 CAPTURE_WINDOWS = ("always", "time_range", "night", "day")
-ADDON_VERSION = "1.6.1"          # = version w config.yaml
+ADDON_VERSION = "1.6.2"          # = version w config.yaml
 
 NICE_BIN = shutil.which("nice")
 SUPERVISOR_TOKEN = os.environ.get("SUPERVISOR_TOKEN") or os.environ.get("HASSIO_TOKEN")
@@ -1304,6 +1304,9 @@ button{min-height:40px;padding:7px 14px;border-radius:8px;border:1px solid rgba(
   background:rgba(15,18,22,.85);color:#fff;font:600 13px inherit;cursor:pointer}
 button.on{border-color:#f5b400;color:#f5b400;background:rgba(245,180,0,.15)}
 button.back{background:#231e0c;border-color:#7a5e12;color:#f5b400}
+#msg{position:fixed;left:0;right:0;top:50%;transform:translateY(-50%);text-align:center;
+  color:#b8c4d0;font-size:15px;padding:0 24px;pointer-events:none;z-index:5}
+#msg b{color:#f5b400}
 </style></head><body>
 <div class="bar" id="bar">
   <div class="ttl"><b>🎞️ __TITLE__</b><span>__FILE__</span></div>
@@ -1316,9 +1319,10 @@ button.back{background:#231e0c;border-color:#7a5e12;color:#f5b400}
     __BACK_BTN__
   </div>
 </div>
+<div id="msg">⏳ Ładowanie filmu…</div>
 <video id="v" src="__MP4__" autoplay muted loop playsinline controls></video>
 <script>
-const v=document.getElementById('v'), bar=document.getElementById('bar');
+const v=document.getElementById('v'), bar=document.getElementById('bar'), msg=document.getElementById('msg');
 let hideT=0;
 function showBar(){ bar.classList.remove('hide'); clearTimeout(hideT); hideT=setTimeout(()=>bar.classList.add('hide'), 4500); }
 document.addEventListener('pointermove', showBar);
@@ -1333,7 +1337,24 @@ bl.onclick=e=>{ e.stopPropagation(); v.loop=!v.loop; bl.classList.toggle('on', v
 const bb=document.getElementById('bback');
 if(bb){ bb.onclick=async e=>{ e.stopPropagation(); bb.disabled=true; bb.textContent='Wracam…';
   try{ await fetch('__STOP__', {method:'POST'}); }catch(err){} }; }
-v.play().catch(()=>{});
+// Film nie zawsze startuje (błąd sieci, kodeka albo zbyt wczesny play() przed
+// załadowaniem danych) — zamiast cichego czarnego ekranu pokazujemy, co się dzieje,
+// i próbujemy ponownie kilka razy zamiast zostawić martwy, nieodtwarzający się <video>.
+let retries=0;
+v.addEventListener('playing', ()=>{ msg.style.display='none'; });
+v.addEventListener('waiting', ()=>{ msg.textContent='⏳ Buforowanie…'; msg.style.display=''; });
+v.addEventListener('error', ()=>{
+  const code=(v.error && v.error.code) || 0;
+  if(retries<5){
+    retries++;
+    msg.innerHTML='⚠️ Błąd odtwarzania (kod '+code+') — próba '+retries+'/5…';
+    setTimeout(()=>{ v.src='__MP4__?r='+Date.now(); v.load(); v.play().catch(()=>{}); }, 1500);
+  } else {
+    msg.innerHTML='⚠️ Nie udało się odtworzyć filmu (kod błędu '+code+').<br><b>Sprawdź połączenie kiosku z dodatkiem Timelapse RTSP.</b>';
+  }
+});
+setTimeout(()=>{ if(v.paused || v.readyState<3) msg.innerHTML='⚠️ Film się nie uruchomił (stan gotowości: '+v.readyState+').<br>Sprawdź, czy kiosk ma dostęp do adresu dodatku w sieci lokalnej.'; }, 12000);
+v.play().catch(e=>{ msg.textContent='⚠️ play() odrzucony: '+e.message; });
 </script></body></html>
 """
 

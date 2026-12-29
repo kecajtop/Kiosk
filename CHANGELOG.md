@@ -1,5 +1,9 @@
 # Zmiany
 
+## 1.0.62 (2026-12-29)
+- **Naprawa: wysłanie timelapse'u (dodatek Timelapse RTSP) na ekran kiosku potrafiło nic nie pokazać.** Przy każdym przełączeniu zawartości ekranu (`kiosk-session`) stara zawartość dostawała tylko 1 s na czyste zamknięcie, zanim leciał `kill -KILL` na całą grupę procesów — za mało dla Chromium na wolniejszym sprzęcie, co zostawiało osieroconą blokadę profilu (`SingletonLock`) i nowe Chromium (z filmem z timelapse'u) mogło się nie uruchomić, dając czarny/pusty ekran bez żadnego błędu. Teraz kiosk-session odpytuje grupę procesów co 0,1 s przez maks. 2 s zamiast sztywnego 1 s przed `-KILL`.
+- **Timelapse RTSP: strona odtwarzacza na ekranie kiosku (`/watch/<token>`) pokazuje teraz widocznie, co się dzieje**, zamiast cichego czarnego ekranu: wskaźnik ładowania/buforowania, do 5 automatycznych prób ponownego załadowania filmu po błędzie odtwarzania i czytelny komunikat diagnostyczny (z kodem błędu), jeśli film mimo to się nie uruchomi.
+
 ## 1.0.61 (2026-12-29)
 - **Meshtastic: eliminacja zakleszczeń (deadlocków) i blokowania pojedynczego portu TCP 4403 na stacji:**
   - `MeshtasticBridge` nie wywołuje już blokującego `TCPInterface()` ani `iface.close()` z założoną blokadą `self.lock` — usuwa to zakleszczenie (gdy `close()` synchronicznie odpalało `_on_lost` na tym samym zamku albo wątek czytający pakiety węzłów wchodził w konflikt z `/api/status`).

@@ -1,9 +1,9 @@
 {
     "package": "kiosk-setup",
-    "version": "1:1.0.61",
-    "url": "https://raw.githubusercontent.com/kecajtop/Kiosk/main/releases/kiosk-setup_1.0.61_amd64.deb",
-    "sha256": "8c63a89b4f9c79ed3204c8a703ae71b15c8781b2286e219ad40ec96af54e78a4",
-    "size": 23084372,
+    "version": "1:1.0.62",
+    "url": "https://raw.githubusercontent.com/kecajtop/Kiosk/main/releases/kiosk-setup_1.0.62_amd64.deb",
+    "sha256": "3f55f8e494b20252725b5a87895be04a6390f9617f14c5f1d24343cd4f6f57b0",
+    "size": 23084538,
     "date": "2026-12-29",
-    "notes": "Meshtastic: eliminacja zakleszczen (deadlockow) w MeshtasticBridge, wykładniczy backoff i brak walki o pojedynczy port TCP 4403 na ESP32, lagodniejszy keepalive (60s/15s), throttling zapisu stacji oraz przycisk Zwolnij port 4403 (5 min) w panelu WWW."
+    "notes": "Naprawa: wyslanie timelapse'u na ekran kiosku potrafilo nic nie pokazac. kiosk-session dawalo tylko 1 s na czyste zamkniecie starej zawartosci przed wymuszonym zabiciem (kill -KILL), co moglo zostawiac osierocona blokade profilu Chromium (SingletonLock) i nowe Chromium sie nie uruchamialo. Teraz odpytuje grupe procesow co 0,1 s przez maks. 2 s."
 }

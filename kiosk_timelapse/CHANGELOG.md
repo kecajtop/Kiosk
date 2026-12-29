@@ -1,3 +1,6 @@
+## 1.6.2
+- **Naprawa: wysłanie filmu na ekran kiosku (`kiosk-setup`) potrafiło nic nie pokazać.** Strona odtwarzacza (`/watch/<token>`) otwierana na ekranie kiosku pokazuje teraz wskaźnik ładowania/buforowania, sama ponawia odtwarzanie do 5 razy po błędzie i pokazuje czytelny komunikat z kodem błędu, jeśli film mimo to się nie uruchomi — zamiast cichego czarnego ekranu. (Druga połowa naprawy jest w `kiosk-setup` 1.0.62: dłuższy, odpytywany czas na czyste zamknięcie starej zawartości przed wymuszonym zabiciem, który mógł zostawiać osieroconą blokadę profilu Chromium.)
+
 ## 1.6.1
 - **Naprawa: wysyłanie na Android TV/Chromecast potrafiło zgłosić „Wysłano”, mimo że telewizor nic nie pokazał.** Wywołanie `media_player.play_media` w Home Assistant jest asynchroniczne — zwraca sukces, gdy tylko polecenie zostanie przekazane do telewizora, a nie gdy ten faktycznie zacznie odtwarzać (co kilka sekund później mogło się nie udać bez żadnego błędu po stronie API). Dodatek teraz przez kilka sekund sprawdza rzeczywisty stan wybranej encji `media_player`, dopiero potem zgłasza sukces; jeśli telewizor nie zareaguje, próbuje dodatkowo fallbacku ADB i w razie dalszego braku potwierdzenia pokazuje czytelne, żółte ostrzeżenie z podpowiedzią (sprawdzić, czy TV jest włączony i w tej samej sieci/VLAN co kiosk/Home Assistant) zamiast fałszywego zielonego „Wysłano”.
 

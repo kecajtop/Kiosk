@@ -142,7 +142,14 @@ while true; do
         echo "Przeładowanie zawartości: $(date)"
         freeze_frame
         kill -TERM "-$LPID" 2>/dev/null
-        sleep 1
+        # Chromium potrzebuje chwili na czyste zapisanie i zwolnienie blokady profilu
+        # (SingletonLock) — zbyt szybki -KILL zostawia osieroconą blokadę i kolejne
+        # uruchomienie Chromium może się nie udać (pusty ekran bez żadnego błędu).
+        n=0
+        while [ "$n" -lt 20 ] && kill -0 "-$LPID" 2>/dev/null; do
+            n=$((n + 1))
+            sleep 0.1
+        done
         kill -KILL "-$LPID" 2>/dev/null
     else
         echo "kiosk-layout zakończył się, ponawiam za 3 s"
