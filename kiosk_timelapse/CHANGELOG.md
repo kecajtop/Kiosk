@@ -1,3 +1,12 @@
+## 1.4.0
+- **Naprawa podglądu timelapse'ów na Androidzie (Home Assistant / WebView):** filmy MP4 nie otwierają się już przez `target="_blank"` jako surowy strumień bez przycisku zamknięcia (gdzie systemowy przycisk Wstecz zamykał całą aplikację). Zamiast tego dodano **wbudowany pełnoekranowy odtwarzacz wideo** z:
+  - zawsze widocznym paskiem górnym z dużym przyciskiem **`← Wróć`** i **`✕`**,
+  - obsługą systemowego przycisku/gestu **Wstecz na Androidzie** (`history.pushState` + `popstate`) — cofnięcie zamyka odtwarzacz i wraca na listę filmów bez wychodzenia z aplikacji,
+  - przełączaniem **‹ Poprzedni / Następny ›** między dniami bez zamykania podglądu,
+  - wyborem prędkości odtwarzania (`0.5×`, `1×`, `2×`, `4×`), zapętlaniem (`↻ Pętla`) i bezpośrednim pobieraniem (`?download=1` z `Content-Disposition: attachment`).
+- **Powiększany podgląd ostatniej klatki:** kliknięcie miniaturki otwiera pełną klatkę w nakładce z przyciskiem `← Wróć`, `📷 Złap nową klatkę` i obsługą przycisku Wstecz.
+- **Odświeżony, mobilny interfejs panelu:** lista timelapse'ów jest teraz na samej górze strony, sekcje „Nowy timelapse” oraz „Ustawienia (składowanie i DOODS)” są zwijane (`<details>`), pola formularzy dopasowują się responsywnie do ekranów telefonów (koniec z rozjeżdżaniem na boki), a wszystkie akcje („Złap teraz”, „Renderuj”, „Pauza”, „Scal”) dają wyraźne powiadomienia toast zamiast milczeć lub używać okienek `alert()`.
+
 ## 1.3.0
 - **Render zawsze na cały dzień - jeden plik na dzień, nigdy fragmenty.** Wcześniej każdy
   render (automatyczny czy ręczny) brał "nowe klatki od ostatniego renderu" i zapisywał je

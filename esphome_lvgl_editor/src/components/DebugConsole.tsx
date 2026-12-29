@@ -11,7 +11,7 @@ interface LogEntry {
 
 export const DebugConsole: React.FC = () => {
   const [logs, setLogs] = useState<LogEntry[]>([]);
-  const [isMinimized, setIsMinimized] = useState(false);
+  const [isMinimized, setIsMinimized] = useState(true);
   const [isVisible, setIsVisible] = useState(true);
   const [filter, setFilter] = useState<'all' | 'info' | 'success' | 'warning' | 'error'>('all');
   const logContainerRef = useRef<HTMLDivElement>(null);
@@ -119,17 +119,13 @@ export const DebugConsole: React.FC = () => {
   return (
     <div
       style={{
-        position: 'fixed',
-        bottom: 0,
-        left: 0,
-        right: 0,
-        height: isMinimized ? '40px' : '250px',
+        flexShrink: 0,
+        height: isMinimized ? '30px' : '200px',
         backgroundColor: '#1e1e1e',
-        borderTop: '2px solid #444',
+        borderTop: '1px solid #3c3c3c',
         display: 'flex',
         flexDirection: 'column',
-        zIndex: 1000,
-        boxShadow: '0 -4px 20px rgba(0,0,0,0.5)'
+        zIndex: 10
       }}
     >
       {/* Header */}
@@ -138,9 +134,11 @@ export const DebugConsole: React.FC = () => {
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          padding: '8px 12px',
-          backgroundColor: '#2c2c2c',
-          borderBottom: isMinimized ? 'none' : '1px solid #444',
+          padding: '4px 12px',
+          height: '30px',
+          flexShrink: 0,
+          backgroundColor: '#252526',
+          borderBottom: isMinimized ? 'none' : '1px solid #3c3c3c',
           cursor: 'pointer'
         }}
         onClick={() => setIsMinimized(!isMinimized)}

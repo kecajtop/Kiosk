@@ -58,7 +58,8 @@ export const StylesPanel: React.FC = () => {
 
   return (
     <div style={{
-      width: '300px',
+      width: '256px',
+      flexShrink: 0,
       backgroundColor: '#252526',
       borderRight: '1px solid #333',
       display: 'flex',

@@ -15,7 +15,8 @@ export const EsphomeFileBrowser: React.FC = () => {
   const {
     config, loadConfig, rawEsphomeYaml, setRawEsphomeYaml,
     setLastImportIssues, openEsphomePath, setOpenEsphomePath,
-    openEsphomeOriginalContent, setOpenEsphomeOriginalContent, saveVersion
+    openEsphomeOriginalContent, setOpenEsphomeOriginalContent, saveVersion,
+    setDisplaySize
   } = useEditorStore();
 
   const [open, setOpen] = useState(false);
@@ -53,6 +54,9 @@ export const EsphomeFileBrowser: React.FC = () => {
       if (!res.ok) throw new Error(data.error || 'Could not read file');
       const result = parseFullESPHomeFile(data.content);
       loadConfig(result.lvglConfig);
+      if (result.detectedDisplaySize) {
+        setDisplaySize(result.detectedDisplaySize);
+      }
       setRawEsphomeYaml(result.isFullFile ? data.content : null);
       setLastImportIssues(result.issues);
       setOpenEsphomePath(file.path);
@@ -121,9 +125,9 @@ export const EsphomeFileBrowser: React.FC = () => {
       <button
         onClick={handleOpenBrowser}
         title="Browse and open ESPHome YAML files from this Home Assistant instance"
-        style={btnStyle}
+        className="tb-btn"
       >
-        <FolderOpen size={16} />
+        <FolderOpen size={14} />
         ESPHome Files
       </button>
 
@@ -132,10 +136,13 @@ export const EsphomeFileBrowser: React.FC = () => {
           onClick={handleSave}
           disabled={saving}
           title={`Save back to ${openEsphomePath}`}
-          style={{ ...btnStyle, backgroundColor: '#2a4a2a', color: '#4ec94e', border: '1px solid #3a6a3a' }}
+          className="tb-btn tb-btn-ok"
+          style={{ maxWidth: '180px' }}
         >
-          <Save size={16} />
-          {saving ? 'Saving…' : `Save ${openEsphomePath}`}
+          <Save size={14} style={{ flexShrink: 0 }} />
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            {saving ? 'Saving…' : `Save ${openEsphomePath.split('/').pop()}`}
+          </span>
         </button>
       )}
 
@@ -178,10 +185,6 @@ export const EsphomeFileBrowser: React.FC = () => {
   );
 };
 
-const btnStyle: React.CSSProperties = {
-  backgroundColor: '#444', color: '#fff', border: 'none', borderRadius: '4px',
-  padding: '8px 12px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '6px', fontSize: '14px'
-};
 const iconBtnStyle: React.CSSProperties = { background: 'none', border: 'none', cursor: 'pointer', color: '#888' };
 const overlayStyle: React.CSSProperties = {
   position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.8)',

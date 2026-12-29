@@ -1,5 +1,5 @@
 import React, { useState, useRef } from 'react';
-import { Save, Upload, Download, Monitor, Code, Eye, FileJson, Clipboard, Undo, Redo, Layers, List, AlertTriangle, Info, AlertCircle, X, Scan } from 'lucide-react';
+import { Save, Upload, Download, Monitor, Code, Eye, FileJson, Clipboard, Undo, Redo, Layers, List, AlertTriangle, Info, AlertCircle, X, Scan, Tag, LayoutGrid } from 'lucide-react';
 import { useEditorStore } from '../store/editorStore';
 import { configToPagesYaml, parseFullESPHomeFile, reconstructFullESPHomeYaml } from '../utils/yamlConverter';
 import { DISPLAY_PRESETS } from '../config/widgetConfigs';
@@ -10,12 +10,28 @@ import { VersionHistory } from './VersionHistory';
 interface ToolbarProps {
   viewMode: 'visual' | 'code' | 'split';
   onViewModeChange: (mode: 'visual' | 'code' | 'split') => void;
+  showStylesPanel?: boolean;
   onShowStylesPanel?: () => void;
   showRealPreview?: boolean;
   onToggleRealPreview?: () => void;
+  showWidgetIds?: boolean;
+  onToggleWidgetIds?: () => void;
+  showPalette?: boolean;
+  onTogglePalette?: () => void;
 }
 
-export const Toolbar: React.FC<ToolbarProps> = ({ viewMode, onViewModeChange, onShowStylesPanel, showRealPreview, onToggleRealPreview }) => {
+export const Toolbar: React.FC<ToolbarProps> = ({
+  viewMode,
+  onViewModeChange,
+  showStylesPanel,
+  onShowStylesPanel,
+  showRealPreview,
+  onToggleRealPreview,
+  showWidgetIds,
+  onToggleWidgetIds,
+  showPalette,
+  onTogglePalette
+}) => {
   const { config, loadConfig, displaySize, previewScale, setDisplaySize, setPreviewScale, undo, redo, canUndo, canRedo, snapToGrid, setSnapToGrid, previewMode, setPreviewMode, showPageTree, setShowPageTree, rawEsphomeYaml, setRawEsphomeYaml, lastImportIssues, setLastImportIssues, setOpenEsphomePath, setOpenEsphomeOriginalContent, saveVersion } = useEditorStore();
   const [displayPreset, setDisplayPreset] = useState<keyof typeof DISPLAY_PRESETS>('ESP32-2432S028');
   const [showPasteModal, setShowPasteModal] = useState(false);
@@ -92,6 +108,10 @@ export const Toolbar: React.FC<ToolbarProps> = ({ viewMode, onViewModeChange, on
   const applyYamlImport = (yamlCode: string) => {
     const result = parseFullESPHomeFile(yamlCode);
     loadConfig(result.lvglConfig);
+    if (result.detectedDisplaySize) {
+      setDisplaySize(result.detectedDisplaySize);
+      setDisplayPreset('Custom');
+    }
     setRawEsphomeYaml(result.isFullFile ? yamlCode : null);
     setLastImportIssues(result.issues);
     setOpenEsphomePath(null);
@@ -166,142 +186,76 @@ export const Toolbar: React.FC<ToolbarProps> = ({ viewMode, onViewModeChange, on
   return (
     <div
       style={{
-        height: '60px',
-        backgroundColor: '#2c2c2c',
-        borderBottom: '1px solid #444',
+        minHeight: '44px',
+        flexShrink: 0,
+        backgroundColor: '#252526',
+        borderBottom: '1px solid #3c3c3c',
         display: 'flex',
+        flexWrap: 'wrap',
         alignItems: 'center',
-        padding: '0 16px',
-        gap: '16px',
+        padding: '6px 12px',
+        gap: '6px 10px',
         justifyContent: 'space-between'
       }}
     >
-      <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
-        <h1 style={{ color: '#61dafb', margin: 0, fontSize: '18px', fontWeight: 600 }}>
-          ESPHome LVGL Editor
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px', minWidth: 0 }}>
+        <h1 style={{ color: '#61dafb', margin: '0 4px 0 0', fontSize: '15px', fontWeight: 600, whiteSpace: 'nowrap' }}>
+          ESPHome LVGL
         </h1>
         
-        <div style={{ height: '30px', width: '1px', backgroundColor: '#444' }} />
+        <div className="tb-sep" />
         
         <button
           onClick={undo}
           disabled={!canUndo()}
           title="Undo (Ctrl+Z)"
-          style={{
-            backgroundColor: canUndo() ? '#444' : '#2a2a2a',
-            color: canUndo() ? '#fff' : '#666',
-            border: 'none',
-            borderRadius: '4px',
-            padding: '8px 12px',
-            cursor: canUndo() ? 'pointer' : 'not-allowed',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '6px',
-            fontSize: '14px'
-          }}
+          className="tb-btn"
+          style={{ padding: '4px 7px' }}
         >
-          <Undo size={16} />
+          <Undo size={14} />
         </button>
         
         <button
           onClick={redo}
           disabled={!canRedo()}
           title="Redo (Ctrl+Y)"
-          style={{
-            backgroundColor: canRedo() ? '#444' : '#2a2a2a',
-            color: canRedo() ? '#fff' : '#666',
-            border: 'none',
-            borderRadius: '4px',
-            padding: '8px 12px',
-            cursor: canRedo() ? 'pointer' : 'not-allowed',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '6px',
-            fontSize: '14px'
-          }}
+          className="tb-btn"
+          style={{ padding: '4px 7px' }}
         >
-          <Redo size={16} />
+          <Redo size={14} />
         </button>
         
-        <div style={{ height: '30px', width: '1px', backgroundColor: '#444' }} />
+        <div className="tb-sep" />
         
-        <button
-          onClick={handleLoadProject}
-          style={{
-            backgroundColor: '#444',
-            color: '#fff',
-            border: 'none',
-            borderRadius: '4px',
-            padding: '8px 12px',
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '6px',
-            fontSize: '14px'
-          }}
-        >
-          <FileJson size={16} />
-          Load Project
+        <button onClick={handleLoadProject} title="Load JSON project" className="tb-btn">
+          <FileJson size={14} />
+          Load
         </button>
         
-        <button
-          onClick={handleSaveProject}
-          style={{
-            backgroundColor: '#444',
-            color: '#fff',
-            border: 'none',
-            borderRadius: '4px',
-            padding: '8px 12px',
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '6px',
-            fontSize: '14px'
-          }}
-        >
-          <Save size={16} />
-          Save Project
+        <button onClick={handleSaveProject} title="Save JSON project" className="tb-btn">
+          <Save size={14} />
+          Save
         </button>
         
-        <div style={{ height: '30px', width: '1px', backgroundColor: '#444' }} />
+        <div className="tb-sep" />
         
-        <button
-          onClick={handleImport}
-          style={{
-            backgroundColor: '#444',
-            color: '#fff',
-            border: 'none',
-            borderRadius: '4px',
-            padding: '8px 12px',
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '6px',
-            fontSize: '14px'
-          }}
-        >
-          <Upload size={16} />
-          Import YAML
+        <button onClick={handleImport} title="Import YAML file" className="tb-btn">
+          <Upload size={14} />
+          Import
         </button>
         
         <button
           onClick={handleExport}
-          style={{
-            backgroundColor: rawEsphomeYaml ? '#2a4a2a' : '#444',
-            color: rawEsphomeYaml ? '#4ec94e' : '#fff',
-            border: rawEsphomeYaml ? '1px solid #3a6a3a' : 'none',
-            borderRadius: '4px',
-            padding: '8px 12px',
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '6px',
-            fontSize: '14px'
-          }}
+          className={rawEsphomeYaml ? 'tb-btn tb-btn-ok' : 'tb-btn'}
           title={rawEsphomeYaml ? 'Export full ESPHome file with updated LVGL section' : 'Export LVGL YAML'}
         >
-          <Download size={16} />
-          {rawEsphomeYaml ? 'Export Full File' : 'Export YAML'}
+          <Download size={14} />
+          {rawEsphomeYaml ? 'Export Full' : 'Export'}
+        </button>
+
+        <button onClick={handlePasteCode} title="Paste YAML code" className="tb-btn">
+          <Clipboard size={14} />
+          Paste
         </button>
 
         <EsphomeFileBrowser />
@@ -312,106 +266,83 @@ export const Toolbar: React.FC<ToolbarProps> = ({ viewMode, onViewModeChange, on
           <button
             onClick={() => setShowIssuesModal(true)}
             title="Show compatibility issues from last import"
-            style={{
-              backgroundColor: '#3a2e1a',
-              color: '#f0a500',
-              border: '1px solid #604a1a',
-              borderRadius: '4px',
-              padding: '8px 10px',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '5px',
-              fontSize: '13px'
-            }}
+            className="tb-btn tb-btn-warn"
           >
             <AlertTriangle size={14} />
-            {lastImportIssues.length} issue{lastImportIssues.length !== 1 ? 's' : ''}
+            {lastImportIssues.length}
           </button>
         )}
         
-        <button
-          onClick={handlePasteCode}
-          style={{
-            backgroundColor: '#444',
-            color: '#fff',
-            border: 'none',
-            borderRadius: '4px',
-            padding: '8px 12px',
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '6px',
-            fontSize: '14px'
-          }}
-        >
-          <Clipboard size={16} />
-          Paste Code
-        </button>
-        
-        <div style={{ height: '30px', width: '1px', backgroundColor: '#444' }} />
+        <div className="tb-sep" />
         
         {onShowStylesPanel && (
           <button
             onClick={onShowStylesPanel}
-            title="Manage Styles & Top Layer"
-            style={{
-              backgroundColor: '#444',
-              color: '#fff',
-              border: 'none',
-              borderRadius: '4px',
-              padding: '8px 12px',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px',
-              fontSize: '14px'
-            }}
+            title="Manage Styles"
+            className={showStylesPanel ? 'tb-btn tb-btn-active' : 'tb-btn'}
           >
-            <Layers size={16} />
+            <Layers size={14} />
             Styles
           </button>
         )}
+
+        <button
+          onClick={() => setShowPageTree(!showPageTree)}
+          title="Toggle Page Structure panel"
+          className={showPageTree ? 'tb-btn tb-btn-active' : 'tb-btn'}
+        >
+          <List size={14} />
+          Pages
+        </button>
+
+        {onTogglePalette && (
+          <button
+            onClick={onTogglePalette}
+            title="Toggle Widgets palette"
+            className={showPalette ? 'tb-btn tb-btn-active' : 'tb-btn'}
+          >
+            <LayoutGrid size={14} />
+            Widgets
+          </button>
+        )}
+
+        {onToggleWidgetIds && (
+          <button
+            onClick={onToggleWidgetIds}
+            title="Toggle Widget IDs panel"
+            className={showWidgetIds ? 'tb-btn tb-btn-active' : 'tb-btn'}
+          >
+            <Tag size={14} />
+            IDs
+          </button>
+        )}
         
-        <div style={{ height: '30px', width: '1px', backgroundColor: '#444' }} />
+        <div className="tb-sep" />
         
         <label style={{ 
-          display: 'flex', 
+          display: 'inline-flex', 
           alignItems: 'center', 
-          gap: '8px', 
+          gap: '5px', 
           cursor: 'pointer',
           color: '#ccc',
-          fontSize: '14px'
+          fontSize: '12px',
+          whiteSpace: 'nowrap'
         }}>
           <input
             type="checkbox"
             checked={snapToGrid}
             onChange={(e) => setSnapToGrid(e.target.checked)}
-            style={{ 
-              width: '16px', 
-              height: '16px',
-              cursor: 'pointer'
-            }}
+            style={{ width: '14px', height: '14px', cursor: 'pointer' }}
           />
-          Snap to Grid
+          Snap
         </label>
 
         <button
           onClick={() => setPreviewMode(!previewMode)}
-          style={{
-            backgroundColor: previewMode ? '#007acc' : '#444',
-            color: '#fff',
-            border: 'none',
-            borderRadius: '4px',
-            padding: '8px 12px',
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '6px',
-            fontSize: '14px'
-          }}
+          className={previewMode ? 'tb-btn tb-btn-active' : 'tb-btn'}
+          title="Toggle clean preview mode"
         >
-          <Eye size={16} />
+          <Eye size={14} />
           {previewMode ? 'Exit Preview' : 'Preview'}
         </button>
 
@@ -419,95 +350,55 @@ export const Toolbar: React.FC<ToolbarProps> = ({ viewMode, onViewModeChange, on
           <button
             onClick={onToggleRealPreview}
             title="Pokaż jak strona wygląda w prawdziwej bibliotece LVGL (WebAssembly), nie w przybliżeniu CSS"
-            style={{
-              backgroundColor: showRealPreview ? '#007acc' : '#444',
-              color: '#fff',
-              border: 'none',
-              borderRadius: '4px',
-              padding: '8px 12px',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px',
-              fontSize: '14px'
-            }}
+            className={showRealPreview ? 'tb-btn tb-btn-active' : 'tb-btn'}
           >
-            <Scan size={16} />
-            {showRealPreview ? 'Wróć do edycji' : 'Prawdziwy LVGL'}
+            <Scan size={14} />
+            {showRealPreview ? 'Edycja' : 'Prawdziwy LVGL'}
           </button>
         )}
-
-        <button
-          onClick={() => setShowPageTree(!showPageTree)}
-          style={{
-            backgroundColor: showPageTree ? '#007acc' : '#444',
-            color: '#fff',
-            border: 'none',
-            borderRadius: '4px',
-            padding: '8px 12px',
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '6px',
-            fontSize: '14px'
-          }}
-        >
-          <List size={16} />
-          {showPageTree ? 'Hide Pages' : 'Show Pages'}
-        </button>
         
-        <div style={{ height: '30px', width: '1px', backgroundColor: '#444' }} />
+        <div className="tb-sep" />
         
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <Monitor size={16} color="#ccc" />
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', flexShrink: 0 }}>
+          <Monitor size={14} color="#aaa" />
           <select
             value={displayPreset}
             onChange={(e) => handleDisplayPresetChange(e.target.value as keyof typeof DISPLAY_PRESETS)}
             style={{
               backgroundColor: '#333',
               color: '#fff',
-              border: '1px solid #444',
+              border: '1px solid #4d4d50',
               borderRadius: '4px',
-              padding: '6px 10px',
-              fontSize: '14px',
-              cursor: 'pointer'
+              padding: '3px 6px',
+              height: '28px',
+              fontSize: '12px',
+              cursor: 'pointer',
+              maxWidth: '210px'
             }}
           >
             {Object.keys(DISPLAY_PRESETS).map((preset) => (
               <option key={preset} value={preset}>
-                {preset} ({DISPLAY_PRESETS[preset as keyof typeof DISPLAY_PRESETS].width}x
+                {preset} ({DISPLAY_PRESETS[preset as keyof typeof DISPLAY_PRESETS].width}×
                 {DISPLAY_PRESETS[preset as keyof typeof DISPLAY_PRESETS].height})
               </option>
             ))}
           </select>
           {displayPreset === 'Custom' && (
-            <button
-              onClick={handleCustomSize}
-              style={{
-                backgroundColor: '#444',
-                color: '#fff',
-                border: 'none',
-                borderRadius: '4px',
-                padding: '6px 10px',
-                cursor: 'pointer',
-                fontSize: '12px'
-              }}
-            >
-              Set Size
+            <button onClick={handleCustomSize} className="tb-btn">
+              Size
             </button>
           )}
         </div>
 
-        <div style={{ height: '30px', width: '1px', backgroundColor: '#444' }} />
-
         <label style={{
-          display: 'flex',
+          display: 'inline-flex',
           alignItems: 'center',
-          gap: '10px',
+          gap: '6px',
           color: '#ccc',
-          fontSize: '14px'
+          fontSize: '12px',
+          whiteSpace: 'nowrap',
+          flexShrink: 0
         }}>
-          Scale
           <input
             type="range"
             min={100}
@@ -515,10 +406,10 @@ export const Toolbar: React.FC<ToolbarProps> = ({ viewMode, onViewModeChange, on
             step={10}
             value={previewScale}
             onChange={(e) => setPreviewScale(parseInt(e.target.value, 10))}
-            style={{ width: '120px', cursor: 'pointer' }}
+            style={{ width: '76px', cursor: 'pointer' }}
             title="Preview scale from 100% to 200%"
           />
-          <span style={{ minWidth: '48px', color: '#fff', fontVariantNumeric: 'tabular-nums' }}>
+          <span style={{ minWidth: '34px', color: '#fff', fontVariantNumeric: 'tabular-nums' }}>
             {previewScale}%
           </span>
         </label>
@@ -526,10 +417,13 @@ export const Toolbar: React.FC<ToolbarProps> = ({ viewMode, onViewModeChange, on
 
       <div
         style={{
-          display: 'flex',
-          backgroundColor: '#333',
-          borderRadius: '6px',
-          padding: '4px'
+          display: 'inline-flex',
+          backgroundColor: '#1e1e1e',
+          border: '1px solid #3c3c3c',
+          borderRadius: '5px',
+          padding: '2px',
+          gap: '2px',
+          flexShrink: 0
         }}
       >
         <button
@@ -538,17 +432,19 @@ export const Toolbar: React.FC<ToolbarProps> = ({ viewMode, onViewModeChange, on
             backgroundColor: viewMode === 'visual' ? '#61dafb' : 'transparent',
             color: viewMode === 'visual' ? '#000' : '#ccc',
             border: 'none',
-            borderRadius: '4px',
-            padding: '6px 12px',
+            borderRadius: '3px',
+            padding: '4px 9px',
+            height: '24px',
             cursor: 'pointer',
-            display: 'flex',
+            display: 'inline-flex',
             alignItems: 'center',
-            gap: '6px',
-            fontSize: '14px',
-            transition: 'all 0.2s'
+            gap: '5px',
+            fontSize: '12px',
+            fontWeight: viewMode === 'visual' ? 600 : 400,
+            whiteSpace: 'nowrap'
           }}
         >
-          <Eye size={16} />
+          <Eye size={13} />
           Visual
         </button>
         <button
@@ -557,17 +453,19 @@ export const Toolbar: React.FC<ToolbarProps> = ({ viewMode, onViewModeChange, on
             backgroundColor: viewMode === 'code' ? '#61dafb' : 'transparent',
             color: viewMode === 'code' ? '#000' : '#ccc',
             border: 'none',
-            borderRadius: '4px',
-            padding: '6px 12px',
+            borderRadius: '3px',
+            padding: '4px 9px',
+            height: '24px',
             cursor: 'pointer',
-            display: 'flex',
+            display: 'inline-flex',
             alignItems: 'center',
-            gap: '6px',
-            fontSize: '14px',
-            transition: 'all 0.2s'
+            gap: '5px',
+            fontSize: '12px',
+            fontWeight: viewMode === 'code' ? 600 : 400,
+            whiteSpace: 'nowrap'
           }}
         >
-          <Code size={16} />
+          <Code size={13} />
           Code
         </button>
         <button
@@ -576,14 +474,16 @@ export const Toolbar: React.FC<ToolbarProps> = ({ viewMode, onViewModeChange, on
             backgroundColor: viewMode === 'split' ? '#61dafb' : 'transparent',
             color: viewMode === 'split' ? '#000' : '#ccc',
             border: 'none',
-            borderRadius: '4px',
-            padding: '6px 12px',
+            borderRadius: '3px',
+            padding: '4px 9px',
+            height: '24px',
             cursor: 'pointer',
-            display: 'flex',
+            display: 'inline-flex',
             alignItems: 'center',
-            gap: '6px',
-            fontSize: '14px',
-            transition: 'all 0.2s'
+            gap: '5px',
+            fontSize: '12px',
+            fontWeight: viewMode === 'split' ? 600 : 400,
+            whiteSpace: 'nowrap'
           }}
         >
           Split

@@ -1,15 +1,15 @@
-// Zamienia aktualne drzewo widgetów edytora (strona + style_definitions + fonts) na płaski
-// JSON, który "silnik" wasm/interpreter.c potrafi zbudować jako prawdziwe obiekty LVGL.
+// Zamienia aktualne drzewo widgetów edytora (strona + top_layer + theme + style_definitions + fonts + colors)
+// na płaski JSON dla silnika wasm/interpreter.c (prawdziwy LVGL v9 w WebAssembly).
 //
-// To NIE jest pełne odwzorowanie schematu `lvgl:` ESPHome — tylko właściwości i typy
-// widgetów, które interpreter.c faktycznie obsługuje (patrz komentarz na górze tego pliku
-// w wasm/interpreter.c). Widgety/właściwości spoza tej listy są pomijane po cichu (silently
-// dropped) zamiast psuć cały podgląd — realny LVGL pokaże wtedy mniej niż CSS-owy podgląd w
-// CanvasWidget.tsx, co jest jawnie udokumentowane jako znane ograniczenie v1.
+// Rozwiązuje wymiary procentowe ("100%", "50%"), układy FLEX/GRID na piksele, globalny
+// `theme:`, nazwane kolory (`color:` / CSS), `radius: CIRCLE` (32767), `top_layer` oraz
+// pomija ukryte widgety (`hidden: true`) — dzięki czemu istniejący plik WASM wiernie
+// odwzorowuje prawdziwy ekran urządzenia bez potrzeby rekompilacji C.
 import { LVGLConfig, Widget } from '../types/widgets';
 import { getFontRegistry } from './fontRegistry';
-import { parseHexColor, colorToRgb, parseOpacity } from './colorUtils';
+import { parseHexColor, parseOpacity } from './colorUtils';
 import { normalizeStyleNames } from './yamlConverter';
+import { parseLayoutInfo, resolveDimPx } from './lvglLayout';
 
 const SUPPORTED_FONT_SIZES = [12, 14, 16, 20, 24, 28, 32, 36, 40, 48];
 
@@ -18,47 +18,27 @@ function nearestSupportedFontSize(px: number): number {
     Math.abs(size - px) < Math.abs(best - px) ? size : best, SUPPORTED_FONT_SIZES[0]);
 }
 
-function toHex(color: unknown): string | undefined {
-  if (color === undefined || color === null) return undefined;
-  if (typeof color === 'object' && color !== null && 'r' in (color as any)) {
-    const rgb = colorToRgb(color as any); // "rgb(r, g, b)"
-    const m = /rgb\((\d+),\s*(\d+),\s*(\d+)\)/.exec(rgb);
-    if (!m) return undefined;
-    const hex = (n: string) => Number(n).toString(16).padStart(2, '0');
-    return `#${hex(m[1])}${hex(m[2])}${hex(m[3])}`;
-  }
-  // parseHexColor() prepends its own '#' and assumes none is already present (it just
-  // pads+prefixes) - stripping a leading '#' here avoids a "##rrggbb" result for values
-  // that (unlike the Color-object case above) already come pre-formatted with one.
-  const str = typeof color === 'string' ? color.replace(/^#/, '') : color;
-  return parseHexColor(str as string | number);
+function toHex(color: unknown, colorMap?: Record<string, string>): string | undefined {
+  if (color === undefined || color === null || color === '') return undefined;
+  const resolved = parseHexColor(color as any, colorMap);
+  return resolved === 'transparent' ? undefined : resolved;
 }
 
-/** Te same typy, które wasm/interpreter.c potrafi zbudować. Reszta (spinner, image,
- * msgbox, spinbox, buttonmatrix w pełni...) jest na razie pomijana. */
 const SUPPORTED_TYPES = new Set([
   'obj', 'label', 'button', 'bar', 'slider', 'switch', 'checkbox', 'arc', 'led',
-  'dropdown', 'roller', 'textarea', 'line', 'meter',
+  'dropdown', 'roller', 'textarea', 'line', 'meter', 'spinbox', 'buttonmatrix',
 ]);
 
 function numOr(v: unknown, fallback: number): number {
   return typeof v === 'number' && !Number.isNaN(v) ? v : fallback;
 }
 
-/** `radial_offset`/`length` wskazówki miernika bywają procentami promienia tarczy
- * (np. `length: 96%`, spotykane w prawdziwych configach zegara analogowego) zamiast
- * pikseli - promień jest znany dopiero w interpreterze C (dopiero tam mamy faktyczny
- * rozmiar wyrenderowanego widgetu), więc TU tylko przepuszczamy wartość 1:1 (liczbę albo
- * string "NN%"), a konwersję procent->piksele robi `jnum_or_pct()` w interpreter.c. */
 function passThroughLenOrPct(v: unknown): number | string | undefined {
   if (typeof v === 'number' && !Number.isNaN(v)) return v;
   if (typeof v === 'string' && /^-?\d+(\.\d+)?%$/.test(v.trim())) return v.trim();
   return undefined;
 }
 
-/** Uśrednia dwa kolory #rrggbb - używane do przybliżenia `tick_style` (gradient
- * color_start -> color_end wzdłuż łuku) jednym kolorem pośrednim, patrz komentarz
- * przy `case 'meter'`. */
 function averageHex(a: string, b: string): string {
   const pa = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(a);
   const pb = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(b);
@@ -69,6 +49,80 @@ function averageHex(a: string, b: string): string {
     return Math.round((av + bv) / 2).toString(16).padStart(2, '0');
   };
   return `#${mix(1)}${mix(2)}${mix(3)}`;
+}
+
+function resolveRadiusNum(radius: unknown): number | undefined {
+  if (radius === undefined || radius === null || radius === '') return undefined;
+  if (typeof radius === 'number' && Number.isFinite(radius)) return Math.round(radius);
+  if (typeof radius === 'string') {
+    const up = radius.trim().toUpperCase();
+    if (up === 'CIRCLE' || up === 'LV_RADIUS_CIRCLE') return 32767;
+    const n = parseFloat(up);
+    if (Number.isFinite(n)) return Math.round(n);
+  }
+  return undefined;
+}
+
+function resolveFontPx(fontId: string | undefined, fontRegistry: ReturnType<typeof getFontRegistry>): number | undefined {
+  if (!fontId) return undefined;
+  const entry = fontRegistry.get(fontId);
+  if (entry) return nearestSupportedFontSize(entry.size);
+  // Built-in ESPHome LVGL font names like montserrat_24, unscii_16, etc.
+  const m = /(\d+)$/.exec(fontId.trim());
+  if (m) return nearestSupportedFontSize(parseInt(m[1], 10));
+  return undefined;
+}
+
+function resolveDimensionOpt(dim: unknown, parentDim: number): number | undefined {
+  if (dim === undefined || dim === null || dim === '' || dim === 'SIZE_CONTENT') return undefined;
+  if (typeof dim === 'number' && Number.isFinite(dim)) return Math.round(dim);
+  if (typeof dim === 'string') {
+    const t = dim.trim();
+    if (t.endsWith('%')) {
+      const pct = parseFloat(t.slice(0, -1));
+      if (Number.isFinite(pct)) return Math.max(0, Math.round((pct / 100) * parentDim));
+    }
+    const n = parseFloat(t);
+    if (Number.isFinite(n)) return Math.round(n);
+  }
+  return undefined;
+}
+
+/** Resolve LVGL grid track descriptors (FR(n), CONTENT, Npx, N%) into pixel sizes */
+function resolveGridTracks(tracks: any[], totalPx: number, gapPx: number, countFallback: number): number[] {
+  const list = tracks.length > 0 ? tracks : Array.from({ length: Math.max(1, countFallback) }, () => 'FR(1)');
+  const totalGaps = Math.max(0, list.length - 1) * gapPx;
+  const avail = Math.max(0, totalPx - totalGaps);
+  let fixedSum = 0;
+  let frSum = 0;
+  const parsed = list.map((tr) => {
+    if (typeof tr === 'number' && Number.isFinite(tr)) {
+      fixedSum += tr;
+      return { kind: 'px' as const, val: tr };
+    }
+    const s = String(tr ?? '').trim();
+    const up = s.toUpperCase();
+    const fr = /^FR\(\s*(\d+(?:\.\d+)?)\s*\)$/.exec(up);
+    if (fr) {
+      const v = parseFloat(fr[1]);
+      frSum += v;
+      return { kind: 'fr' as const, val: v };
+    }
+    if (s.endsWith('%')) {
+      const px = (parseFloat(s.slice(0, -1)) / 100) * avail;
+      fixedSum += px;
+      return { kind: 'px' as const, val: px };
+    }
+    const n = parseFloat(s);
+    if (Number.isFinite(n)) {
+      fixedSum += n;
+      return { kind: 'px' as const, val: n };
+    }
+    frSum += 1;
+    return { kind: 'fr' as const, val: 1 };
+  });
+  const rem = Math.max(0, avail - fixedSum);
+  return parsed.map((p) => (p.kind === 'px' ? p.val : (frSum > 0 ? (p.val / frSum) * rem : 0)));
 }
 
 export interface PreviewNode {
@@ -87,25 +141,17 @@ export interface PreviewNode {
   children?: PreviewNode[];
   points?: [number, number][];
   line_color?: string; line_width?: number; line_rounded?: boolean;
-  /** v2: TABLICA skal (ESPHome `meter.scales[]` - jeden widget `meter` może mieć kilka
-   * nakładających się na siebie "tarcz" o różnych zakresach/kątach, np. osobna skala do
-   * cyferblatu zegara i osobna, "zagęszczona" skala tylko do policzenia kąta wskazówki -
-   * patrz prawdziwe przykłady ESPHome z zegarem analogowym). v1 budował tylko `scales[0]`. */
   scales?: {
     range_from: number; range_to: number; angle_range: number; rotation: number;
     ticks?: {
       count: number; width: number; length: number; color: string;
       major?: { stride: number; width: number; length: number; color: string };
     };
-    /** `line:` wskaźniki (wskazówki) tej skali - może być ich kilka (godzinowa+minutowa). */
     needles?: {
       width: number; color: string; value: number; rounded: boolean;
       r_mod?: number; radial_offset?: number | string; length?: number | string;
     }[];
-    /** `arc:` wskaźniki - kolorowe sekcje tła tarczy (np. czerwona/zielona połówka manometru). */
     arcs?: { start_value: number; end_value: number; color: string; width: number }[];
-    /** `tick_style:` wskaźnik - przebarwia podziałki w zakresie na gradient (uproszczone
-     * tutaj do jednego koloru pośredniego, bo lv_scale nie ma gotowego gradientu wzdłuż łuku). */
     tick_style?: { start_value: number; end_value: number; color: string; width?: number }[];
   }[];
 }
@@ -113,66 +159,213 @@ export interface PreviewNode {
 export interface PreviewScene {
   screen_bg_color?: string;
   widgets: PreviewNode[];
+  skippedTypes?: string[];
 }
 
 function mergedStyles(widget: Widget, config: LVGLConfig): Record<string, any> {
-  if (!(widget as any).styles || !config.style_definitions) return {};
-  const names = normalizeStyleNames((widget as any).styles);
   const merged: Record<string, any> = {};
-  names.forEach(name => {
-    const def = config.style_definitions?.find(s => s.id === name);
-    if (def) Object.assign(merged, def);
-  });
+  const themeForType = config.theme?.[widget.type];
+  if (themeForType && typeof themeForType === 'object') {
+    Object.assign(merged, themeForType);
+  }
+  if ((widget as any).styles && config.style_definitions) {
+    const names = normalizeStyleNames((widget as any).styles);
+    names.forEach(name => {
+      const def = config.style_definitions?.find(s => s.id === name);
+      if (def) Object.assign(merged, def);
+    });
+  }
   return merged;
 }
 
-function serializeWidget(widget: Widget, config: LVGLConfig, fontRegistry: ReturnType<typeof getFontRegistry>): PreviewNode | null {
-  if (!SUPPORTED_TYPES.has(widget.type)) return null;
+function serializeChildrenWithLayout(
+  children: Widget[],
+  containerSource: any,
+  containerStyles: Record<string, any>,
+  innerW: number,
+  innerH: number,
+  config: LVGLConfig,
+  fontRegistry: ReturnType<typeof getFontRegistry>,
+  skipped: Set<string>
+): PreviewNode[] {
+  const layout = parseLayoutInfo(containerSource, containerStyles);
+  const visibleChildren = children.filter(c => !c.hidden);
+
+  if (layout.mode === 'grid') {
+    const colSizes = resolveGridTracks(layout.gridColsRaw || [], innerW, layout.columnGap, visibleChildren.length);
+    const rowSizes = resolveGridTracks(layout.gridRowsRaw || [], innerH, layout.rowGap, Math.ceil(visibleChildren.length / Math.max(1, colSizes.length)));
+    const colOffsets: number[] = [];
+    let cx = 0;
+    for (const cw of colSizes) { colOffsets.push(cx); cx += cw + layout.columnGap; }
+    const rowOffsets: number[] = [];
+    let cy = 0;
+    for (const rh of rowSizes) { rowOffsets.push(cy); cy += rh + layout.rowGap; }
+
+    return visibleChildren
+      .map((child, idx) => {
+        const cw = child as any;
+        const colPos = typeof cw.grid_cell_column_pos === 'number' ? cw.grid_cell_column_pos : (idx % Math.max(1, colSizes.length));
+        const rowPos = typeof cw.grid_cell_row_pos === 'number' ? cw.grid_cell_row_pos : Math.floor(idx / Math.max(1, colSizes.length));
+        const colSpan = Math.max(1, Number(cw.grid_cell_column_span ?? 1));
+        const rowSpan = Math.max(1, Number(cw.grid_cell_row_span ?? 1));
+        let cellW = 0;
+        for (let c = colPos; c < Math.min(colSizes.length, colPos + colSpan); c++) {
+          cellW += colSizes[c] + (c > colPos ? layout.columnGap : 0);
+        }
+        let cellH = 0;
+        for (let r = rowPos; r < Math.min(rowSizes.length, rowPos + rowSpan); r++) {
+          cellH += rowSizes[r] + (r > rowPos ? layout.rowGap : 0);
+        }
+        const cellX = colOffsets[Math.min(colPos, Math.max(0, colOffsets.length - 1))] ?? 0;
+        const cellY = rowOffsets[Math.min(rowPos, Math.max(0, rowOffsets.length - 1))] ?? 0;
+        const node = serializeWidget(child, config, fontRegistry, Math.round(cellW), Math.round(cellH), skipped);
+        if (!node) return null;
+        node.x = Math.round(cellX);
+        node.y = Math.round(cellY);
+        delete node.align;
+        if (node.width === undefined && cellW > 0) node.width = Math.round(cellW);
+        if (node.height === undefined && cellH > 0) node.height = Math.round(cellH);
+        return node;
+      })
+      .filter((n): n is PreviewNode => n !== null);
+  }
+
+  if (layout.mode === 'flex') {
+    const isCol = layout.flexDirection === 'column' || layout.flexDirection === 'column-reverse';
+    const gap = isCol ? layout.rowGap : layout.columnGap;
+    const totalGap = Math.max(0, visibleChildren.length - 1) * gap;
+    const totalGrow = visibleChildren.reduce((s, c) => s + (typeof (c as any).flex_grow === 'number' ? (c as any).flex_grow : 0), 0);
+
+    // Pre-pass to measure explicit sizes along main axis
+    const items = visibleChildren.map((child) => {
+      const cStyles = mergedStyles(child, config);
+      const rawW = child.width ?? cStyles.width;
+      const rawH = child.height ?? cStyles.height;
+      const grow = typeof (child as any).flex_grow === 'number' ? (child as any).flex_grow : 0;
+      const defMain = isCol ? 36 : Math.max(40, Math.floor((innerW - totalGap) / Math.max(1, visibleChildren.length)));
+      const mainPx = grow > 0 ? 0 : resolveDimPx(isCol ? rawH : rawW, isCol ? innerH : innerW, defMain);
+      return { child, grow, mainPx };
+    });
+    const usedMain = items.reduce((s, it) => s + it.mainPx, 0) + totalGap;
+    const remMain = Math.max(0, (isCol ? innerH : innerW) - usedMain);
+
+    let cursor = 0;
+    const totalPlaced = items.reduce((s, it) => s + (it.grow > 0 && totalGrow > 0 ? (it.grow / totalGrow) * remMain : it.mainPx), 0) + totalGap;
+    const freeSpace = Math.max(0, (isCol ? innerH : innerW) - totalPlaced);
+    let stepGap = gap;
+    if (layout.justifyContent === 'center') cursor = freeSpace / 2;
+    else if (layout.justifyContent === 'flex-end') cursor = freeSpace;
+    else if (layout.justifyContent === 'space-between' && items.length > 1) stepGap = gap + freeSpace / (items.length - 1);
+    else if (layout.justifyContent === 'space-evenly') { stepGap = gap + freeSpace / (items.length + 1); cursor = freeSpace / (items.length + 1); }
+    else if (layout.justifyContent === 'space-around' && items.length > 0) { const s = freeSpace / items.length; cursor = s / 2; stepGap = gap + s; }
+
+    return items
+      .map((it) => {
+        const mainSize = Math.round(it.grow > 0 && totalGrow > 0 ? (it.grow / totalGrow) * remMain : it.mainPx);
+        const slotW = isCol ? innerW : mainSize;
+        const slotH = isCol ? mainSize : innerH;
+        const node = serializeWidget(it.child, config, fontRegistry, slotW, slotH, skipped);
+        if (!node) return null;
+        if (isCol) {
+          node.y = Math.round(cursor);
+          if (layout.alignItems === 'center') {
+            node.x = Math.round(Math.max(0, (innerW - (node.width ?? slotW)) / 2));
+          } else if (layout.alignItems === 'flex-end') {
+            node.x = Math.round(Math.max(0, innerW - (node.width ?? slotW)));
+          } else {
+            node.x = 0;
+          }
+          if (it.grow > 0) node.height = mainSize;
+        } else {
+          node.x = Math.round(cursor);
+          if (layout.alignItems === 'center') {
+            node.y = Math.round(Math.max(0, (innerH - (node.height ?? slotH)) / 2));
+          } else if (layout.alignItems === 'flex-end') {
+            node.y = Math.round(Math.max(0, innerH - (node.height ?? slotH)));
+          } else {
+            node.y = 0;
+          }
+          if (it.grow > 0) node.width = mainSize;
+        }
+        delete node.align;
+        cursor += mainSize + stepGap;
+        return node;
+      })
+      .filter((n): n is PreviewNode => n !== null);
+  }
+
+  return visibleChildren
+    .map((child) => serializeWidget(child, config, fontRegistry, innerW, innerH, skipped))
+    .filter((n): n is PreviewNode => n !== null);
+}
+
+function serializeWidget(
+  widget: Widget,
+  config: LVGLConfig,
+  fontRegistry: ReturnType<typeof getFontRegistry>,
+  parentWidth: number,
+  parentHeight: number,
+  skipped: Set<string>
+): PreviewNode | null {
+  if (widget.hidden) return null;
+  if (!SUPPORTED_TYPES.has(widget.type)) {
+    skipped.add(widget.type);
+    return null;
+  }
 
   const styles = mergedStyles(widget, config);
+  const colorMap = config.colors;
   const w = widget as any;
   const node: PreviewNode = { type: widget.type };
 
-  if (typeof w.x === 'number') node.x = w.x;
-  if (typeof w.y === 'number') node.y = w.y;
-  if (typeof w.width === 'number') node.width = w.width;
-  if (typeof w.height === 'number') node.height = w.height;
+  if (typeof w.x === 'number') node.x = Math.round(w.x);
+  if (typeof w.y === 'number') node.y = Math.round(w.y);
+
+  const rawW = w.width !== undefined ? w.width : styles.width;
+  const rawH = w.height !== undefined ? w.height : styles.height;
+  const resolvedW = resolveDimensionOpt(rawW, parentWidth);
+  const resolvedH = resolveDimensionOpt(rawH, parentHeight);
+  if (resolvedW !== undefined) node.width = resolvedW;
+  if (resolvedH !== undefined) node.height = resolvedH;
+
   if (w.align) node.align = String(w.align).toUpperCase();
 
   const bg = w.bg_color ?? styles.bg_color;
   if (bg !== undefined) {
-    node.bg_color = toHex(bg);
+    const hex = toHex(bg, colorMap);
+    if (hex) node.bg_color = hex;
   }
-  const opa = w.bg_opa ?? w.opacity ?? styles.bg_opa;
+  const opa = w.bg_opa !== undefined ? w.bg_opa : styles.bg_opa;
   if (opa !== undefined) {
     node.bg_opa = Math.round(parseOpacity(opa) * 255);
   }
   const textColor = w.text_color ?? styles.text_color;
-  if (textColor !== undefined) node.text_color = toHex(textColor);
-
-  const borderColor = w.border_color ?? styles.border_color;
-  const borderWidth = w.border_width ?? styles.border_width;
-  if (borderWidth !== undefined) {
-    node.border_width = borderWidth;
-    node.border_color = toHex(borderColor) ?? '#555555';
+  if (textColor !== undefined) {
+    const hex = toHex(textColor, colorMap);
+    if (hex) node.text_color = hex;
   }
 
-  const radius = w.radius ?? styles.radius;
+  const borderColor = w.border_color ?? styles.border_color;
+  const borderWidth = w.border_width !== undefined ? w.border_width : styles.border_width;
+  if (borderWidth !== undefined) {
+    node.border_width = borderWidth;
+    node.border_color = toHex(borderColor, colorMap) ?? '#555555';
+  }
+
+  const radius = resolveRadiusNum(w.radius !== undefined ? w.radius : styles.radius);
   if (radius !== undefined) node.radius = radius;
 
-  const padAll = w.pad_all ?? styles.pad_all;
+  const padAll = w.pad_all !== undefined ? w.pad_all : styles.pad_all;
   if (padAll !== undefined) node.pad_all = padAll;
   (['top', 'right', 'bottom', 'left'] as const).forEach(side => {
     const key = `pad_${side}` as const;
-    const value = w[key] ?? styles[key];
+    const value = w[key] !== undefined ? w[key] : styles[key];
     if (value !== undefined) (node as any)[key] = value;
   });
 
   const fontId = w.text_font || styles.text_font;
-  if (fontId) {
-    const entry = fontRegistry.get(fontId);
-    if (entry) node.text_font = nearestSupportedFontSize(entry.size);
-  }
+  const fontPx = resolveFontPx(fontId, fontRegistry);
+  if (fontPx !== undefined) node.text_font = fontPx;
 
   switch (widget.type) {
     case 'label':
@@ -180,7 +373,15 @@ function serializeWidget(widget: Widget, config: LVGLConfig, fontRegistry: Retur
       break;
     case 'button': {
       const child = w.widgets?.[0];
-      node.text = child && 'text' in child ? (child.text || 'BUTTON') : 'BUTTON';
+      node.text = child && 'text' in child ? (child.text || '') : '';
+      if (child && !node.text_color && (child as any).text_color) {
+        const cHex = toHex((child as any).text_color, colorMap);
+        if (cHex) node.text_color = cHex;
+      }
+      if (child && !node.text_font && (child as any).text_font) {
+        const cFont = resolveFontPx((child as any).text_font, fontRegistry);
+        if (cFont !== undefined) node.text_font = cFont;
+      }
       break;
     }
     case 'checkbox':
@@ -203,12 +404,7 @@ function serializeWidget(widget: Widget, config: LVGLConfig, fontRegistry: Retur
       break;
     case 'led': {
       node.checked = w.checked !== false;
-      // LED koloru NIE trzyma w `bg_color`/`styles` jak inne widgety - ma własne,
-      // dedykowane pole `color` (patrz LedWidget w types/widgets.ts, tak samo czyta je
-      // CSS-owy podgląd w CanvasWidget.tsx) - bez tego interpreter.c zawsze dostawał
-      // pusty node.bg_color i renderował diodę w domyślnym czerwonym kolorze,
-      // niezależnie od tego, co użytkownik faktycznie skonfigurował.
-      const ledColor = toHex(w.color);
+      const ledColor = toHex(w.color, colorMap);
       if (ledColor) node.bg_color = ledColor;
       break;
     }
@@ -220,29 +416,18 @@ function serializeWidget(widget: Widget, config: LVGLConfig, fontRegistry: Retur
       node.text = w.text || '';
       break;
     case 'line': {
-      // Zgubiony case (błąd v1): parseWidget() w yamlConverter.ts poprawnie wypełnia
-      // widget.points/line_color/line_width, ale ten switch nigdy ich nie przepisywał do
-      // PreviewNode - w realnym podglądzie LVGL widget `line` wychodził jako pusty prostokąt
-      // bez narysowanej linii (interpreter.c też nic z tym nie robił, patrz tam).
       if (Array.isArray(w.points) && w.points.length) {
         node.points = w.points.map((p: [number, number]) => [numOr(p?.[0], 0), numOr(p?.[1], 0)]);
       }
-      node.line_color = toHex(w.line_color) ?? '#000000';
+      node.line_color = toHex(w.line_color, colorMap) ?? '#000000';
       node.line_width = numOr(w.line_width, 2);
       if (w.line_rounded !== undefined) node.line_rounded = Boolean(w.line_rounded);
       break;
     }
     case 'meter': {
-      // interpreter.c buduje to przez lv_scale (LVGL v9 nie ma już lv_meter - ESPHome samo
-      // tłumaczy `meter:` na lv_scale pod spodem). v2: WSZYSTKIE skale z `scales[]` (realne
-      // configi nakładają kilka skal o różnych zakresach/kątach na ten sam widget, np. osobna
-      // skala do cyferblatu zegara i osobna "zagęszczona" skala tylko do policzenia kąta
-      // wskazówki godzinowej), WSZYSTKIE wskaźniki `line` (kilka wskazówek) i `arc` (kolorowe
-      // sekcje tła, np. czerwona/zielona połówka manometru). `tick_style` (przebarwienie
-      // podziałek gradientem) jest tu uproszczone do JEDNEGO koloru pośredniego i dorzucone
-      // do tej samej listy `arcs` - lv_scale nie ma gotowego gradientu wzdłuż łuku, a jeden
-      // kolorowy pasek w tym samym miejscu daje zbliżony efekt wizualny bez pisania
-      // własnego rysowania pikseli.
+      // Ensure meter receives concrete size in WASM when using % dimensions
+      if (node.width === undefined) node.width = Math.min(parentWidth, parentHeight, 180);
+      if (node.height === undefined) node.height = node.width;
       const scales = Array.isArray(w.scales) ? w.scales : [];
       const outScales = scales.map((scale: any) => {
         const s: any = {
@@ -257,14 +442,14 @@ function serializeWidget(widget: Widget, config: LVGLConfig, fontRegistry: Retur
             count: numOr(ticks.count, 11),
             width: numOr(ticks.width, 1),
             length: numOr(ticks.length, 8),
-            color: toHex(ticks.color) ?? '#000000',
+            color: toHex(ticks.color, colorMap) ?? '#000000',
           };
           if (ticks.major) {
             s.ticks.major = {
               stride: numOr(ticks.major.stride, 5),
               width: numOr(ticks.major.width, 2),
               length: numOr(ticks.major.length, 12),
-              color: toHex(ticks.major.color) ?? '#000000',
+              color: toHex(ticks.major.color, colorMap) ?? '#000000',
             };
           }
         }
@@ -275,14 +460,10 @@ function serializeWidget(widget: Widget, config: LVGLConfig, fontRegistry: Retur
             const line = i.line;
             const n: any = {
               width: numOr(line.width, 3),
-              color: toHex(line.color) ?? '#000000',
+              color: toHex(line.color, colorMap) ?? '#000000',
               value: numOr(line.value, (s.range_from + s.range_to) / 2),
               rounded: line.rounded !== false,
             };
-            // `radial_offset`/`length` (odcinek NIE od środka, typowy dla krótkich
-            // wskazówek blisko brzegu tarczy) mają pierwszeństwo nad starszym `r_mod`
-            // (cała wskazówka od środka) - patrz interpreter.c::add_needle. Oba pola mogą
-            // być liczbą (px) albo procentem promienia (np. "96%").
             const radialOffset = passThroughLenOrPct(line.radial_offset);
             const length = passThroughLenOrPct(line.length);
             if (radialOffset !== undefined) n.radial_offset = radialOffset;
@@ -300,15 +481,15 @@ function serializeWidget(widget: Widget, config: LVGLConfig, fontRegistry: Retur
           .map((i: any) => ({
             start_value: numOr(i.arc.start_value, s.range_from),
             end_value: numOr(i.arc.end_value, s.range_to),
-            color: toHex(i.arc.color) ?? '#0000ff',
+            color: toHex(i.arc.color, colorMap) ?? '#0000ff',
             width: numOr(i.arc.width, 4),
           }));
         const tickStyles = indicators
           .filter((i: any) => i && i.tick_style)
           .map((i: any) => {
             const ts = i.tick_style;
-            const startHex = toHex(ts.color_start) ?? '#0000ff';
-            const endHex = toHex(ts.color_end) ?? startHex;
+            const startHex = toHex(ts.color_start, colorMap) ?? '#0000ff';
+            const endHex = toHex(ts.color_end, colorMap) ?? startHex;
             return {
               start_value: numOr(ts.start_value, s.range_from),
               end_value: numOr(ts.end_value, s.range_to),
@@ -325,24 +506,74 @@ function serializeWidget(widget: Widget, config: LVGLConfig, fontRegistry: Retur
   }
 
   if (widget.type === 'obj' && Array.isArray(w.widgets)) {
-    const children = w.widgets
-      .map((child: Widget) => serializeWidget(child, config, fontRegistry))
-      .filter((n: PreviewNode | null): n is PreviewNode => n !== null);
+    const padL = node.pad_left ?? node.pad_all ?? 0;
+    const padR = node.pad_right ?? node.pad_all ?? 0;
+    const padT = node.pad_top ?? node.pad_all ?? 0;
+    const padB = node.pad_bottom ?? node.pad_all ?? 0;
+    const bdr = node.border_width ?? 0;
+    const objInnerW = Math.max(0, (node.width ?? parentWidth) - padL - padR - bdr * 2);
+    const objInnerH = Math.max(0, (node.height ?? parentHeight) - padT - padB - bdr * 2);
+    const children = serializeChildrenWithLayout(
+      w.widgets,
+      w,
+      styles,
+      objInnerW,
+      objInnerH,
+      config,
+      fontRegistry,
+      skipped
+    );
     if (children.length) node.children = children;
   }
 
   return node;
 }
 
-export function serializePageForPreview(config: LVGLConfig, pageId: string): PreviewScene {
+export function serializePageForPreview(
+  config: LVGLConfig,
+  pageId: string,
+  displaySize: { width: number; height: number } = { width: 320, height: 240 }
+): PreviewScene {
   const page = config.pages.find(p => p.id === pageId);
   const fontRegistry = getFontRegistry(config.fonts);
-  const widgets = (page?.widgets || [])
-    .map(widget => serializeWidget(widget, config, fontRegistry))
+  const skipped = new Set<string>();
+
+  const padL = page?.pad_left ?? page?.pad_all ?? 0;
+  const padR = page?.pad_right ?? page?.pad_all ?? 0;
+  const padT = page?.pad_top ?? page?.pad_all ?? 0;
+  const padB = page?.pad_bottom ?? page?.pad_all ?? 0;
+  const innerW = Math.max(0, displaySize.width - padL - padR);
+  const innerH = Math.max(0, displaySize.height - padT - padB);
+
+  const pageWidgets = serializeChildrenWithLayout(
+    page?.widgets || [],
+    page || {},
+    {},
+    innerW,
+    innerH,
+    config,
+    fontRegistry,
+    skipped
+  );
+  // Apply page padding offset to top-level page widgets if page has explicit padding
+  if (padL || padT) {
+    pageWidgets.forEach((n) => {
+      if (!n.align) {
+        n.x = (n.x ?? 0) + padL;
+        n.y = (n.y ?? 0) + padT;
+      }
+    });
+  }
+
+  // Include top_layer widgets rendered above the page (matches LVGL lv_layer_top)
+  const topLayerWidgets = (config.top_layer?.widgets || [])
+    .map(w => serializeWidget(w, config, fontRegistry, displaySize.width, displaySize.height, skipped))
     .filter((n): n is PreviewNode => n !== null);
 
+  const rawBg = page?.bg_color !== undefined ? page.bg_color : config.bg_color;
   return {
-    screen_bg_color: toHex(config.bg_color) ?? '#ffffff',
-    widgets,
+    screen_bg_color: toHex(rawBg, config.colors) ?? '#ffffff',
+    widgets: [...pageWidgets, ...topLayerWidgets],
+    skippedTypes: skipped.size > 0 ? Array.from(skipped) : undefined,
   };
 }

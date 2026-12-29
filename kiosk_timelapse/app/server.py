@@ -48,7 +48,7 @@ ID_RE = re.compile(r"^[a-z0-9]{1,20}$")
 TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 FILE_RE = re.compile(r"^[A-Za-z0-9_.-]{1,120}$")
 CAPTURE_WINDOWS = ("always", "time_range", "night", "day")
-ADDON_VERSION = "1.3.0"          # = version w config.yaml
+ADDON_VERSION = "1.4.0"          # = version w config.yaml
 
 NICE_BIN = shutil.which("nice")
 SUPERVISOR_TOKEN = os.environ.get("SUPERVISOR_TOKEN") or os.environ.get("HASSIO_TOKEN")
@@ -1036,7 +1036,7 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             raise ValueError("błędny JSON")
 
-    def _serve_video(self, path_on_disk):
+    def _serve_video(self, path_on_disk, download=False):
         try:
             size = os.path.getsize(path_on_disk)
         except OSError:
@@ -1062,8 +1062,11 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 status = 206
         length = size if status == 200 else (end - start + 1)
+        fname = os.path.basename(path_on_disk)
+        disp = "attachment" if download else "inline"
         self.send_response(status)
         self.send_header("Content-Type", "video/mp4")
+        self.send_header("Content-Disposition", '%s; filename="%s"' % (disp, fname))
         self.send_header("Accept-Ranges", "bytes")
         self.send_header("Content-Length", str(length))
         if status == 206:
@@ -1099,7 +1102,9 @@ class Handler(BaseHTTPRequestHandler):
     def _route(self):
         if not self.allowed():
             return self.send(403, {"error": "tylko przez Home Assistant (Ingress)"})
-        path = self.path.split("?", 1)[0]
+        parts = self.path.split("?", 1)
+        path = parts[0]
+        qs = urllib.parse.parse_qs(parts[1]) if len(parts) > 1 else {}
 
         if self.command == "GET" and path in ("/", "/index.html"):
             with open(os.path.join(APP_DIR, "index.html"), "rb") as f:
@@ -1319,7 +1324,8 @@ class Handler(BaseHTTPRequestHandler):
             p = os.path.join(videos_root(), mf.group(1), mf.group(2))
             if not os.path.isfile(p):
                 raise KeyError(mf.group(2))
-            return self._serve_video(p)
+            dl = qs.get("download", [""])[0] in ("1", "true", "yes")
+            return self._serve_video(p, download=dl)
 
         if self.command == "DELETE" and mf and FILE_RE.match(mf.group(2)) and ".tmp" not in mf.group(2):
             p = os.path.join(videos_root(), mf.group(1), mf.group(2))

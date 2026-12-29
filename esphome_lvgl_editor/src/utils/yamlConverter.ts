@@ -1,6 +1,7 @@
 import yaml from 'js-yaml';
 import { LVGLConfig, Widget, Color, StyleDefinition, CompatibilityIssue, ESPHomeImportResult, FontDefinition } from '../types/widgets';
 import { measurePreviewText } from './textMetrics';
+import { parseHexColor, hexToRgb } from './colorUtils';
 
 // Custom YAML schema that tolerates ESPHome-specific tags (!secret, !lambda, !include)
 // so importing a full ESPHome file never throws a "unknown tag" error.
@@ -38,13 +39,17 @@ const normalizeLvglSpacing = (yamlText: string): string => {
 };
 
 // Recursively walk an arbitrary object and convert numeric color field values to hex strings.
-// Used for widgets like meter whose `scales` are stored raw.
+// Used for widgets like meter whose `scales` are stored raw, and indicator/knob sub-blocks.
 const COLOR_FIELD_NAMES = new Set([
-  'color', 'line_color', 'bg_color', 'bg_grad_color', 'border_color', 'text_color'
+  'color', 'color_start', 'color_end', 'line_color', 'arc_color', 'bg_color', 'bg_grad_color',
+  'border_color', 'text_color', 'outline_color', 'shadow_color'
 ]);
 const fixColorsDeep = (obj: any): any => {
   if (obj === null || obj === undefined || typeof obj !== 'object') return obj;
   if (Array.isArray(obj)) return obj.map(fixColorsDeep);
+  if ('r' in obj && 'g' in obj && 'b' in obj && Object.keys(obj).length === 3) {
+    return formatColor(obj as Color);
+  }
   const result: any = {};
   for (const [k, v] of Object.entries(obj)) {
     result[k] = COLOR_FIELD_NAMES.has(k) && typeof v === 'number' ? formatRawColor(v) : fixColorsDeep(v);
@@ -52,23 +57,20 @@ const fixColorsDeep = (obj: any): any => {
   return result;
 };
 
-// Helper function to parse color from YAML
-const parseColor = (colorStr: string | number | undefined): Color | undefined => {
-  if (colorStr === undefined || colorStr === null) return undefined;
-  
-  // Convert to string if it's a number (handles 0x000000 parsed as integer 0)
-  let hexStr = typeof colorStr === 'number' 
-    ? '0x' + colorStr.toString(16).padStart(6, '0')
-    : colorStr;
-    
-  // Remove # or 0x/0X prefix if present
-  const hex = hexStr.toString().trim().replace(/^(#|0x)/i, '').padStart(6, '0');
-  
-  return {
-    r: parseInt(hex.substring(0, 2), 16),
-    g: parseInt(hex.substring(2, 4), 16),
-    b: parseInt(hex.substring(4, 6), 16)
-  };
+// Helper function to parse color from YAML (hex, 0x..., number, CSS name, or ESPHome color: id)
+const parseColor = (colorStr: string | number | Color | undefined, colorMap?: Record<string, string>): Color | undefined => {
+  if (colorStr === undefined || colorStr === null || colorStr === '') return undefined;
+  if (typeof colorStr === 'object' && 'r' in colorStr) return colorStr;
+  const resolved = parseHexColor(colorStr, colorMap);
+  if (resolved === 'transparent') return undefined;
+  return hexToRgb(resolved);
+};
+
+const formatColorAny = (color: Color | string | number | undefined): string | undefined => {
+  if (color === undefined || color === null) return undefined;
+  if (typeof color === 'object' && 'r' in color) return formatColor(color);
+  if (typeof color === 'number') return formatRawColor(color);
+  return String(color);
 };
 
 // Convert internal widget to ESPHome YAML format
@@ -92,10 +94,10 @@ const widgetToYaml = (widget: Widget): any => {
   if (widget.bg_color      && !skip('bg_color'))      baseProps.bg_color      = formatColor(widget.bg_color);
   if ((widget as any).bg_grad_color && !skip('bg_grad_color')) baseProps.bg_grad_color = formatColor((widget as any).bg_grad_color);
   if ((widget as any).bg_grad_dir   && !skip('bg_grad_dir'))   baseProps.bg_grad_dir   = (widget as any).bg_grad_dir;
-  if ((widget as any).bg_opa        && !skip('bg_opa'))        baseProps.bg_opa        = (widget as any).bg_opa;
+  if ((widget as any).bg_opa !== undefined && !skip('bg_opa')) baseProps.bg_opa        = (widget as any).bg_opa;
   if (widget.border_color  && !skip('border_color'))  baseProps.border_color  = formatColor(widget.border_color);
   if (widget.border_width !== undefined && !skip('border_width')) baseProps.border_width = widget.border_width;
-  if ((widget as any).border_opa    && !skip('border_opa'))    baseProps.border_opa    = (widget as any).border_opa;
+  if ((widget as any).border_opa !== undefined && !skip('border_opa')) baseProps.border_opa = (widget as any).border_opa;
   if (widget.radius !== undefined   && !skip('radius'))        baseProps.radius        = widget.radius;
   if ((widget as any).pad_all !== undefined && !skip('pad_all'))   baseProps.pad_all   = (widget as any).pad_all;
   if ((widget as any).pad_top !== undefined && !skip('pad_top'))   baseProps.pad_top   = (widget as any).pad_top;
@@ -105,6 +107,16 @@ const widgetToYaml = (widget: Widget): any => {
   if ((widget as any).pad_row !== undefined && !skip('pad_row'))   baseProps.pad_row   = (widget as any).pad_row;
   if ((widget as any).pad_column !== undefined && !skip('pad_column')) baseProps.pad_column = (widget as any).pad_column;
   if (widget.opacity !== undefined) baseProps.opacity = widget.opacity;
+  if ((widget as any).opa !== undefined && !skip('opa')) baseProps.opa = (widget as any).opa;
+  if ((widget as any).text_opa !== undefined && !skip('text_opa')) baseProps.text_opa = (widget as any).text_opa;
+  if ((widget as any).outline_color !== undefined && !skip('outline_color')) baseProps.outline_color = formatColorAny((widget as any).outline_color);
+  if ((widget as any).outline_width !== undefined && !skip('outline_width')) baseProps.outline_width = (widget as any).outline_width;
+  if ((widget as any).outline_pad !== undefined && !skip('outline_pad')) baseProps.outline_pad = (widget as any).outline_pad;
+  if ((widget as any).shadow_width !== undefined && !skip('shadow_width')) baseProps.shadow_width = (widget as any).shadow_width;
+  if ((widget as any).shadow_color !== undefined && !skip('shadow_color')) baseProps.shadow_color = formatColorAny((widget as any).shadow_color);
+  if ((widget as any).shadow_opa !== undefined && !skip('shadow_opa')) baseProps.shadow_opa = (widget as any).shadow_opa;
+  if ((widget as any).shadow_ofs_x !== undefined && !skip('shadow_ofs_x')) baseProps.shadow_ofs_x = (widget as any).shadow_ofs_x;
+  if ((widget as any).shadow_ofs_y !== undefined && !skip('shadow_ofs_y')) baseProps.shadow_ofs_y = (widget as any).shadow_ofs_y;
   if (widget.hidden !== undefined)  baseProps.hidden  = widget.hidden;
   if (widget.align    && !skip('align'))     baseProps.align     = widget.align;
   if (widget.styles)                         baseProps.styles    = widget.styles;
@@ -116,8 +128,20 @@ const widgetToYaml = (widget: Widget): any => {
   if ((widget as any).layout !== undefined)     baseProps.layout     = (widget as any).layout;
   if ((widget as any).flex_flow !== undefined)  baseProps.flex_flow  = (widget as any).flex_flow;
   if ((widget as any).flex_align !== undefined) baseProps.flex_align = (widget as any).flex_align;
+  if ((widget as any).flex_align_main !== undefined)  baseProps.flex_align_main  = (widget as any).flex_align_main;
+  if ((widget as any).flex_align_cross !== undefined) baseProps.flex_align_cross = (widget as any).flex_align_cross;
+  if ((widget as any).flex_align_track !== undefined) baseProps.flex_align_track = (widget as any).flex_align_track;
+  if ((widget as any).flex_grow !== undefined)  baseProps.flex_grow  = (widget as any).flex_grow;
   if ((widget as any).grid_rows !== undefined)  baseProps.grid_rows  = (widget as any).grid_rows;
   if ((widget as any).grid_cols !== undefined)  baseProps.grid_cols  = (widget as any).grid_cols;
+  if ((widget as any).grid_cell_row_pos !== undefined) baseProps.grid_cell_row_pos = (widget as any).grid_cell_row_pos;
+  if ((widget as any).grid_cell_column_pos !== undefined) baseProps.grid_cell_column_pos = (widget as any).grid_cell_column_pos;
+  if ((widget as any).grid_cell_row_span !== undefined) baseProps.grid_cell_row_span = (widget as any).grid_cell_row_span;
+  if ((widget as any).grid_cell_column_span !== undefined) baseProps.grid_cell_column_span = (widget as any).grid_cell_column_span;
+  if ((widget as any).grid_cell_x_align !== undefined) baseProps.grid_cell_x_align = (widget as any).grid_cell_x_align;
+  if ((widget as any).grid_cell_y_align !== undefined) baseProps.grid_cell_y_align = (widget as any).grid_cell_y_align;
+  if ((widget as any).indicator !== undefined)  baseProps.indicator  = fixColorsDeep((widget as any).indicator);
+  if ((widget as any).knob !== undefined)       baseProps.knob       = fixColorsDeep((widget as any).knob);
 
   const result: any = {};
 
@@ -178,6 +202,12 @@ const widgetToYaml = (widget: Widget): any => {
       if (widget.start_angle !== undefined) result.arc.start_angle = widget.start_angle;
       if (widget.end_angle !== undefined) result.arc.end_angle = widget.end_angle;
       if (widget.rotation !== undefined) result.arc.rotation = widget.rotation;
+      if (widget.arc_color !== undefined) result.arc.arc_color = formatColorAny(widget.arc_color);
+      if (widget.arc_width !== undefined) result.arc.arc_width = widget.arc_width;
+      if (widget.arc_opa !== undefined) result.arc.arc_opa = widget.arc_opa;
+      if (widget.arc_rounded !== undefined) result.arc.arc_rounded = widget.arc_rounded;
+      if (widget.adjustable !== undefined) result.arc.adjustable = widget.adjustable;
+      if (widget.mode !== undefined) result.arc.mode = widget.mode;
       break;
 
     case 'bar':
@@ -329,7 +359,7 @@ const widgetToYaml = (widget: Widget): any => {
 };
 
 // Convert ESPHome YAML to internal config
-export const yamlToConfig = (yamlString: string): LVGLConfig => {
+export const yamlToConfig = (yamlString: string, colorMap?: Record<string, string>): LVGLConfig => {
   try {
     const parsed = yaml.load(yamlString, { schema: ESP_HOME_SCHEMA }) as any;
     
@@ -337,21 +367,21 @@ export const yamlToConfig = (yamlString: string): LVGLConfig => {
     if (!parsed || typeof parsed !== 'object') {
       throw new Error('Invalid YAML format: parsed result is empty or not an object');
     }
-    
+
     // Extract style_definitions (normalize single object to array)
     const rawStyles = parsed.style_definitions ?? parsed.lvgl?.style_definitions;
     const style_definitions = Array.isArray(rawStyles) ? rawStyles : (rawStyles ? [rawStyles] : []);
     const parsedStyles = style_definitions.map((style: any) => {
       const styleObj: StyleDefinition = { id: style.id };
-      if (style.text_color != null) styleObj.text_color = parseColor(style.text_color);
+      if (style.text_color != null) styleObj.text_color = parseColor(style.text_color, colorMap);
       if (style.text_font) styleObj.text_font = style.text_font;
-      if (style.bg_color != null) styleObj.bg_color = parseColor(style.bg_color);
-      if (style.bg_grad_color != null) styleObj.bg_grad_color = parseColor(style.bg_grad_color);
+      if (style.bg_color != null) styleObj.bg_color = parseColor(style.bg_color, colorMap);
+      if (style.bg_grad_color != null) styleObj.bg_grad_color = parseColor(style.bg_grad_color, colorMap);
       if (style.bg_grad_dir) styleObj.bg_grad_dir = style.bg_grad_dir;
-      if (style.bg_opa) styleObj.bg_opa = style.bg_opa;
-      if (style.border_color != null) styleObj.border_color = parseColor(style.border_color);
+      if (style.bg_opa !== undefined) styleObj.bg_opa = style.bg_opa;
+      if (style.border_color != null) styleObj.border_color = parseColor(style.border_color, colorMap);
       if (style.border_width !== undefined) styleObj.border_width = style.border_width;
-      if (style.border_opa) styleObj.border_opa = style.border_opa;
+      if (style.border_opa !== undefined) styleObj.border_opa = style.border_opa;
       if (style.radius !== undefined) styleObj.radius = style.radius;
       if (style.pad_all !== undefined) styleObj.pad_all = style.pad_all;
       if (style.pad_row !== undefined) styleObj.pad_row = style.pad_row;
@@ -397,30 +427,51 @@ export const yamlToConfig = (yamlString: string): LVGLConfig => {
     // Extract pages from the YAML structure
     const pages = parsed.display?.[0]?.pages || parsed.lvgl?.pages || parsed.pages || [];
     
-    // Extract bg_color
-    const bg_color = parsed.bg_color || parsed.lvgl?.bg_color;
+    // Extract bg_color (NOTE: 0x000000 parses as number 0, so NEVER use || !)
+    const bg_color = parsed.bg_color !== undefined ? parsed.bg_color : parsed.lvgl?.bg_color;
+
+    // Extract lvgl theme (per-widget global defaults for faithful preview)
+    const rawTheme = parsed.theme !== undefined ? parsed.theme : parsed.lvgl?.theme;
+    const parsedTheme = (rawTheme && typeof rawTheme === 'object' && !Array.isArray(rawTheme))
+      ? fixColorsDeep(rawTheme)
+      : undefined;
     
     // Extract top_layer
     const top_layer = parsed.top_layer || parsed.lvgl?.top_layer;
     let parsedTopLayer;
     if (top_layer && top_layer.widgets) {
       parsedTopLayer = {
-        widgets: top_layer.widgets.map((w: any, index: number) => parseWidget(w, index, parsedStyles, parsedFonts))
+        widgets: top_layer.widgets.map((w: any, index: number) => parseWidget(w, index, parsedStyles, parsedFonts, colorMap))
       };
     }
     
     return {
-      pages: pages.map((page: any) => ({
-        id: page.id || 'main_page',
-        widgets: (page.widgets || []).map((w: any, index: number) => parseWidget(w, index, parsedStyles, parsedFonts)),
-        page_wrap: page.page_wrap,
-        layout: page.layout,
-        skip: page.skip
-      })),
+      pages: pages.map((page: any) => {
+        const p: any = {
+          id: page.id || 'main_page',
+          widgets: (page.widgets || []).map((w: any, index: number) => parseWidget(w, index, parsedStyles, parsedFonts, colorMap)),
+          page_wrap: page.page_wrap,
+          layout: page.layout,
+          skip: page.skip
+        };
+        if (page.bg_color !== undefined) p.bg_color = typeof page.bg_color === 'number' ? formatRawColor(page.bg_color) : page.bg_color;
+        if (page.bg_opa !== undefined) p.bg_opa = page.bg_opa;
+        if (page.text_color !== undefined) p.text_color = typeof page.text_color === 'number' ? formatRawColor(page.text_color) : page.text_color;
+        if (page.pad_all !== undefined) p.pad_all = page.pad_all;
+        if (page.pad_top !== undefined) p.pad_top = page.pad_top;
+        if (page.pad_right !== undefined) p.pad_right = page.pad_right;
+        if (page.pad_bottom !== undefined) p.pad_bottom = page.pad_bottom;
+        if (page.pad_left !== undefined) p.pad_left = page.pad_left;
+        if (page.pad_row !== undefined) p.pad_row = page.pad_row;
+        if (page.pad_column !== undefined) p.pad_column = page.pad_column;
+        return p;
+      }),
       style_definitions: parsedStyles.length > 0 ? parsedStyles : undefined,
       fonts: parsedFonts.length > 0 ? parsedFonts : undefined,
       bg_color: bg_color != null ? (typeof bg_color === 'number' ? formatRawColor(bg_color) : String(bg_color)) : undefined,
-      top_layer: parsedTopLayer
+      top_layer: parsedTopLayer,
+      theme: parsedTheme,
+      colors: colorMap && Object.keys(colorMap).length > 0 ? colorMap : undefined
     };
   } catch (error) {
     console.error('Error parsing YAML:', error);
@@ -428,45 +479,21 @@ export const yamlToConfig = (yamlString: string): LVGLConfig => {
   }
 };
 
-// Helper function to resolve dimension from style or percentage
-// For buttonmatrix widgets:
-// - If width/height is missing or empty, uses value from style_definitions
-// - If width/height is in %, converts to screen percentage (e.g., 100% of 320px = 320px)
-// - Applies same logic for both direct values and style-inherited values
+// Preserve numeric, percentage ("100%"), and "SIZE_CONTENT" dimensions verbatim so
+// CanvasWidget and lvglPreviewSerializer resolve percentages against the ACTUAL parent/display
+// dimensions instead of baking them into hardcoded 320×240 pixels.
 const resolveDimension = (
   value: any,
-  styleName: string | undefined,
+  styleName: string | string[] | undefined,
   styles: StyleDefinition[],
-  dimension: 'width' | 'height',
-  screenWidth: number = 320,
-  screenHeight: number = 240
+  dimension: 'width' | 'height'
 ): number | string | undefined => {
-  // If value is explicitly provided
   if (value !== undefined && value !== null && value !== '') {
-    // Check if it's a percentage string
-    if (typeof value === 'string' && value.includes('%')) {
-      const percentage = parseFloat(value.replace('%', ''));
-      const screenSize = dimension === 'width' ? screenWidth : screenHeight;
-      return Math.round((percentage / 100) * screenSize);
-    }
     return value;
   }
-  
-  // If no value provided, check if there's a style with this dimension
   if (styleName && styles.length > 0) {
-    const style = styles.find(s => s.id === styleName);
-    if (style && style[dimension] !== undefined) {
-      // Check if style dimension is a percentage
-      const styleDim = style[dimension];
-      if (typeof styleDim === 'string' && styleDim.includes('%')) {
-        const percentage = parseFloat(styleDim.replace('%', ''));
-        const screenSize = dimension === 'width' ? screenWidth : screenHeight;
-        return Math.round((percentage / 100) * screenSize);
-      }
-      return styleDim;
-    }
+    return getMergedStyleValue(styleName, styles, dimension);
   }
-  
   return undefined;
 };
 // ESPHome's `styles:` property on an lvgl widget accepts either a single
@@ -588,7 +615,13 @@ const applyStyleToWidget = (widget: any, styleNames: string | string[] | undefin
 };
 
 // Helper function to parse a widget from YAML
-const parseWidget = (w: any, index: number, styles: StyleDefinition[] = [], fonts: FontDefinition[] = []): Widget => {
+const parseWidget = (
+  w: any,
+  index: number,
+  styles: StyleDefinition[] = [],
+  fonts: FontDefinition[] = [],
+  colorMap?: Record<string, string>
+): Widget => {
           // Find widget type
           const widgetType = Object.keys(w)[0];
           const widgetData = w[widgetType];
@@ -695,13 +728,13 @@ const parseWidget = (w: any, index: number, styles: StyleDefinition[] = [], font
             baseWidget.height = resolvedHeight;
             baseWidget._styleApplied = [...(baseWidget._styleApplied || []), 'height'];
           }
-          if (widgetData.bg_color != null) baseWidget.bg_color = parseColor(widgetData.bg_color);
-          if (widgetData.bg_grad_color != null) baseWidget.bg_grad_color = parseColor(widgetData.bg_grad_color);
+          if (widgetData.bg_color != null) baseWidget.bg_color = parseColor(widgetData.bg_color, colorMap);
+          if (widgetData.bg_grad_color != null) baseWidget.bg_grad_color = parseColor(widgetData.bg_grad_color, colorMap);
           if (widgetData.bg_grad_dir) baseWidget.bg_grad_dir = widgetData.bg_grad_dir;
-          if (widgetData.bg_opa) baseWidget.bg_opa = widgetData.bg_opa;
-          if (widgetData.border_color != null) baseWidget.border_color = parseColor(widgetData.border_color);
+          if (widgetData.bg_opa !== undefined) baseWidget.bg_opa = widgetData.bg_opa;
+          if (widgetData.border_color != null) baseWidget.border_color = parseColor(widgetData.border_color, colorMap);
           if (widgetData.border_width !== undefined) baseWidget.border_width = widgetData.border_width;
-          if (widgetData.border_opa) baseWidget.border_opa = widgetData.border_opa;
+          if (widgetData.border_opa !== undefined) baseWidget.border_opa = widgetData.border_opa;
           if (widgetData.radius !== undefined) baseWidget.radius = widgetData.radius;
           if (widgetData.pad_all !== undefined) baseWidget.pad_all = widgetData.pad_all;
           if (widgetData.pad_top !== undefined) baseWidget.pad_top = widgetData.pad_top;
@@ -716,14 +749,36 @@ const parseWidget = (w: any, index: number, styles: StyleDefinition[] = [], font
           if (widgetData.text_align) baseWidget.text_align = widgetData.text_align;
           if (widgetData.text_letter_space !== undefined) baseWidget.text_letter_space = widgetData.text_letter_space;
           if (widgetData.text_line_space !== undefined) baseWidget.text_line_space = widgetData.text_line_space;
-          if (widgetData.text_color != null) baseWidget.text_color = parseColor(widgetData.text_color);
+          if (widgetData.text_color != null) baseWidget.text_color = parseColor(widgetData.text_color, colorMap);
+          if (widgetData.text_opa !== undefined) baseWidget.text_opa = widgetData.text_opa;
           if (widgetData.opacity !== undefined) baseWidget.opacity = widgetData.opacity;
+          if (widgetData.opa !== undefined) baseWidget.opa = widgetData.opa;
+          if (widgetData.outline_color != null) baseWidget.outline_color = parseColor(widgetData.outline_color, colorMap);
+          if (widgetData.outline_width !== undefined) baseWidget.outline_width = widgetData.outline_width;
+          if (widgetData.outline_pad !== undefined) baseWidget.outline_pad = widgetData.outline_pad;
+          if (widgetData.shadow_width !== undefined) baseWidget.shadow_width = widgetData.shadow_width;
+          if (widgetData.shadow_color != null) baseWidget.shadow_color = parseColor(widgetData.shadow_color, colorMap);
+          if (widgetData.shadow_opa !== undefined) baseWidget.shadow_opa = widgetData.shadow_opa;
+          if (widgetData.shadow_ofs_x !== undefined) baseWidget.shadow_ofs_x = widgetData.shadow_ofs_x;
+          if (widgetData.shadow_ofs_y !== undefined) baseWidget.shadow_ofs_y = widgetData.shadow_ofs_y;
           if (widgetData.hidden !== undefined) baseWidget.hidden = widgetData.hidden;
-          if (widgetData.layout) baseWidget.layout = widgetData.layout;
-          if (widgetData.flex_flow) baseWidget.flex_flow = widgetData.flex_flow;
-          if (widgetData.flex_align) baseWidget.flex_align = widgetData.flex_align;
-          if (widgetData.grid_rows) baseWidget.grid_rows = widgetData.grid_rows;
-          if (widgetData.grid_cols) baseWidget.grid_cols = widgetData.grid_cols;
+          if (widgetData.layout !== undefined) baseWidget.layout = widgetData.layout;
+          if (widgetData.flex_flow !== undefined) baseWidget.flex_flow = widgetData.flex_flow;
+          if (widgetData.flex_align !== undefined) baseWidget.flex_align = widgetData.flex_align;
+          if (widgetData.flex_align_main !== undefined) baseWidget.flex_align_main = widgetData.flex_align_main;
+          if (widgetData.flex_align_cross !== undefined) baseWidget.flex_align_cross = widgetData.flex_align_cross;
+          if (widgetData.flex_align_track !== undefined) baseWidget.flex_align_track = widgetData.flex_align_track;
+          if (widgetData.flex_grow !== undefined) baseWidget.flex_grow = widgetData.flex_grow;
+          if (widgetData.grid_rows !== undefined) baseWidget.grid_rows = widgetData.grid_rows;
+          if (widgetData.grid_cols !== undefined) baseWidget.grid_cols = widgetData.grid_cols;
+          if (widgetData.grid_cell_row_pos !== undefined) baseWidget.grid_cell_row_pos = widgetData.grid_cell_row_pos;
+          if (widgetData.grid_cell_column_pos !== undefined) baseWidget.grid_cell_column_pos = widgetData.grid_cell_column_pos;
+          if (widgetData.grid_cell_row_span !== undefined) baseWidget.grid_cell_row_span = widgetData.grid_cell_row_span;
+          if (widgetData.grid_cell_column_span !== undefined) baseWidget.grid_cell_column_span = widgetData.grid_cell_column_span;
+          if (widgetData.grid_cell_x_align !== undefined) baseWidget.grid_cell_x_align = widgetData.grid_cell_x_align;
+          if (widgetData.grid_cell_y_align !== undefined) baseWidget.grid_cell_y_align = widgetData.grid_cell_y_align;
+          if (widgetData.indicator !== undefined) baseWidget.indicator = fixColorsDeep(widgetData.indicator);
+          if (widgetData.knob !== undefined) baseWidget.knob = fixColorsDeep(widgetData.knob);
 
           // Generic event-trigger passthrough: copy any `on_*` key (on_click,
           // on_value, on_press, on_long_press, on_release, …) verbatim, so a
@@ -742,17 +797,17 @@ const parseWidget = (w: any, index: number, styles: StyleDefinition[] = [], font
           switch (widgetType) {
             case 'label':
               if (widgetData.text !== undefined) baseWidget.text = widgetData.text;
-              if (widgetData.text_color != null) baseWidget.text_color = parseColor(widgetData.text_color);
+              if (widgetData.text_color != null) baseWidget.text_color = parseColor(widgetData.text_color, colorMap);
               break;
             case 'button':
               if (widgetData.checkable !== undefined) baseWidget.checkable = widgetData.checkable;
               if (widgetData.widgets) {
-                baseWidget.widgets = widgetData.widgets.map((w: any, idx: number) => parseWidget(w, idx, styles, fonts));
+                baseWidget.widgets = widgetData.widgets.map((w: any, idx: number) => parseWidget(w, idx, styles, fonts, colorMap));
               }
               break;
             case 'obj':
               if (widgetData.widgets) {
-                baseWidget.widgets = widgetData.widgets.map((w: any, idx: number) => parseWidget(w, idx, styles, fonts));
+                baseWidget.widgets = widgetData.widgets.map((w: any, idx: number) => parseWidget(w, idx, styles, fonts, colorMap));
               }
               break;
             case 'line':
@@ -768,7 +823,7 @@ const parseWidget = (w: any, index: number, styles: StyleDefinition[] = [], font
                   return [0, 0] as [number, number];
                 });
               }
-              if (widgetData.line_color != null) baseWidget.line_color = parseColor(widgetData.line_color);
+              if (widgetData.line_color != null) baseWidget.line_color = parseColor(widgetData.line_color, colorMap);
               if (widgetData.line_width !== undefined) baseWidget.line_width = widgetData.line_width;
               if (widgetData.line_dash_width !== undefined) baseWidget.line_dash_width = widgetData.line_dash_width;
               if (widgetData.line_dash_gap !== undefined) baseWidget.line_dash_gap = widgetData.line_dash_gap;
@@ -788,6 +843,12 @@ const parseWidget = (w: any, index: number, styles: StyleDefinition[] = [], font
               if (widgetData.start_angle !== undefined) baseWidget.start_angle = widgetData.start_angle;
               if (widgetData.end_angle !== undefined) baseWidget.end_angle = widgetData.end_angle;
               if (widgetData.rotation !== undefined) baseWidget.rotation = widgetData.rotation;
+              if (widgetData.arc_color != null) baseWidget.arc_color = parseColor(widgetData.arc_color, colorMap);
+              if (widgetData.arc_width !== undefined) baseWidget.arc_width = widgetData.arc_width;
+              if (widgetData.arc_opa !== undefined) baseWidget.arc_opa = widgetData.arc_opa;
+              if (widgetData.arc_rounded !== undefined) baseWidget.arc_rounded = widgetData.arc_rounded;
+              if (widgetData.adjustable !== undefined) baseWidget.adjustable = widgetData.adjustable;
+              if (widgetData.mode !== undefined) baseWidget.mode = widgetData.mode;
               break;
             case 'switch':
             case 'checkbox':
@@ -804,10 +865,6 @@ const parseWidget = (w: any, index: number, styles: StyleDefinition[] = [], font
               if (widgetData.visible_row_count !== undefined) baseWidget.visible_row_count = widgetData.visible_row_count;
               break;
             case 'textarea':
-              // Brakowało tego case'a w ogóle - `text`/`placeholder`/... z YAML nigdy nie
-              // trafiały do modelu widgetu (ani do CSS-owego podglądu, ani do "Prawdziwego
-              // LVGL" - oba czytają ten sam zparsowany widget), więc textarea zawsze
-              // wyglądała na pustą w edytorze, niezależnie od tego, co było w pliku.
               if (widgetData.text !== undefined) baseWidget.text = widgetData.text;
               if (widgetData.placeholder !== undefined) baseWidget.placeholder = widgetData.placeholder;
               if (widgetData.one_line !== undefined) baseWidget.one_line = widgetData.one_line;
@@ -815,7 +872,7 @@ const parseWidget = (w: any, index: number, styles: StyleDefinition[] = [], font
               if (widgetData.max_length !== undefined) baseWidget.max_length = widgetData.max_length;
               break;
             case 'led':
-              if (widgetData.color != null) baseWidget.color = parseColor(widgetData.color);
+              if (widgetData.color != null) baseWidget.color = parseColor(widgetData.color, colorMap);
               if (widgetData.brightness !== undefined) baseWidget.brightness = widgetData.brightness;
               break;
             case 'spinbox':
@@ -924,10 +981,10 @@ export const configToPagesYaml = (config: LVGLConfig): string => {
       if (style.bg_color) styleObj.bg_color = formatColor(style.bg_color);
       if (style.bg_grad_color) styleObj.bg_grad_color = formatColor(style.bg_grad_color);
       if (style.bg_grad_dir) styleObj.bg_grad_dir = style.bg_grad_dir;
-      if (style.bg_opa) styleObj.bg_opa = style.bg_opa;
+      if (style.bg_opa !== undefined) styleObj.bg_opa = style.bg_opa;
       if (style.border_color) styleObj.border_color = formatColor(style.border_color);
       if (style.border_width !== undefined) styleObj.border_width = style.border_width;
-      if (style.border_opa) styleObj.border_opa = style.border_opa;
+      if (style.border_opa !== undefined) styleObj.border_opa = style.border_opa;
       if (style.radius !== undefined) styleObj.radius = style.radius;
       if (style.pad_all !== undefined) styleObj.pad_all = style.pad_all;
       if (style.pad_row !== undefined) styleObj.pad_row = style.pad_row;
@@ -956,6 +1013,11 @@ export const configToPagesYaml = (config: LVGLConfig): string => {
       : bgColor;
   }
 
+  // Add theme if present
+  if (config.theme && Object.keys(config.theme).length > 0) {
+    structure.theme = fixColorsDeep(config.theme);
+  }
+
   // Add pages
   structure.pages = config.pages.map(page => {
     const p: any = {
@@ -965,6 +1027,16 @@ export const configToPagesYaml = (config: LVGLConfig): string => {
     if (page.page_wrap !== undefined) p.page_wrap = page.page_wrap;
     if (page.layout !== undefined) p.layout = page.layout;
     if (page.skip !== undefined) p.skip = page.skip;
+    if (page.bg_color !== undefined) p.bg_color = formatColorAny(page.bg_color);
+    if (page.bg_opa !== undefined) p.bg_opa = page.bg_opa;
+    if (page.text_color !== undefined) p.text_color = formatColorAny(page.text_color);
+    if (page.pad_all !== undefined) p.pad_all = page.pad_all;
+    if (page.pad_top !== undefined) p.pad_top = page.pad_top;
+    if (page.pad_right !== undefined) p.pad_right = page.pad_right;
+    if (page.pad_bottom !== undefined) p.pad_bottom = page.pad_bottom;
+    if (page.pad_left !== undefined) p.pad_left = page.pad_left;
+    if (page.pad_row !== undefined) p.pad_row = page.pad_row;
+    if (page.pad_column !== undefined) p.pad_column = page.pad_column;
     return p;
   });
   
@@ -1106,6 +1178,130 @@ export const analyzeCompatibility = (raw: string, lvglConfig: LVGLConfig): Compa
   return issues.filter(i => { const k = i.message; if (seen.has(k)) return false; seen.add(k); return true; });
 };
 
+const extractTopLevelSection = (raw: string, sectionName: string): string => {
+  const lines = raw.split('\n');
+  const startRe = new RegExp(`^(\\s*)${sectionName}:\\s*$`);
+  let start = -1;
+  let indent = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const m = lines[i].match(startRe);
+    if (m) { start = i; indent = m[1].length; break; }
+  }
+  if (start === -1) return '';
+  let end = lines.length;
+  for (let i = start + 1; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.trim() === '' || line.trim().startsWith('#')) continue;
+    const li = line.search(/\S/);
+    if (li !== -1 && li <= indent) { end = i; break; }
+  }
+  return lines.slice(start, end).map(l => (l.startsWith(' '.repeat(indent)) ? l.slice(indent) : l)).join('\n');
+};
+
+const parseChannelPct = (val: unknown): number => {
+  if (typeof val === 'number' && Number.isFinite(val)) {
+    return val <= 1 ? Math.round(val * 255) : Math.round(Math.min(255, Math.max(0, val)));
+  }
+  if (typeof val === 'string') {
+    const s = val.trim();
+    if (s.endsWith('%')) {
+      const pct = parseFloat(s.slice(0, -1));
+      if (Number.isFinite(pct)) return Math.round((Math.min(100, Math.max(0, pct)) / 100) * 255);
+    }
+    const n = parseFloat(s);
+    if (Number.isFinite(n)) return n <= 1 ? Math.round(n * 255) : Math.round(Math.min(255, Math.max(0, n)));
+  }
+  return 0;
+};
+
+const extractTopLevelColors = (raw: string): Record<string, string> => {
+  const colors: Record<string, string> = {};
+  const block = extractTopLevelSection(raw, 'color');
+  if (!block) return colors;
+  try {
+    const parsed = yaml.load(block, { schema: ESP_HOME_SCHEMA }) as any;
+    const entries = Array.isArray(parsed?.color) ? parsed.color : (parsed?.color ? [parsed.color] : []);
+    for (const c of entries) {
+      if (!c || !c.id) continue;
+      let hex: string | undefined;
+      if (c.hex !== undefined) {
+        hex = parseHexColor(c.hex);
+      } else if (c.red !== undefined || c.green !== undefined || c.blue !== undefined ||
+                 c.red_int !== undefined || c.green_int !== undefined || c.blue_int !== undefined) {
+        const r = c.red_int !== undefined ? Number(c.red_int) : parseChannelPct(c.red);
+        const g = c.green_int !== undefined ? Number(c.green_int) : parseChannelPct(c.green);
+        const b = c.blue_int !== undefined ? Number(c.blue_int) : parseChannelPct(c.blue);
+        hex = parseHexColor({ r, g, b });
+      }
+      if (hex) colors[String(c.id)] = hex;
+    }
+  } catch { /* ignore malformed color section */ }
+  return colors;
+};
+
+const KNOWN_DISPLAY_MODELS: Record<string, { width: number; height: number }> = {
+  ILI9341: { width: 240, height: 320 },
+  ILI9342: { width: 320, height: 240 },
+  ILI9488: { width: 320, height: 480 },
+  ILI9486: { width: 320, height: 480 },
+  ST7796: { width: 320, height: 480 },
+  ST7789V: { width: 240, height: 320 },
+  GC9A01A: { width: 240, height: 240 },
+  GC9A01: { width: 240, height: 240 },
+  M5STACK: { width: 320, height: 240 },
+  S3BOX: { width: 320, height: 240 },
+  WT32_SC01: { width: 320, height: 480 },
+  TTGO_TDISPLAY_135X240: { width: 135, height: 240 },
+  TFT_2_4: { width: 240, height: 320 },
+};
+
+export const detectDisplaySizeFromYaml = (raw: string): { width: number; height: number } | undefined => {
+  const block = extractTopLevelSection(raw, 'display');
+  if (!block) return undefined;
+  try {
+    const parsed = yaml.load(block, { schema: ESP_HOME_SCHEMA }) as any;
+    const displays = Array.isArray(parsed?.display) ? parsed.display : (parsed?.display ? [parsed.display] : []);
+    for (const d of displays) {
+      if (!d || typeof d !== 'object') continue;
+      let width: number | undefined;
+      let height: number | undefined;
+
+      if (d.dimensions) {
+        if (typeof d.dimensions === 'object') {
+          if (typeof d.dimensions.width === 'number') width = d.dimensions.width;
+          if (typeof d.dimensions.height === 'number') height = d.dimensions.height;
+        } else if (typeof d.dimensions === 'string') {
+          const m = /(\d+)\s*[xX×]\s*(\d+)/.exec(d.dimensions);
+          if (m) {
+            width = parseInt(m[1], 10);
+            height = parseInt(m[2], 10);
+          }
+        }
+      }
+      if (width === undefined && typeof d.width === 'number') width = d.width;
+      if (height === undefined && typeof d.height === 'number') height = d.height;
+
+      if ((width === undefined || height === undefined) && typeof d.model === 'string') {
+        const modelUpper = d.model.toUpperCase().replace(/[^A-Z0-9_]/g, '_');
+        const hit = KNOWN_DISPLAY_MODELS[modelUpper]
+          || Object.entries(KNOWN_DISPLAY_MODELS).find(([k]) => modelUpper.includes(k))?.[1];
+        if (hit) {
+          width = width ?? hit.width;
+          height = height ?? hit.height;
+        }
+      }
+
+      if (width && height && width >= 32 && height >= 32 && width <= 4096 && height <= 4096) {
+        const rot = Number(d.rotation ?? 0);
+        const swapAxes = Boolean(d.transform?.swap_xy);
+        const shouldSwap = (rot === 90 || rot === 270) !== swapAxes;
+        return shouldSwap ? { width: height, height: width } : { width, height };
+      }
+    }
+  } catch { /* ignore */ }
+  return undefined;
+};
+
 /**
  * Attempt to parse a full ESPHome YAML file.
  * Extracts only the `lvgl:` section for visual editing; everything else is kept
@@ -1120,6 +1316,8 @@ export const parseFullESPHomeFile = (raw: string): ESPHomeImportResult => {
     return { lvglConfig, rawEsphomeYaml: raw, isFullFile: false, issues: [] };
   }
 
+  const colorMap = extractTopLevelColors(raw);
+  const detectedDisplaySize = detectDisplaySizeFromYaml(raw);
   const { lvglYaml } = extractLvglSection(raw);
 
   let lvglConfig: LVGLConfig = { pages: [{ id: 'main_page', widgets: [] }] };
@@ -1127,33 +1325,29 @@ export const parseFullESPHomeFile = (raw: string): ESPHomeImportResult => {
   if (lvglYaml) {
     try {
       // The extracted block already starts at column 0 with `lvgl:`
-      lvglConfig = yamlToConfig(lvglYaml);
+      lvglConfig = yamlToConfig(lvglYaml, colorMap);
     } catch (e) {
       console.warn('Could not parse extracted lvgl section:', e);
     }
   }
 
-  // Also try to pull font definitions from the top-level `font:` section
+  // Also pull font definitions from the top-level `font:` section
   // (they are referenced by LVGL widgets but live outside lvgl:)
   if (!lvglConfig.fonts || lvglConfig.fonts.length === 0) {
-    try {
-      // Temporarily parse just the font section via regex extraction
-      const fontMatch = raw.match(/^(\s*)font:\s*\n((?:\1  [^\n]*\n?)+)/m);
-      if (fontMatch) {
-        const indent = fontMatch[1].length;
-        const fontBlock = fontMatch[0].split('\n').map(l =>
-          l.startsWith(' '.repeat(indent)) ? l.slice(indent) : l
-        ).join('\n');
-        try {
-          const parsed = yaml.load(fontBlock, { schema: ESP_HOME_SCHEMA }) as any;
-          if (parsed?.font) lvglConfig = { ...lvglConfig, fonts: parsed.font };
-        } catch { /* pass */ }
-      }
-    } catch { /* pass */ }
+    const fontBlock = extractTopLevelSection(raw, 'font');
+    if (fontBlock) {
+      try {
+        const parsed = yaml.load(fontBlock, { schema: ESP_HOME_SCHEMA }) as any;
+        if (parsed?.font) {
+          const arr = Array.isArray(parsed.font) ? parsed.font : [parsed.font];
+          lvglConfig = { ...lvglConfig, fonts: arr };
+        }
+      } catch { /* pass */ }
+    }
   }
 
   const issues = analyzeCompatibility(raw, lvglConfig);
-  return { lvglConfig, rawEsphomeYaml: raw, isFullFile: true, issues };
+  return { lvglConfig, rawEsphomeYaml: raw, isFullFile: true, issues, detectedDisplaySize };
 };
 
 /**
@@ -1207,10 +1401,10 @@ export const reconstructFullESPHomeYaml = (rawEsphomeYaml: string, lvglConfig: L
       if (style.bg_color)      s.bg_color      = formatColor(style.bg_color);
       if (style.bg_grad_color) s.bg_grad_color = formatColor(style.bg_grad_color);
       if (style.bg_grad_dir)   s.bg_grad_dir   = style.bg_grad_dir;
-      if (style.bg_opa)        s.bg_opa        = style.bg_opa;
+      if (style.bg_opa !== undefined) s.bg_opa = style.bg_opa;
       if (style.border_color)  s.border_color  = formatColor(style.border_color);
       if (style.border_width !== undefined) s.border_width = style.border_width;
-      if (style.border_opa)    s.border_opa    = style.border_opa;
+      if (style.border_opa !== undefined) s.border_opa = style.border_opa;
       if (style.radius !== undefined) s.radius = style.radius;
       if (style.pad_all !== undefined) s.pad_all = style.pad_all;
       if (style.pad_row !== undefined) s.pad_row = style.pad_row;
@@ -1232,6 +1426,16 @@ export const reconstructFullESPHomeYaml = (rawEsphomeYaml: string, lvglConfig: L
     if (page.page_wrap !== undefined) p.page_wrap = page.page_wrap;
     if (page.layout !== undefined) p.layout = page.layout;
     if (page.skip !== undefined) p.skip = page.skip;
+    if (page.bg_color !== undefined) p.bg_color = formatColorAny(page.bg_color);
+    if (page.bg_opa !== undefined) p.bg_opa = page.bg_opa;
+    if (page.text_color !== undefined) p.text_color = formatColorAny(page.text_color);
+    if (page.pad_all !== undefined) p.pad_all = page.pad_all;
+    if (page.pad_top !== undefined) p.pad_top = page.pad_top;
+    if (page.pad_right !== undefined) p.pad_right = page.pad_right;
+    if (page.pad_bottom !== undefined) p.pad_bottom = page.pad_bottom;
+    if (page.pad_left !== undefined) p.pad_left = page.pad_left;
+    if (page.pad_row !== undefined) p.pad_row = page.pad_row;
+    if (page.pad_column !== undefined) p.pad_column = page.pad_column;
     return p;
   });
 

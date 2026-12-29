@@ -33,25 +33,17 @@ export const ValidationStatus: React.FC = () => {
   const ok = result?.ok ?? true;
   const issueCount = result?.issues.length ?? 0;
 
-  const colors = checking
-    ? { bg: '#333', fg: '#aaa', border: '#444' }
-    : ok
-      ? { bg: '#1a3a1a', fg: '#4ec94e', border: '#3a6a3a' }
-      : { bg: '#3a2a1a', fg: '#f0a500', border: '#604a1a' };
+  const btnClass = checking ? 'tb-btn' : ok ? 'tb-btn tb-btn-ok' : 'tb-btn tb-btn-warn';
 
   return (
     <>
       <button
         onClick={() => { runCheck(); setOpen(true); }}
         title="Check that the current dashboard would still export and load back correctly"
-        style={{
-          backgroundColor: colors.bg, color: colors.fg, border: `1px solid ${colors.border}`,
-          borderRadius: '4px', padding: '8px 12px', cursor: 'pointer', display: 'flex',
-          alignItems: 'center', gap: '6px', fontSize: '14px'
-        }}
+        className={btnClass}
       >
-        {checking ? null : ok ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}
-        {checking ? 'Checking…' : ok ? 'Validate: OK' : `Validate: ${issueCount} issue${issueCount !== 1 ? 's' : ''}`}
+        {checking ? null : ok ? <CheckCircle2 size={14} /> : <AlertTriangle size={14} />}
+        {checking ? 'Checking…' : ok ? 'Valid' : `${issueCount} issue${issueCount !== 1 ? 's' : ''}`}
       </button>
 
       {open && (

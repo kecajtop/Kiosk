@@ -30,8 +30,20 @@ export interface BaseWidget {
   bg_color?: Color;
   border_color?: Color;
   border_width?: number;
-  radius?: number;
+  radius?: number | string;
   opacity?: number;
+  opa?: number | string;
+  bg_opa?: number | string;
+  border_opa?: number | string;
+  text_opa?: number | string;
+  outline_color?: Color | string | number;
+  outline_width?: number;
+  outline_pad?: number;
+  shadow_width?: number;
+  shadow_color?: Color | string | number;
+  shadow_opa?: number | string;
+  shadow_ofs_x?: number;
+  shadow_ofs_y?: number;
   hidden?: boolean;
   align?: string;
   styles?: string | string[]; // ESPHome accepts a single id, a space-separated string, or a YAML list
@@ -39,16 +51,30 @@ export interface BaseWidget {
   text_align?: string;
   text_letter_space?: number;
   text_line_space?: number;
-  layout?: string;  // LVGL layout type: FLEX, GRID, etc.
+  layout?: any;  // LVGL layout type: 'FLEX', 'GRID', or { type: 'FLEX'|'GRID', ... }
   flex_flow?: string;  // For flex layout: ROW, COLUMN, etc.
   flex_align?: string;  // Flex alignment
+  flex_align_main?: string;
+  flex_align_cross?: string;
+  flex_align_track?: string;
+  flex_grow?: number;
   grid_rows?: any[];  // Grid template rows
   grid_cols?: any[];  // Grid template columns
+  grid_cell_row_pos?: number;
+  grid_cell_column_pos?: number;
+  grid_cell_row_span?: number;
+  grid_cell_column_span?: number;
+  grid_cell_x_align?: string;
+  grid_cell_y_align?: string;
+  indicator?: Record<string, any>;
+  knob?: Record<string, any>;
   pad_all?: number;
   pad_top?: number;
   pad_right?: number;
   pad_bottom?: number;
   pad_left?: number;
+  pad_row?: number;
+  pad_column?: number;
   _measuredWidth?: number;
   _measuredHeight?: number;
   _explicitWidth?: boolean;
@@ -101,6 +127,12 @@ export interface ArcWidget extends BaseWidget {
   start_angle?: number;
   end_angle?: number;
   rotation?: number;
+  arc_color?: Color | string | number;
+  arc_width?: number;
+  arc_opa?: number | string;
+  arc_rounded?: boolean;
+  adjustable?: boolean;
+  mode?: string;
 }
 
 export interface BarWidget extends BaseWidget {
@@ -133,8 +165,8 @@ export interface ObjWidget extends BaseWidget {
   pad_all?: number;
   pad_row?: number;
   pad_column?: number;
-  bg_opa?: string;
-  border_opa?: string;
+  bg_opa?: number | string;
+  border_opa?: number | string;
 }
 
 export interface ImageWidget extends BaseWidget {
@@ -238,8 +270,18 @@ export interface Page {
   id: string;
   widgets: Widget[];
   page_wrap?: boolean;  // Whether page wraps in navigation
-  layout?: string;  // Page layout type
+  layout?: any;  // Page layout type (string or { type: 'FLEX'|'GRID', ... })
   skip?: boolean;  // Whether to skip page in navigation
+  bg_color?: string | number | Color;
+  bg_opa?: string | number;
+  text_color?: string | number | Color;
+  pad_all?: number;
+  pad_top?: number;
+  pad_right?: number;
+  pad_bottom?: number;
+  pad_left?: number;
+  pad_row?: number;
+  pad_column?: number;
 }
 
 // Style definition interface
@@ -252,11 +294,11 @@ export interface StyleDefinition {
   bg_color?: Color;
   bg_grad_color?: Color;
   bg_grad_dir?: string;
-  bg_opa?: string;
+  bg_opa?: number | string;
   border_color?: Color;
   border_width?: number;
-  border_opa?: string;
-  radius?: number;
+  border_opa?: number | string;
+  radius?: number | string;
   pad_all?: number;
   pad_top?: number;
   pad_right?: number;
@@ -298,6 +340,10 @@ export interface LVGLConfig {
   fonts?: FontDefinition[];
   top_layer?: TopLayer;
   bg_color?: string | number;  // LVGL background color (hex format)
+  /** Global ESPHome lvgl: theme: per-widget default styles (for faithful preview) */
+  theme?: Record<string, Record<string, any>>;
+  /** Named colors from top-level ESPHome `color:` section (id -> #rrggbb) */
+  colors?: Record<string, string>;
 }
 
 // Widget configuration for the palette
@@ -327,4 +373,6 @@ export interface ESPHomeImportResult {
   /** Whether the input looked like a full ESPHome file (has esphome:/esp32:/etc.) */
   isFullFile: boolean;
   issues: CompatibilityIssue[];
+  /** Auto-detected display dimensions from the ESPHome `display:` section, if found */
+  detectedDisplaySize?: { width: number; height: number };
 }

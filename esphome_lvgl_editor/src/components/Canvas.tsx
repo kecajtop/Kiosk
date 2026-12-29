@@ -4,7 +4,8 @@ import { useEditorStore } from '../store/editorStore';
 import { Widget, WidgetType } from '../types/widgets';
 import { WidgetConfig } from '../types/widgets';
 import { CanvasWidget } from './CanvasWidget';
-import { parseHexColor } from '../utils/colorUtils';
+import { parseOpacity, colorWithAlpha } from '../utils/colorUtils';
+import { parseLayoutInfo } from '../utils/lvglLayout';
 
 export const Canvas: React.FC = () => {
   const { displaySize, previewScale, addWidget, getCurrentPage, selectedWidgetId, selectedWidgetPath, selectWidget, config, previewMode, snapToGrid, snapSize, editMode, addTopLayerWidget, currentPageId, setCurrentPage } = useEditorStore();
@@ -84,8 +85,20 @@ export const Canvas: React.FC = () => {
     }
   };
 
-  // Get LVGL background color from config
-  const bgColor = config.bg_color ? parseHexColor(config.bg_color) : '#000000';
+  // Get LVGL background color from current page or global config (default #ffffff matches LVGL default theme)
+  const rawScreenBg = currentPage?.bg_color !== undefined ? currentPage.bg_color : config.bg_color;
+  const screenBgAlpha = currentPage?.bg_opa !== undefined ? parseOpacity(currentPage.bg_opa) : 1;
+  const bgColor = rawScreenBg !== undefined
+    ? colorWithAlpha(rawScreenBg, screenBgAlpha, config.colors)
+    : '#ffffff';
+
+  const pageLayout = parseLayoutInfo(currentPage);
+  const pagePadTop = currentPage?.pad_top ?? currentPage?.pad_all ?? 0;
+  const pagePadRight = currentPage?.pad_right ?? currentPage?.pad_all ?? 0;
+  const pagePadBottom = currentPage?.pad_bottom ?? currentPage?.pad_all ?? 0;
+  const pagePadLeft = currentPage?.pad_left ?? currentPage?.pad_all ?? 0;
+  const pageInnerW = Math.max(0, displaySize.width - pagePadLeft - pagePadRight);
+  const pageInnerH = Math.max(0, displaySize.height - pagePadTop - pagePadBottom);
   const navButtonStyle: React.CSSProperties = {
     position: 'absolute',
     top: '50%',
@@ -113,43 +126,63 @@ export const Canvas: React.FC = () => {
     <div
       style={{
         flex: 1,
+        minWidth: 0,
+        minHeight: 0,
         display: 'flex',
-        justifyContent: 'center',
-        alignItems: 'center',
+        flexDirection: 'column',
         backgroundColor: previewMode ? '#000' : '#252526',
-        padding: previewMode ? '0' : '20px',
-        overflow: 'auto',
+        overflow: 'hidden',
         position: 'relative'
       }}
     >
-      {/* Display size indicator - positioned outside the canvas */}
+      {/* Display size bar - non-overlapping header strip above the scrollable canvas */}
       {!previewMode && (
         <div style={{
-          position: 'absolute',
-          top: '10px',
-          left: '50%',
-          transform: 'translateX(-50%)',
+          flexShrink: 0,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          gap: '10px',
+          padding: '5px 12px',
+          backgroundColor: '#202022',
+          borderBottom: '1px solid #333',
           fontSize: '12px',
-          color: '#fff',
-          backgroundColor: '#1e1e1e',
-          padding: '4px 12px',
-          borderRadius: '4px',
-          border: '1px solid #444',
-          zIndex: 1000,
-          fontWeight: 500
+          color: '#ccc'
         }}>
-          {displaySize.width} × {displaySize.height} px
+          <span style={{ fontWeight: 600, color: '#fff', fontVariantNumeric: 'tabular-nums' }}>
+            {displaySize.width} × {displaySize.height} px
+          </span>
+          <span style={{ color: '#666' }}>•</span>
+          <span>{previewScale}%</span>
+          {editMode === 'top_layer' && (
+            <>
+              <span style={{ color: '#666' }}>•</span>
+              <span style={{ color: '#61dafb', fontWeight: 500 }}>Top Layer</span>
+            </>
+          )}
         </div>
       )}
-      
+
+      {/* Scrollable viewport: using margin: auto instead of flex center prevents clipping top/left on large/zoomed canvases */}
       <div
         style={{
-          width: displaySize.width * scaleFactor,
-          height: displaySize.height * scaleFactor,
-          position: 'relative',
-          flexShrink: 0
+          flex: 1,
+          minWidth: 0,
+          minHeight: 0,
+          display: 'flex',
+          overflow: 'auto',
+          padding: previewMode ? '0' : '24px'
         }}
       >
+        <div
+          style={{
+            width: displaySize.width * scaleFactor,
+            height: displaySize.height * scaleFactor,
+            position: 'relative',
+            flexShrink: 0,
+            margin: 'auto'
+          }}
+        >
         <div
           id="canvas"
           ref={drop}
@@ -195,16 +228,48 @@ export const Canvas: React.FC = () => {
         )}
         
         {/* Render page widgets when in pages mode */}
-        {editMode === 'pages' && currentPage?.widgets.map((widget, index) => (
-          <CanvasWidget
-            key={widget.id}
-            widget={widget}
-            widgetPath={`${index}`}
-            isSelected={!previewMode && selectedWidgetPath === `${index}`}
-          />
-        ))}
+        {editMode === 'pages' && currentPage && (
+          <div
+            onClick={handleCanvasClick}
+            style={{
+              position: 'absolute',
+              inset: 0,
+              paddingTop: `${pagePadTop}px`,
+              paddingRight: `${pagePadRight}px`,
+              paddingBottom: `${pagePadBottom}px`,
+              paddingLeft: `${pagePadLeft}px`,
+              boxSizing: 'border-box',
+              display: pageLayout.mode === 'grid' ? 'grid' : (pageLayout.mode === 'flex' ? 'flex' : 'block'),
+              flexDirection: pageLayout.flexDirection,
+              flexWrap: pageLayout.flexWrap,
+              justifyContent: pageLayout.justifyContent,
+              alignItems: pageLayout.alignItems,
+              alignContent: pageLayout.alignContent,
+              gridTemplateColumns: pageLayout.gridTemplateColumns,
+              gridTemplateRows: pageLayout.gridTemplateRows,
+              rowGap: pageLayout.mode ? `${pageLayout.rowGap}px` : undefined,
+              columnGap: pageLayout.mode ? `${pageLayout.columnGap}px` : undefined,
+            }}
+          >
+            {currentPage.widgets.map((widget, index) => (
+              <CanvasWidget
+                key={widget.id}
+                widget={widget}
+                widgetPath={`${index}`}
+                inLayoutMode={pageLayout.mode}
+                parentBounds={{
+                  width: pageInnerW,
+                  height: pageInnerH,
+                  offsetX: pagePadLeft,
+                  offsetY: pagePadTop,
+                }}
+                isSelected={!previewMode && selectedWidgetPath === `${index}`}
+              />
+            ))}
+          </div>
+        )}
         
-        {/* Top layer widgets - always rendered but only editable in top_layer mode */}
+        {/* Top layer widgets - always rendered above page content, unaffected by page layout */}
         {topLayerWidgets.map((widget) => (
           <CanvasWidget
             key={widget.id}
@@ -318,6 +383,7 @@ export const Canvas: React.FC = () => {
             <rect width="100%" height="100%" fill="url(#grid)" />
           </svg>
         )}
+        </div>
         </div>
       </div>
     </div>

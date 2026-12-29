@@ -16,7 +16,8 @@ export const WidgetIdList: React.FC = () => {
   return (
     <div
       style={{
-        width: '250px',
+        width: '210px',
+        flexShrink: 0,
         backgroundColor: '#1e1e1e',
         borderLeft: '1px solid #333',
         display: 'flex',

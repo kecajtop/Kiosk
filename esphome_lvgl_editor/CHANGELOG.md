@@ -1,3 +1,30 @@
+## 1.8.0
+Gruntowna poprawa wierności podglądu/emulacji względem rzeczywistego urządzenia ESPHome — zarówno na płótnie edycji (CSS), jak i w „Prawdziwym LVGL” (WASM):
+
+- **Naprawa: `bg_opa: TRANSP` / `0%` / `0` na kontenerach `obj` ukrywało wszystkie dzieci!** Wcześniej `bg_opa` było stosowane jako CSS `opacity` na całym kontenerze zamiast na kanale alfa tła (`rgba`), przez co przezroczyste kontenery znikały razem ze swoją zawartością, a numeryczne `bg_opa: 0` i `bg_color: 0x000000` były gubione w parserze YAML.
+- **Koniec ze sztywnym przeliczaniem procentów na `320×240` + autodetekcja rozdzielczości ekranu:**
+  - Parser YAML (`yamlConverter.ts`) zachowuje teraz wymiary procentowe (`"100%"`, `"50%"`) bez zamieniania ich na `320`/`240`, dzięki czemu podgląd CSS i WASM przeliczają je względem rzeczywistego kontenera i rozdzielczości ekranu (naprawia też procentowe wymiary widgetu `meter` w WASM).
+  - Otwarcie/import pełnego pliku ESPHome automatycznie odczytuje rozdzielczość z sekcji `display:` (`dimensions`, `width`/`height`, `rotation: 90/270`, `swap_xy`, popularne modele ekranów).
+- **Pełniejsza obsługa prawdziwego schematu ESPHome LVGL:**
+  - Obsługa globalnego `lvgl: theme:` (domyślne style per typ widgetu), nazwanych kolorów (`white`, `black`, `red`, `#fff` i top-level sekcji `color:`), właściwości stron (`page.bg_color`, `bg_opa`, `pad_*`, `layout`), `radius: CIRCLE` (32767), cieni (`shadow_*`), obrysów (`outline_*`) oraz `text_opa` / `border_opa` / `opa`.
+  - Obsługa układu **`GRID`** (`layout: { type: GRID, grid_columns, grid_rows }` z `FR(n)`/`CONTENT`, `grid_cell_*`, `flex_grow`) na stronach, kontenerach `obj` i przyciskach — zarówno w CSS, jak i przeliczanego na piksele dla silnika WASM.
+  - Wierniejsze widgety: `label` (tło, obramowanie, wieloliniowy tekst `\n`), `button` (renderowanie wszystkich dzieci, w tym ikon + etykiet i ich własnych czcionek/kolorów), `arc` (własne `arc_color`/`arc_width`/`indicator`/`knob`/`adjustable` i brak narzuconej fałszywej liczby na środku), `bar`/`slider`/`switch` (kolory `indicator`/`knob`), `meter` (brak narzuconego białego kółka przy przezroczystym/ciemnym tle, renderowanie `tick_style`), `buttonmatrix` (style z `items`).
+- **Ulepszony „Prawdziwy LVGL” (WASM):** uwzględnia teraz `top_layer`, pomija ukryte widgety (`hidden: true`), respektuje `page.bg_color`, `theme:`, wbudowane czcionki (`montserrat_24` itd.), wymiary procentowe oraz układy `FLEX`/`GRID`, a jeśli na stronie są typy nieobsługiwane przez WASM, informuje o nich w czytelnym pasku.
+
+## 1.7.1
+Gruntowna poprawa układu interfejsu edytora oraz renderowania podglądu widgetów na płótnie (Canvas), żeby grafika przestała się rozjeżdżać w oknie Home Assistant (Ingress) i na mniejszych ekranach.
+
+- **Naprawa układu całego okna i paska narzędzi:**
+  - `Toolbar` nie rozpycha już okna na ponad 2000 px szerokości — przyciski mają jednolity kompaktowy styl (`.tb-btn`), poprawnie się zawijają (`flexWrap: wrap`), a `html, body, #root` blokują przypadkowe przewijanie całej strony.
+  - `DebugConsole` nie jest już przyklejona na stałe (`position: fixed; height: 250px`) nad dolną częścią płótna i paneli — stała się zwykłym elementem flex, domyślnie zwiniętym do 30 px paska na dole.
+  - Wszystkie panele boczne (`PageTree`, `WidgetPalette`, `PropertiesPanel`, `WidgetIdList`, `StylesPanel`) mają teraz `flexShrink: 0` i zoptymalizowane szerokości; panel `IDs` (dublujący `PageTree`) jest domyślnie schowany i przełączany przyciskiem w pasku narzędzi, podobnie jak paleta `Widgets`. W trybie `Split` podgląd i edytor YAML dzielą ekran równo (`flex: 1; minWidth: 0`).
+  - Pasek rozdzielczości w `Canvas` i `RealLvglPreview` został przeniesiony nad obszar płótna (nie nachodzi już na podgląd), a centrowanie z `margin: auto` zamiast `justifyContent: center` nie ucina górnej i lewej krawędzi przy dużych ekranach i powiększeniu (zoom > 100%).
+- **Naprawa renderowania i pozycjonowania widgetów na płótnie (`CanvasWidget.tsx`):**
+  - Wewnętrzne kontenery widgetów wypełniają teraz 100% swojej ramki (`width: 100%; height: 100%`), a niezwymiarowane widgety (`switch`, `slider`, `bar`, `arc`, `meter`, `dropdown`, `roller` itd.) dostają swoje rzeczywiste domyślne rozmiary LVGL zamiast zapadać się do 20×20 px.
+  - Poprawiono przeliczanie wymiarów procentowych (`"100%"`, `"50%"`) względem kontenera rodzica oraz pomiar rzeczywistego rozmiaru DOM (`useLayoutEffect`) dla wyrównań (`align: CENTER`, `RIGHT`, `BOTTOM`), w tym przy przeciąganiu i zmianie rozmiaru.
+  - Dodano obsługę układu `FLEX` dla kontenerów `obj` (`layout: FLEX` / `flex_flow`), dzięki czemu dzieci układają się w wierszu/kolumnie zamiast nakładać się w punkcie `(0, 0)`.
+  - Naprawiono rysowanie widgetów: `arc` (nowy render SVG z kątami `start_angle`/`end_angle`/`rotation` i zakresem `min_value`–`max_value`), `meter` (poprawna orientacja `0°` = godzina 3, obsługa `radial_offset`/`length` i pełnych łuków 360°), `slider`/`bar` (skala `min_value`–`max_value` i brak wystawania paska), `switch` (okrągła gałka `aspectRatio: 1/1`), `button` (respektowanie kolorów ze stylów), `dropdown`/`roller` (obsługa opcji rozdzielonych znakami nowej linii zamiast błędu).
+
 ## 1.7.0
 Kolejny przegląd wszystkich widgetów (po 1.6.3/1.6.4), tym razem wywołany prawdziwymi
 przykładami z configów ESPHome (manometr pogodowy z dwoma kolorowymi `arc`, zegar

@@ -24,6 +24,8 @@ import android.webkit.JavascriptInterface;
 import android.webkit.SslErrorHandler;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -89,6 +91,7 @@ public class MainActivity extends Activity {
     String base;                // http(s)://host:port/
     volatile boolean volKeys = true;
     int volAcc = 0, authTries = 0;
+    long lastBackMs = 0;
     ValueCallback<Uri[]> fileCb;
     final Runnable volSend = new Runnable() { public void run() { sendVolume(); } };
 
@@ -279,9 +282,22 @@ public class MainActivity extends Activity {
     @Override
     public void onBackPressed() {
         if (fsCustomView != null) { fsCallback.onCustomViewHidden(); return; }   // najpierw wyjdź z pełnego ekranu
-        if (isWebVisible() && web.canGoBack()) web.goBack();
-        else if (!isWebVisible() && current() != null) openKiosk(current());
-        else super.onBackPressed();
+        if (isWebVisible()) {
+            if (web.canGoBack()) {
+                web.goBack();
+                return;
+            }
+            long now = System.currentTimeMillis();
+            if (now - lastBackMs < 2000L) {
+                super.onBackPressed();
+            } else {
+                lastBackMs = now;
+                toast("Naciśnij Wstecz ponownie, aby zamknąć aplikację");
+            }
+            return;
+        }
+        if (current() != null) { openKiosk(current(), false); return; }
+        super.onBackPressed();
     }
 
     // ------------------------------------------------------------------ pełny ekran (HTML5 fullscreen z panelu)
@@ -386,6 +402,11 @@ public class MainActivity extends Activity {
     // ------------------------------------------------------------------ panel w WebView
 
     void openKiosk(JSONObject k) {
+        openKiosk(k, true);
+    }
+
+    void openKiosk(JSONObject k, boolean forceReload) {
+        String prevBase = base;
         kiosk = k;
         base = k.optString("url");
         authTries = 0;
@@ -396,7 +417,8 @@ public class MainActivity extends Activity {
             s.setJavaScriptEnabled(true);
             s.setDomStorageEnabled(true);
             s.setMediaPlaybackRequiresUserGesture(false);
-            s.setUserAgentString(s.getUserAgentString() + " KioskApp/1.5");
+            s.setSupportMultipleWindows(false);
+            s.setUserAgentString(s.getUserAgentString() + " KioskApp/1.7");
             // Zoom (pinch) ekranu kiosku/podglądu: domyślnie WebView ma to wyłączone,
             // trzeba włączyć wprost; kontrolki na ekranie zbędne (gest wystarcza).
             s.setSupportZoom(true);
@@ -499,13 +521,30 @@ public class MainActivity extends Activity {
 
                 @Override
                 public boolean shouldOverrideUrlLoading(WebView v, String url) {
-                    if (url.startsWith(base)) return false;
+                    if (url == null) return false;
+                    if (base != null && url.startsWith(base)) return false;
+                    try {
+                        String bHost = base == null ? null : Uri.parse(base).getHost();
+                        String uHost = Uri.parse(url).getHost();
+                        if (bHost != null && uHost != null && bHost.equalsIgnoreCase(uHost)) return false;
+                    } catch (Exception ignored) { }
                     try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); } catch (Exception ignored) { }
                     return true;
                 }
 
                 @Override
+                public void onReceivedError(WebView v, WebResourceRequest req, WebResourceError err) {
+                    if (req == null || !req.isForMainFrame()) return;
+                    CharSequence desc = err == null ? "błąd połączenia" : err.getDescription();
+                    showError("Nie mogę połączyć się z kioskiem " + kiosk.optString("name", base) + ".\n\n" + desc
+                            + "\n\nSprawdź, czy kiosk jest włączony i czy telefon jest w tej samej sieci Wi-Fi.");
+                }
+
+                @Override
+                @SuppressWarnings("deprecation")
                 public void onReceivedError(WebView v, int code, String desc, String url) {
+                    if (android.os.Build.VERSION.SDK_INT >= 23) return;
+                    if (url != null && base != null && !url.equals(base) && !url.startsWith(base + "#")) return;
                     showError("Nie mogę połączyć się z kioskiem " + kiosk.optString("name", base) + ".\n\n" + desc
                             + "\n\nSprawdź, czy kiosk jest włączony i czy telefon jest w tej samej sieci Wi-Fi.");
                 }
@@ -522,7 +561,11 @@ public class MainActivity extends Activity {
         }
         if (webRoot.getParent() == null) setContentView(webRoot);
         startPlayer();
-        web.loadUrl(base + "#/" + prefs.getString("start", "start"));   // widok startowy (domyślnie Pilot: radio i głośność)
+        boolean sameLoaded = !forceReload && prevBase != null && prevBase.equals(base)
+                && web.getUrl() != null && web.getUrl().startsWith(base);
+        if (!sameLoaded) {
+            web.loadUrl(base + "#/" + prefs.getString("start", "start"));   // widok startowy (domyślnie Pilot: radio i głośność)
+        }
     }
 
     /** Odtwarzacz w powiadomieniu (MediaService): okładka, ⏮ ⏯ ⏭, głośność kiosku z przycisków telefonu w tle. */
@@ -727,53 +770,87 @@ public class MainActivity extends Activity {
     EditText addr, user, token;
     TextView status;
     LinearLayout found;
+    Button goBtn;
 
     void showSetup(String err) {
         LinearLayout box = column();
+        final JSONObject cur = current();
+
+        if (cur != null) {
+            Button back = button("← Wróć do kiosku (" + cur.optString("name", "Kiosk") + ")", true);
+            back.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { openKiosk(cur, false); } });
+            box.addView(back);
+        }
+
         box.addView(title("Kiosk"));
         box.addView(text("Panel kiosku kecaj na telefonie. Przyciski głośności telefonu sterują głośnością kiosku.", MUTED, 14));
 
         JSONArray a = saved();
         if (a.length() > 0) {
-            box.addView(label("Zapisane kioski"));
+            LinearLayout sec = card();
+            sec.addView(cardLabel("Zapisane kioski"));
+            String curUrl = cur == null ? "" : cur.optString("url");
             for (int i = 0; i < a.length(); i++) {
                 final JSONObject k = a.optJSONObject(i);
                 if (k == null) continue;
-                Button b = button(k.optString("name", "Kiosk") + "\n" + k.optString("url"), false);
-                b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { save(k); openKiosk(k); } });
+                boolean isCur = curUrl.equals(k.optString("url"));
+                Button b = button((isCur ? "✓ " : "") + k.optString("name", "Kiosk") + "\n" + k.optString("url"), isCur);
+                b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { save(k); openKiosk(k, true); } });
                 b.setOnLongClickListener(new View.OnLongClickListener() { public boolean onLongClick(View v) {
                     new AlertDialog.Builder(MainActivity.this).setMessage("Usunąć z listy: " + k.optString("name") + "?")
                             .setPositiveButton("Usuń", new android.content.DialogInterface.OnClickListener() { public void onClick(android.content.DialogInterface d, int w) { forget(k.optString("url")); showSetup(null); } })
                             .setNegativeButton("Anuluj", null).show();
                     return true;
                 } });
-                box.addView(b);
+                sec.addView(b);
             }
-            box.addView(text("Przytrzymaj, aby usunąć z listy.", MUTED, 12));
+            sec.addView(text("Przytrzymaj kiosk, aby usunąć go z listy.", MUTED, 12));
+            box.addView(sec);
         }
 
-        box.addView(label("Nowy kiosk"));
-        Button scan = button("Szukaj kiosków w sieci Wi-Fi", false);
+        LinearLayout connSec = card();
+        connSec.addView(cardLabel("Połączenie z kioskiem"));
+        Button scan = button("🔍 Szukaj kiosków w sieci Wi-Fi", false);
         found = new LinearLayout(this);
         found.setOrientation(LinearLayout.VERTICAL);
         scan.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { scan(); } });
-        box.addView(scan);
-        box.addView(found);
+        connSec.addView(scan);
+        connSec.addView(found);
 
         addr = field("Adres, np. 192.168.0.214 albo https://192.168.0.214:8443", InputType.TYPE_TEXT_VARIATION_URI);
         user = field("Użytkownik (konto domownika; puste = administrator)", InputType.TYPE_CLASS_TEXT);
         token = field("Token lub hasło", InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        JSONObject cur = current();
         if (cur != null) {
             addr.setText(cur.optString("url"));
             user.setText(cur.optString("user").equals("kiosk") ? "" : cur.optString("user"));
             token.setText(cur.optString("token"));
         }
-        box.addView(addr);
-        box.addView(user);
-        box.addView(token);
-        box.addView(text("Token administratora: na kiosku sudo kiosk-mode api-token (albo panel → System → Konta).", MUTED, 12));
+        connSec.addView(addr);
+        connSec.addView(user);
+        connSec.addView(token);
+        final CheckBox showTok = new CheckBox(this);
+        showTok.setText("Pokaż token");
+        showTok.setTextColor(MUTED);
+        showTok.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+            public void onCheckedChanged(android.widget.CompoundButton cb, boolean on) {
+                int pos = token.getSelectionEnd();
+                token.setInputType(InputType.TYPE_CLASS_TEXT | (on ? InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD : InputType.TYPE_TEXT_VARIATION_PASSWORD));
+                token.setTypeface(Typeface.MONOSPACE);
+                if (pos >= 0) token.setSelection(Math.min(pos, token.getText().length()));
+            }
+        });
+        connSec.addView(showTok);
+        connSec.addView(text("Token administratora: na kiosku sudo kiosk-mode api-token (albo panel → System → Konta).", MUTED, 12));
 
+        goBtn = button("Połącz", true);
+        goBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { connect(); } });
+        connSec.addView(goBtn);
+        status = text(err == null ? "" : err, err == null ? MUTED : BAD, 14);
+        connSec.addView(status);
+        box.addView(connSec);
+
+        LinearLayout optSec = card();
+        optSec.addView(cardLabel("Sterowanie i widok startowy"));
         final CheckBox vk = new CheckBox(this);
         vk.setText("Przyciski głośności telefonu sterują kioskiem");
         vk.setTextColor(TEXT);
@@ -783,7 +860,7 @@ public class MainActivity extends Activity {
             prefs.edit().putBoolean("volkeys", on).apply();
             if (prefs.getBoolean("player", true) && current() != null) MediaService.start(MainActivity.this);
         } });
-        box.addView(vk);
+        optSec.addView(vk);
 
         final CheckBox pl = new CheckBox(this);
         pl.setText("Odtwarzacz w powiadomieniu i na ekranie blokady (okładka, ⏮ ⏯ ⏭, głośność kiosku w tle)");
@@ -794,9 +871,9 @@ public class MainActivity extends Activity {
                 prefs.edit().putBoolean("player", on).apply();
                 if (on) { if (current() != null) startPlayer(); } else MediaService.stop(MainActivity.this);
             } });
-        box.addView(pl);
+        optSec.addView(pl);
 
-        box.addView(label("Widok po otwarciu"));
+        optSec.addView(label("Widok po otwarciu"));
         final String[][] views = {{"start", "Pilot — radio, głośność, ekran"}, {"kamery", "Kamery"}, {"radio", "Radio i muzyka (wyszukiwarka stacji)"}, {"ustawienia", "Ustawienia"}};
         android.widget.RadioGroup rg = new android.widget.RadioGroup(this);
         String curStart = prefs.getString("start", "start");
@@ -816,26 +893,23 @@ public class MainActivity extends Activity {
                 if (i >= 0 && i < views.length) prefs.edit().putString("start", views[i][0]).apply();
             }
         });
-        box.addView(rg);
+        optSec.addView(rg);
+        box.addView(optSec);
 
-        Button go = button("Połącz", true);
-        go.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { connect(); } });
-        box.addView(go);
-        status = text(err == null ? "" : err, err == null ? MUTED : BAD, 14);
-        box.addView(status);
-
-        box.addView(label("Aplikacja"));
-        box.addView(text("Kiosk " + myVersionName() + " — aktualizacje z github.com/kecajtop/Kiosk (sprawdzane raz dziennie).", MUTED, 13));
+        LinearLayout appSec = card();
+        appSec.addView(cardLabel("Aplikacja"));
+        appSec.addView(text("Kiosk " + myVersionName() + " — aktualizacje z github.com/kecajtop/Kiosk (sprawdzane raz dziennie).", MUTED, 13));
         final CheckBox au = new CheckBox(this);
         au.setText("Aktualizuj aplikację automatycznie");
         au.setTextColor(TEXT);
         au.setChecked(prefs.getBoolean("autoupd", true));
         au.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
             public void onCheckedChanged(android.widget.CompoundButton cb, boolean on) { prefs.edit().putBoolean("autoupd", on).apply(); } });
-        box.addView(au);
+        appSec.addView(au);
         Button upd = button("Sprawdź aktualizację aplikacji", false);
         upd.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { checkUpdate(true); } });
-        box.addView(upd);
+        appSec.addView(upd);
+        box.addView(appSec);
         setContentView(scroll(box));
     }
 
@@ -849,6 +923,7 @@ public class MainActivity extends Activity {
             k.put("user", u.isEmpty() ? "kiosk" : u);
             k.put("token", token.getText().toString().trim());
         } catch (Exception ignored) { }
+        if (goBtn != null) { goBtn.setEnabled(false); goBtn.setText("Łączę…"); }
         status.setTextColor(MUTED);
         status.setText("Łączę z " + url + " …");
         io.execute(new Runnable() { public void run() {
@@ -869,10 +944,12 @@ public class MainActivity extends Activity {
             }
             final String fe = err;
             ui.post(new Runnable() { public void run() {
+                if (isFinishing() || isDestroyed()) return;
+                if (goBtn != null) { goBtn.setEnabled(true); goBtn.setText("Połącz"); }
                 if (fe == null) {
                     save(k);
                     toast("Połączono: " + k.optString("name"));
-                    openKiosk(k);
+                    openKiosk(k, true);
                 } else if (fe.equals("SSL")) {
                     tlsFirstUse(k);
                 } else {
@@ -1036,11 +1113,30 @@ public class MainActivity extends Activity {
         return v;
     }
 
+    LinearLayout card() {
+        LinearLayout l = new LinearLayout(this);
+        l.setOrientation(LinearLayout.VERTICAL);
+        l.setPadding(dp(14), dp(12), dp(14), dp(14));
+        l.setBackground(box(CARD, LINE));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(14);
+        l.setLayoutParams(lp);
+        return l;
+    }
+
+    TextView cardLabel(String t) {
+        TextView v = text(t.toUpperCase(), AMBER, 12);
+        v.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        v.setLetterSpacing(0.12f);
+        v.setPadding(0, dp(2), 0, dp(6));
+        return v;
+    }
+
     GradientDrawable box(int fill, int stroke) {
         GradientDrawable g = new GradientDrawable();
         g.setColor(fill);
         g.setStroke(dp(1), stroke);
-        g.setCornerRadius(dp(4));
+        g.setCornerRadius(dp(8));
         return g;
     }
 

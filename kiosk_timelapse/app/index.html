@@ -1,188 +1,579 @@
 <!doctype html>
 <html lang="pl"><head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Timelapse RTSP</title>
 <style>
-:root{--bg:#0A0C08;--card:#0F120D;--field:#080A06;--line:#2C3127;--ink:#D9DCCB;--muted:#8E937F;--amber:#F5B400;--amberbg:#231E0C;--amberline:#7A5E12;--bad:#EF5B50;--badbg:#2E1714;--badline:#74302A;--ok:#86CF6A;--mono:ui-monospace,Menlo,Consolas,"DejaVu Sans Mono",monospace}
-/* overscroll-behavior: contain - wyłącza natywny gest "przeciągnij, żeby odświeżyć" na
-   telefonie. Bez tego przewinięcie do samego początku strony i pociągnięcie w dół (np. przy
-   próbie dotarcia do formularza edycji na górze listy) powoduje PRAWDZIWE przeładowanie
-   całej strony przez przeglądarkę - co kasuje wszystko, co ktoś akurat edytował, mimo że
-   nasz własny JS (odświeżanie co 5 s) wtedy w ogóle nic nie robi. To zupełnie inny
-   mechanizm niż nasza ochrona edycji w JS (editingIds) i bez tej reguły CSS żadna poprawka
-   w JS nie mogła tego naprawić. */
-html,body{overscroll-behavior:contain}
-*{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 var(--mono);padding:16px;max-width:900px;margin:0 auto}
-h1{font-size:18px;margin:8px 0 16px} h2{font-size:14px;color:var(--amber);margin:0 0 10px}
+:root{
+  --bg:#0A0C08;--card:#0F120D;--field:#080A06;--line:#2C3127;--ink:#D9DCCB;--muted:#8E937F;
+  --amber:#F5B400;--amberbg:#231E0C;--amberline:#7A5E12;--blue:#5EC8D8;
+  --bad:#EF5B50;--badbg:#2E1714;--badline:#74302A;--ok:#86CF6A;--okbg:#162413;
+  --mono:ui-monospace,Menlo,Consolas,"DejaVu Sans Mono",monospace;
+}
+/* overscroll-behavior: contain - wyłącza natywny gest "przeciągnij, żeby odświeżyć" na telefonie */
+html,body{overscroll-behavior:contain;-webkit-text-size-adjust:100%}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 var(--mono);overflow-x:hidden;overflow-wrap:anywhere}
+main{max-width:980px;margin:0 auto;padding:16px 16px 76px}
+@media(max-width:600px){main{padding:12px 12px 72px}}
+
+header{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+h1{font-size:19px;margin:0;letter-spacing:.04em}
+h1 small{display:block;font-size:12.5px;font-weight:400;color:var(--muted);margin-top:2px}
+h2{font-size:13px;color:var(--amber);margin:0 0 10px;letter-spacing:.12em;text-transform:uppercase}
+
 .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:14px}
-.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
-input,select{background:var(--field);border:1px solid var(--line);color:var(--ink);border-radius:6px;padding:7px 9px;font:inherit}
-input[type=number]{width:90px}
-button{background:var(--amberbg);border:1px solid var(--amberline);color:var(--amber);border-radius:6px;padding:7px 12px;font:inherit;cursor:pointer}
+.alert{border-color:var(--badline);background:var(--badbg);color:#FFB4AC;font-size:13px}
+
+details.card{padding:0}
+details.card>summary{
+  list-style:none;cursor:pointer;padding:13px 14px;font-size:13px;font-weight:600;
+  letter-spacing:.1em;text-transform:uppercase;color:var(--amber);
+  display:flex;justify-content:space-between;align-items:center;gap:10px;min-height:48px;user-select:none;
+}
+details.card>summary::-webkit-details-marker{display:none}
+details.card>summary .sum-meta{font-size:12px;font-weight:400;letter-spacing:0;text-transform:none;color:var(--muted);margin-left:auto}
+details.card>summary::after{content:'▾';font-size:16px;color:var(--amber);transition:transform .15s;flex-shrink:0}
+details.card[open]>summary::after{transform:rotate(180deg)}
+details.card[open]>summary{border-bottom:1px solid var(--line)}
+details.card>.dbody{padding:14px}
+
+.fgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(175px,100%),1fr));gap:10px;align-items:end}
+.fgrid .wide{grid-column:1/-1}
+.field{display:flex;flex-direction:column;gap:4px;min-width:0}
+.field label{color:var(--muted);font-size:12px}
+.inline-pair{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.checkline{display:inline-flex;align-items:center;gap:8px;min-height:40px;color:var(--ink);font-size:13px;cursor:pointer}
+.checkline input{width:18px;height:18px;margin:0;accent-color:var(--amber)}
+
+input,select{
+  width:100%;min-width:0;min-height:40px;background:var(--field);border:1px solid var(--line);
+  color:var(--ink);border-radius:6px;padding:7px 10px;font:inherit;
+}
+input:focus,select:focus,button:focus-visible,a.btn:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+button,a.btn{
+  min-height:40px;padding:7px 13px;border-radius:6px;border:1px solid var(--line);
+  background:#141811;color:var(--ink);font:600 13px var(--mono);cursor:pointer;
+  text-decoration:none;display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  white-space:nowrap;touch-action:manipulation;
+}
+button.primary,a.btn.primary{background:var(--amberbg);border-color:var(--amberline);color:var(--amber)}
 button.danger{background:var(--badbg);border-color:var(--badline);color:var(--bad)}
-button:hover{filter:brightness(1.15)}
-button:disabled{opacity:.5;cursor:default;filter:none}
-.hint{color:var(--muted);font-size:12.5px}
-.dash{border-top:1px solid var(--line);padding:10px 0;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
-.dash:first-child{border-top:none}
-.tag{font-size:12px;padding:2px 8px;border-radius:99px;border:1px solid var(--line)}
-.tag.ok{color:var(--ok);border-color:var(--ok)}
-.tag.err{color:var(--bad);border-color:var(--bad)}
+button.active{background:var(--amberbg);border-color:var(--amber);color:var(--amber)}
+button:hover:not(:disabled),a.btn:hover{filter:brightness(1.16)}
+button:disabled{opacity:.5;cursor:wait;filter:none}
+
+.hint{color:var(--muted);font-size:12.5px;margin:8px 0 0}
+.hint a{color:var(--blue)}
+
+.tl-item{border-top:1px solid var(--line);padding:14px 0}
+.tl-item:first-child{border-top:none;padding-top:2px}
+.tl-item:last-child{padding-bottom:2px}
+.tl-head{display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap}
+.thumb-wrap{position:relative;width:136px;height:78px;flex-shrink:0;cursor:pointer;border-radius:8px;overflow:hidden;border:1px solid var(--line);background:var(--field)}
+.thumb-wrap img{width:100%;height:100%;object-fit:cover;display:block}
+.thumb-wrap .nothumb{width:100%;height:100%;display:none;align-items:center;justify-content:center;text-align:center;font-size:11px;color:var(--muted);padding:4px}
+.thumb-wrap .zoom-badge{position:absolute;right:4px;bottom:4px;background:rgba(10,12,8,.78);color:var(--ink);font-size:11px;padding:1px 5px;border-radius:4px;border:1px solid var(--line)}
+.tl-info{flex:1;min-width:200px}
+.tl-title{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:3px}
+.tl-title b{font-size:15.5px;color:var(--amber)}
+.tag{font-size:11.5px;padding:2px 8px;border-radius:99px;border:1px solid var(--line);font-weight:600}
+.tag.ok{color:var(--ok);border-color:var(--ok);background:var(--okbg)}
+.tag.err{color:var(--bad);border-color:var(--bad);background:var(--badbg)}
 .tag.paused{color:var(--muted);border-color:var(--muted)}
-pre{background:var(--field);border:1px solid var(--line);border-radius:6px;padding:8px;max-height:200px;overflow:auto;font-size:12px;white-space:pre-wrap}
-label{color:var(--muted);font-size:12.5px;display:block;margin-bottom:3px}
-.field{display:flex;flex-direction:column;gap:3px}
-.vids{background:var(--field);border:1px solid var(--line);border-radius:6px;padding:8px;font-size:12.5px}
-.vids .vrow{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 0;border-top:1px solid var(--line)}
-.vids .vrow:first-child{border-top:none}
-.vids a{color:var(--amber)}
+.tl-acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+@media(max-width:600px){
+  .thumb-wrap{width:100%;height:170px}
+  .tl-acts button{flex:1 1 calc(50% - 6px)}
+}
+
+.editbox{margin-top:12px;padding:12px;background:var(--field);border:1px solid var(--line);border-radius:8px}
+pre.logbox{background:var(--field);border:1px solid var(--line);border-radius:8px;padding:10px;max-height:240px;overflow:auto;font-size:12px;white-space:pre-wrap;margin:10px 0 0}
+
+.vids{margin-top:10px;background:var(--field);border:1px solid var(--line);border-radius:8px;padding:10px}
+.vids-bar{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding-bottom:10px;margin-bottom:6px;border-bottom:1px solid var(--line)}
+.vrow{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--line);flex-wrap:wrap}
+.vrow:first-child{border-top:none;padding-top:2px}
+.vmeta{flex:1;min-width:180px;cursor:pointer}
+.vname{color:var(--amber);font-weight:600;font-size:13.5px;word-break:break-all}
+.vsub{color:var(--muted);font-size:12px;margin-top:2px}
+.vbtns{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+@media(max-width:520px){
+  .vbtns{width:100%}
+  .vbtns .vplay{flex:1}
+}
+
+/* Pełnoekranowy modal odtwarzacza i podglądu klatki (Android-friendly: zawsze widoczny przycisk Wróć + obsługa systemowego Wstecz) */
+.overlay{
+  position:fixed;inset:0;z-index:200;background:#050705;
+  display:flex;flex-direction:column;
+  padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom);
+}
+.ov-bar{
+  flex-shrink:0;display:flex;align-items:center;gap:10px;
+  padding:8px 12px;background:var(--card);border-bottom:1px solid var(--line);
+  min-height:56px;
+}
+.ov-back{
+  min-height:42px;padding:0 14px;background:var(--amberbg);border:1px solid var(--amberline);
+  color:var(--amber);font-weight:700;font-size:14px;flex-shrink:0;
+}
+.ov-title{flex:1;min-width:0}
+.ov-title b{display:block;font-size:13.5px;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ov-title span{display:block;font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ov-close{min-width:42px;min-height:42px;padding:0;font-size:18px;flex-shrink:0}
+.ov-stage{
+  flex:1;min-height:0;background:#000;display:flex;align-items:center;justify-content:center;
+  position:relative;overflow:hidden;
+}
+.ov-stage video,.ov-stage img{max-width:100%;max-height:100%;width:100%;height:100%;object-fit:contain;display:block}
+.ov-msg{
+  position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+  background:rgba(15,18,13,.9);border:1px solid var(--line);border-radius:8px;
+  padding:10px 14px;font-size:13px;color:var(--ink);text-align:center;max-width:88vw;pointer-events:none;
+}
+.ov-foot{
+  flex-shrink:0;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;
+  padding:8px 12px;background:var(--card);border-top:1px solid var(--line);
+}
+.ov-group{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.speed-pill{min-height:36px;padding:4px 9px;font-size:12px}
+
+#toast{
+  position:fixed;left:50%;bottom:20px;transform:translateX(-50%);z-index:300;
+  max-width:min(92vw,560px);background:#1A2018;border:1px solid var(--line);
+  border-radius:10px;padding:11px 16px;font-size:13.5px;white-space:pre-wrap;
+  box-shadow:0 8px 28px rgba(0,0,0,.55);
+}
+#toast.ok{border-color:var(--ok);color:var(--ok);background:#122010}
+#toast.bad{border-color:var(--bad);color:#FFB4AC;background:var(--badbg)}
+[hidden]{display:none!important}
 </style></head>
 <body>
-<h1>🎞️ Timelapse RTSP — poklatkowe filmy z kamer RTSP</h1>
+<main>
+<header>
+  <h1>🎞️ Timelapse RTSP<small id="summary">Ładowanie…</small></h1>
+  <div class="row">
+    <button type="button" id="refreshBtn" title="Odśwież stan">↻ Odśwież</button>
+  </div>
+</header>
 
-<div id="diskwarn" class="card" style="display:none;border-color:var(--badline);background:var(--badbg);color:var(--bad)"></div>
-<div id="sunwarn" class="card" style="display:none;border-color:var(--badline);background:var(--badbg);color:var(--bad)"></div>
+<div id="diskwarn" class="card alert" hidden></div>
+<div id="sunwarn" class="card alert" hidden></div>
 
 <div class="card">
-<h2>Ustawienia — miejsce składowania</h2>
-<div class="row">
-  <div class="field"><label>Katalog</label>
-    <select id="sdirpreset">
-      <option value="/data">/data (domyślny, wewnątrz dodatku)</option>
-      <option value="/media/timelapse_rtsp_storage">/media/timelapse_rtsp_storage</option>
-      <option value="/share/timelapse_rtsp">/share/timelapse_rtsp</option>
-      <option value="custom">inna ścieżka…</option>
-    </select>
-  </div>
-  <div class="field" id="sdircustomwrap" style="display:none"><label>Własna ścieżka</label><input id="sdircustom" style="width:220px" placeholder="/mnt/dysk/timelapse"></div>
-  <button id="sdirsave" style="align-self:flex-end">Zapisz</button>
-  <span id="sdirok" class="hint" style="color:var(--ok);display:none">✓ Zapisano</span>
-</div>
-<p class="hint" id="diskinfo">Miejsce: —</p>
-<p class="hint">Dotyczy klatek i filmów (nie samej konfiguracji dodatku). Zmiana ścieżki działa od
-razu dla nowych klatek/renderów, ale <b>nie przenosi</b> istniejących plików — jeśli potrzebujesz,
-przenieś je ręcznie i usuń stare, żeby nie zajmowały miejsca w dwóch miejscach naraz. Powiadomienie
-(w panelu i w Home Assistant) pojawi się automatycznie, gdy wolnego miejsca zostanie poniżej 5%.</p>
+  <h2>Timelapse'y</h2>
+  <div id="list"><p class="hint">Ładowanie listy…</p></div>
 </div>
 
-<div class="card">
-<h2>Ustawienia — wykrywanie osób (DOODS)</h2>
-<div class="row">
-  <div class="field"><label>Adres DOODS</label><input id="durl" placeholder="http://192.168.1.50:8080" style="width:220px"></div>
-  <div class="field"><label>Detektor</label><input id="ddetector" placeholder="default" style="width:110px"></div>
-  <div class="field"><label>Klucz autoryzacji (opcjonalnie)</label><input id="dauth" type="password" placeholder="pozostaw puste, jeśli bez zmian" style="width:200px"></div>
-  <div class="field"><label>Pewność (%)</label><input id="dconf" type="number" value="50" min="1" max="99"></div>
-  <button id="dsave" style="align-self:flex-end">Zapisz</button>
-  <span id="dok" class="hint" style="color:var(--ok);display:none">✓ Zapisano</span>
-</div>
-<p class="hint">Wymaga osobno działającego serwera <a href="https://github.com/snowzach/doods" target="_blank" rel="noopener">DOODS</a>
-(ten dodatek go nie uruchamia). Po podaniu adresu włącz „Wykrywanie osób” przy wybranych timelapse'ach
-poniżej — po każdej zwykłej klatce zostanie ona wysłana do DOODS, a jeśli DOODS rozpozna na niej osobę,
-dodatek natychmiast złapie dodatkową klatkę (nie częściej niż raz na 20 s na timelapse). Brak
-odpowiedzi z DOODS nigdy nie przerywa zwykłego przechwytywania.</p>
-</div>
+<details class="card" id="addDetails">
+  <summary><span>＋ Nowy timelapse</span><span class="sum-meta">dodaj kamerę RTSP</span></summary>
+  <div class="dbody">
+    <div class="fgrid">
+      <div class="field"><label for="nhacam">Kamera z Home Assistanta</label>
+        <select id="nhacam"><option value="">— wpisz ręcznie poniżej —</option></select>
+      </div>
+      <div class="field"><label for="nname">Nazwa</label><input id="nname" placeholder="np. Ogród"></div>
+      <div class="field wide"><label for="nurl">Adres RTSP</label><input id="nurl" placeholder="rtsp://user:pass@host:554/stream1"></div>
+      <div class="field"><label for="ntransport">Transport</label><select id="ntransport"><option value="tcp">TCP</option><option value="udp">UDP</option></select></div>
+      <div class="field"><label for="ninterval">Interwał (s)</label><input id="ninterval" type="number" value="300" min="5" max="86400"></div>
+      <div class="field"><label for="nrendertime">Render o</label><input id="nrendertime" type="time" value="00:05"></div>
+      <div class="field"><label for="nfps">kl./s wideo</label><input id="nfps" type="number" value="24" min="1" max="60"></div>
+      <div class="field"><label for="nframedays">Klatki (dni)</label><input id="nframedays" type="number" value="3" min="1" max="365"></div>
+      <div class="field"><label for="nvideodays">Wideo (dni, 0=zawsze)</label><input id="nvideodays" type="number" value="90" min="0" max="3650"></div>
+      <div class="field"><label for="ncapwindow">Okno przechwytywania</label>
+        <select id="ncapwindow">
+          <option value="always">zawsze</option>
+          <option value="time_range">zakres godzin</option>
+          <option value="night">noc (zachód→wschód)</option>
+          <option value="day">dzień (wschód→zachód)</option>
+        </select>
+      </div>
+      <div class="field" id="nwindowrange" hidden>
+        <label>Od – do</label>
+        <div class="inline-pair">
+          <input id="nwinstart" type="time" value="20:00">
+          <input id="nwinend" type="time" value="06:00">
+        </div>
+      </div>
+      <div class="field" id="nsunmargin" hidden>
+        <label for="nsunmarginval">Margines (min)</label>
+        <input id="nsunmarginval" type="number" value="20" min="0" max="180">
+      </div>
+      <div class="field">
+        <label>&nbsp;</label>
+        <label class="checkline"><input type="checkbox" id="npersondetect"> Wykrywanie osób (DOODS)</label>
+      </div>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <button type="button" class="primary" id="addbtn">＋ Dodaj timelapse</button>
+    </div>
+    <p class="hint">Co <b>interwał</b> sekund dodatek zapisuje klatkę JPEG z RTSP. O godzinie <b>„Render o”</b> składa wszystkie klatki z <b>poprzedniego dnia</b> w jeden plik MP4 (zawsze jeden plik na dobę). „Renderuj teraz” składa dzisiejsze klatki (zostanie nadpisany pełną wersją następnego dnia).</p>
+  </div>
+</details>
 
-<div class="card">
-<h2>Nowy timelapse</h2>
-<div class="row">
-  <div class="field"><label>Kamera z Home Assistanta</label>
-    <select id="nhacam" style="width:200px"><option value="">— wpisz ręcznie poniżej —</option></select>
+<details class="card" id="settingsDetails">
+  <summary><span>⚙ Ustawienia</span><span class="sum-meta" id="settingsSummary">składowanie i DOODS</span></summary>
+  <div class="dbody">
+    <h2>Miejsce składowania</h2>
+    <div class="fgrid">
+      <div class="field"><label for="sdirpreset">Katalog</label>
+        <select id="sdirpreset">
+          <option value="/data">/data (domyślny, wewnątrz dodatku)</option>
+          <option value="/media/timelapse_rtsp_storage">/media/timelapse_rtsp_storage</option>
+          <option value="/share/timelapse_rtsp">/share/timelapse_rtsp</option>
+          <option value="custom">inna ścieżka…</option>
+        </select>
+      </div>
+      <div class="field" id="sdircustomwrap" hidden><label for="sdircustom">Własna ścieżka</label><input id="sdircustom" placeholder="/mnt/dysk/timelapse"></div>
+      <div class="field"><label>&nbsp;</label><button type="button" class="primary" id="sdirsave">Zapisz katalog</button></div>
+    </div>
+    <p class="hint" id="diskinfo">Miejsce: —</p>
+    <p class="hint">Dotyczy klatek i filmów (nie samej konfiguracji). Zmiana działa od razu dla nowych plików, ale <b>nie przenosi</b> starych. Ostrzeżenie pojawia się poniżej 5% wolnego miejsca.</p>
+
+    <h2 style="margin-top:18px;padding-top:14px;border-top:1px solid var(--line)">Wykrywanie osób (DOODS)</h2>
+    <div class="fgrid">
+      <div class="field"><label for="durl">Adres DOODS</label><input id="durl" placeholder="http://192.168.1.50:8080"></div>
+      <div class="field"><label for="ddetector">Detektor</label><input id="ddetector" placeholder="default"></div>
+      <div class="field"><label for="dauth">Klucz autoryzacji (opcjonalnie)</label><input id="dauth" type="password" placeholder="pozostaw puste, jeśli bez zmian"></div>
+      <div class="field"><label for="dconf">Pewność (%)</label><input id="dconf" type="number" value="50" min="1" max="99"></div>
+      <div class="field"><label>&nbsp;</label><button type="button" class="primary" id="dsave">Zapisz DOODS</button></div>
+    </div>
+    <p class="hint">Wymaga osobno działającego serwera <a href="https://github.com/snowzach/doods" target="_blank" rel="noopener">DOODS</a>. Po włączeniu przy wybranym timelapse'ie wykrycie osoby łapie dodatkową klatkę (nie częściej niż co 20 s).</p>
   </div>
-  <div class="field"><label>Nazwa</label><input id="nname" placeholder="np. Ogród" style="width:150px"></div>
-  <div class="field"><label>Adres RTSP</label><input id="nurl" placeholder="rtsp://user:pass@host:554/stream1" style="width:270px"></div>
-  <div class="field"><label>Transport</label><select id="ntransport"><option value="tcp">TCP</option><option value="udp">UDP</option></select></div>
-  <div class="field"><label>Interwał (s)</label><input id="ninterval" type="number" value="300" min="5" max="86400"></div>
-  <div class="field"><label>Render o</label><input id="nrendertime" type="time" value="00:05"></div>
-  <div class="field"><label>kl./s wideo</label><input id="nfps" type="number" value="24" min="1" max="60"></div>
-  <div class="field"><label>Klatki (dni)</label><input id="nframedays" type="number" value="3" min="1" max="365"></div>
-  <div class="field"><label>Wideo (dni, 0=zawsze)</label><input id="nvideodays" type="number" value="90" min="0" max="3650"></div>
-  <div class="field"><label>Okno przechwytywania</label>
-    <select id="ncapwindow">
-      <option value="always">zawsze</option>
-      <option value="time_range">zakres godzin</option>
-      <option value="night">noc (zachód→wschód)</option>
-      <option value="day">dzień (wschód→zachód)</option>
-    </select>
+</details>
+</main>
+
+<!-- Wbudowany odtwarzacz wideo timelapse'ów (zawsze zamykalny, obsługuje przycisk Wstecz na Androidzie) -->
+<div id="playerModal" class="overlay" role="dialog" aria-modal="true" hidden>
+  <div class="ov-bar">
+    <button type="button" class="ov-back" id="plBack">← Wróć</button>
+    <div class="ov-title">
+      <b id="plTitle">Film</b>
+      <span id="plSub"></span>
+    </div>
+    <button type="button" class="ov-close" id="plClose" aria-label="Zamknij">✕</button>
   </div>
-  <div class="field" id="nwindowrange" style="display:none">
-    <label>Od – do</label>
-    <div class="row" style="gap:4px;flex-wrap:nowrap">
-      <input id="nwinstart" type="time" value="20:00"><input id="nwinend" type="time" value="06:00">
+  <div class="ov-stage" id="plStage">
+    <video id="plVideo" controls playsinline webkit-playsinline preload="metadata"></video>
+    <div id="plMsg" class="ov-msg" hidden></div>
+  </div>
+  <div class="ov-foot">
+    <div class="ov-group">
+      <button type="button" id="plPrev">‹ Poprzedni</button>
+      <span class="hint" id="plCount" style="margin:0;min-width:46px;text-align:center"></span>
+      <button type="button" id="plNext">Następny ›</button>
+    </div>
+    <div class="ov-group">
+      <button type="button" class="speed-pill" data-rate="0.5">0.5×</button>
+      <button type="button" class="speed-pill" data-rate="1">1×</button>
+      <button type="button" class="speed-pill" data-rate="2">2×</button>
+      <button type="button" class="speed-pill" data-rate="4">4×</button>
+      <button type="button" class="speed-pill" id="plLoop" title="Odtwarzaj w pętli">↻ Pętla</button>
+      <a class="btn speed-pill" id="plDownload" download>⬇ Pobierz</a>
     </div>
   </div>
-  <div class="field" id="nsunmargin" style="display:none">
-    <label>Margines (min)</label>
-    <input id="nsunmarginval" type="number" value="20" min="0" max="180">
-  </div>
-  <div class="field"><label>Wykrywanie osób</label>
-    <input type="checkbox" id="npersondetect" style="width:auto;margin-top:8px">
-  </div>
-  <button id="addbtn" style="align-self:flex-end">Dodaj</button>
-</div>
-<p class="hint">Co <b>interwał</b> sekund dodatek krótko łączy się ze strumieniem RTSP i zapisuje jedną
-klatkę JPEG. O godzinie z pola <b>„Render o”</b> dodatek automatycznie składa w jeden plik mp4
-WSZYSTKIE klatki z <b>poprzedniego, już zakończonego dnia</b> (nie z dnia bieżącego - zawsze dokładnie
-jeden plik na pełną dobę, nigdy fragment). Przycisk „Renderuj teraz” robi to samo, ale dla dzisiejszych
-klatek złapanych do tej pory - powstały wtedy plik jest niepełny i następnego dnia o godzinie z „Render o”
-zostanie automatycznie nadpisany pełną wersją tego dnia pod tą samą nazwą (<b>kl./s wideo</b> = tempo
-odtwarzania gotowego filmu, nie ma związku z interwałem przechwytywania). Renderowanie całego dodatku
-jest jedno na raz i działa z niskim
-priorytetem CPU — na obciążonym komputerze po prostu potrwa dłużej, nie zabierze CPU innym procesom.
-<b>Okno przechwytywania</b> ogranicza łapanie klatek do wybranych godzin — „zakres godzin” to dowolny
-przedział (może przechodzić przez północ, np. 20:00–06:00), a „noc”/„dzień” korzystają z rzeczywistego
-wschodu/zachodu słońca policzonego przez Home Assistant dla Twojej lokalizacji. <b>Margines</b> (tylko
-dla „noc”/„dzień”) rozszerza okno dnia o podaną liczbę minut w obie strony — zaczyna łapać klatki już
-przed wschodem i kończy dopiero po zachodzie (domyślnie 20 min).</p>
 </div>
 
-<div class="card">
-<h2>Timelapse'y</h2>
-<div id="list"><p class="hint">Brak timelapse'ów — dodaj pierwszy powyżej.</p></div>
+<!-- Podgląd aktualnej klatki w powiększeniu -->
+<div id="snapModal" class="overlay" role="dialog" aria-modal="true" hidden>
+  <div class="ov-bar">
+    <button type="button" class="ov-back" id="snBack">← Wróć</button>
+    <div class="ov-title">
+      <b id="snTitle">Podgląd klatki</b>
+      <span id="snSub"></span>
+    </div>
+    <button type="button" class="ov-close" id="snClose" aria-label="Zamknij">✕</button>
+  </div>
+  <div class="ov-stage">
+    <img id="snImg" alt="Ostatnia klatka">
+    <div id="snMsg" class="ov-msg" hidden></div>
+  </div>
+  <div class="ov-foot">
+    <div class="ov-group">
+      <button type="button" class="primary" id="snCapture">📷 Złap nową klatkę</button>
+      <button type="button" id="snRefresh">↻ Odśwież obraz</button>
+    </div>
+  </div>
 </div>
+
+<div id="toast" role="status" aria-live="polite" hidden></div>
 
 <script>
 const $=id=>document.getElementById(id);
+let toastTimer=0;
+function toast(msg, kind){
+  const t=$('toast');
+  t.textContent=msg;
+  t.className=kind||'';
+  t.hidden=false;
+  clearTimeout(toastTimer);
+  toastTimer=setTimeout(()=>{ t.hidden=true; }, kind==='bad'?7500:3800);
+}
+async function busy(btn, fn){
+  if(btn) btn.disabled=true;
+  try{ return await fn(); }
+  finally{ if(btn) btn.disabled=false; }
+}
 async function api(path, method, body){
-  const r=await fetch(path,{method:method||'GET',headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined});
+  const r=await fetch(path,{
+    method:method||'GET',
+    headers:body?{'Content-Type':'application/json'}:{},
+    body:body?JSON.stringify(body):undefined
+  });
   const j=await r.json().catch(()=>({}));
-  if(!r.ok) throw new Error(j.error||r.statusText);
+  if(!r.ok) throw new Error(j.error||r.statusText||('HTTP '+r.status));
   return j;
 }
 function maskUrl(u){
   try{
     const x=new URL(u);
     return x.protocol+'//'+(x.username?'•••@':'')+x.hostname+(x.port?':'+x.port:'')+x.pathname;
-  }catch(e){ return u.replace(/\/\/[^@/]*@/,'//•••@'); }
+  }catch(e){ return String(u||'').replace(/\/\/[^@/]*@/,'//•••@'); }
 }
 function fmtBytes(n){
-  if(n>1e6) return (n/1e6).toFixed(1)+' MB';
-  if(n>1e3) return (n/1e3).toFixed(0)+' KB';
+  if(n>=1e9) return (n/1e9).toFixed(2)+' GB';
+  if(n>=1e6) return (n/1e6).toFixed(1)+' MB';
+  if(n>=1e3) return (n/1e3).toFixed(0)+' KB';
   return n+' B';
 }
 function fmtTs(ts){
   if(!ts) return '—';
-  return new Date(ts*1000).toLocaleString();
+  return new Date(ts*1000).toLocaleString('pl-PL');
 }
-let CFG={timelapses:[]}, STATUS={};
+function fmtGB(bytes){ return (bytes/1e9).toFixed(1)+' GB'; }
+
+let CFG={timelapses:[]}, STATUS={}, DISK=null;
 const editingIds=new Set();
 const rows=new Map();
 let HA_CAMERAS_LOADED=false;
+let INIT_OPEN_SET=false;
+
+// --- Obsługa pełnoekranowych overlayów (odtwarzacz wideo + podgląd klatki) z bezpiecznym Wstecz na Androidzie ---
+let activeOverlay=null;    // 'player' | 'snap' | null
+let overlayPushed=false;   // czy dodaliśmy wpis do history (żeby nigdy nie cofnąć za daleko i nie wyjść z aplikacji)
+let closingViaHistory=false;
+
+let playerState={tlId:'', tlName:'', list:[], idx:0};
+let snapState={tlId:'', tlName:''};
+
+function getSavedRate(){
+  try{ const v=parseFloat(localStorage.getItem('tl_rate')||'1'); return [0.5,1,2,4].includes(v)?v:1; }
+  catch(e){ return 1; }
+}
+function getSavedLoop(){
+  try{ const v=localStorage.getItem('tl_loop'); return v===null?true:v==='1'; }
+  catch(e){ return true; }
+}
+function syncPlayerPrefsUI(){
+  const rate=getSavedRate();
+  const loop=getSavedLoop();
+  const v=$('plVideo');
+  v.playbackRate=rate;
+  v.loop=loop;
+  document.querySelectorAll('#playerModal [data-rate]').forEach(b=>{
+    b.classList.toggle('active', parseFloat(b.dataset.rate)===rate);
+  });
+  $('plLoop').classList.toggle('active', loop);
+}
+
+function pushOverlayHistory(kind){
+  if(overlayPushed) return;
+  try{
+    history.pushState({tlOverlay: kind, ts: Date.now()}, '');
+    overlayPushed=true;
+  }catch(e){ overlayPushed=false; }
+}
+
+function openVideoPlayer(tlId, tlName, list, idx){
+  if(!list || !list.length) return;
+  playerState={tlId, tlName, list, idx: Math.max(0, Math.min(idx, list.length-1))};
+  $('snapModal').hidden=true;
+  $('playerModal').hidden=false;
+  activeOverlay='player';
+  document.body.style.overflow='hidden';
+  pushOverlayHistory('player');
+  loadCurrentVideo();
+}
+
+function loadCurrentVideo(){
+  const {tlId, tlName, list, idx}=playerState;
+  const item=list[idx];
+  if(!item) return;
+  const url='api/videos/'+encodeURIComponent(tlId)+'/'+encodeURIComponent(item.name);
+  $('plTitle').textContent=tlName+' — '+item.name;
+  $('plSub').textContent=fmtBytes(item.size)+' · '+new Date(item.mtime*1000).toLocaleString('pl-PL');
+  $('plCount').textContent=(idx+1)+' / '+list.length;
+  $('plPrev').disabled=(idx<=0);
+  $('plNext').disabled=(idx>=list.length-1);
+  $('plDownload').href=url+'?download=1';
+  $('plDownload').setAttribute('download', item.name);
+
+  const v=$('plVideo');
+  const msg=$('plMsg');
+  msg.textContent='Ładowanie wideo…';
+  msg.hidden=false;
+  v.pause();
+  v.src=url;
+  syncPlayerPrefsUI();
+  v.load();
+  const playPromise=v.play();
+  if(playPromise && typeof playPromise.catch==='function'){
+    playPromise.catch(()=>{ /* autoplay może wymagać kliknięcia w przeglądarce */ });
+  }
+}
+
+function openSnapViewer(tlId, tlName){
+  snapState={tlId, tlName};
+  $('playerModal').hidden=true;
+  $('snapModal').hidden=false;
+  activeOverlay='snap';
+  document.body.style.overflow='hidden';
+  pushOverlayHistory('snap');
+  $('snTitle').textContent=tlName+' — ostatnia klatka';
+  reloadSnapImage();
+}
+
+function reloadSnapImage(){
+  const {tlId}=snapState;
+  const img=$('snImg');
+  const msg=$('snMsg');
+  const st=STATUS[tlId]||{};
+  $('snSub').textContent=st.last_capture_ts ? ('Złapano: '+fmtTs(st.last_capture_ts)) : 'Podgląd na żywo';
+  msg.textContent='Ładowanie klatki…';
+  msg.hidden=false;
+  img.onload=()=>{ msg.hidden=true; };
+  img.onerror=()=>{ msg.textContent='Brak zapisanej klatki dla tego timelapse\'u.'; msg.hidden=false; };
+  img.src='api/snapshot/'+encodeURIComponent(tlId)+'?t='+Date.now();
+}
+
+function hideOverlaysNow(){
+  const v=$('plVideo');
+  try{ v.pause(); }catch(e){}
+  v.removeAttribute('src');
+  try{ v.load(); }catch(e){}
+  $('playerModal').hidden=true;
+  $('snapModal').hidden=true;
+  $('plMsg').hidden=true;
+  $('snMsg').hidden=true;
+  document.body.style.overflow='';
+  activeOverlay=null;
+}
+
+function closeOverlay(fromPopstate){
+  if(!activeOverlay) return;
+  hideOverlaysNow();
+  if(fromPopstate){
+    overlayPushed=false;
+    return;
+  }
+  if(overlayPushed){
+    overlayPushed=false;
+    closingViaHistory=true;
+    try{ history.back(); }catch(e){ closingViaHistory=false; }
+    setTimeout(()=>{ closingViaHistory=false; }, 400);
+  }
+}
+
+window.addEventListener('popstate', ()=>{
+  if(closingViaHistory){ closingViaHistory=false; return; }
+  if(activeOverlay){
+    closeOverlay(true);
+  }
+});
+
+$('plBack').onclick=()=>closeOverlay(false);
+$('plClose').onclick=()=>closeOverlay(false);
+$('snBack').onclick=()=>closeOverlay(false);
+$('snClose').onclick=()=>closeOverlay(false);
+
+$('plPrev').onclick=()=>{ if(playerState.idx>0){ playerState.idx--; loadCurrentVideo(); } };
+$('plNext').onclick=()=>{ if(playerState.idx<playerState.list.length-1){ playerState.idx++; loadCurrentVideo(); } };
+
+document.querySelectorAll('#playerModal [data-rate]').forEach(btn=>{
+  btn.onclick=()=>{
+    const r=parseFloat(btn.dataset.rate);
+    try{ localStorage.setItem('tl_rate', String(r)); }catch(e){}
+    syncPlayerPrefsUI();
+  };
+});
+$('plLoop').onclick=()=>{
+  const next=!getSavedLoop();
+  try{ localStorage.setItem('tl_loop', next?'1':'0'); }catch(e){}
+  syncPlayerPrefsUI();
+};
+
+$('plVideo').addEventListener('loadeddata', ()=>{ $('plMsg').hidden=true; syncPlayerPrefsUI(); });
+$('plVideo').addEventListener('playing', ()=>{ $('plMsg').hidden=true; });
+$('plVideo').addEventListener('waiting', ()=>{ if(activeOverlay==='player'){ $('plMsg').textContent='Buforowanie…'; $('plMsg').hidden=false; } });
+$('plVideo').addEventListener('error', ()=>{
+  if(activeOverlay==='player'){
+    $('plMsg').textContent='Nie udało się odtworzyć tego pliku wideo. Możesz użyć przycisku „Pobierz” poniżej.';
+    $('plMsg').hidden=false;
+  }
+});
+
+$('snRefresh').onclick=()=>reloadSnapImage();
+$('snCapture').onclick=async()=>{
+  await busy($('snCapture'), async()=>{
+    try{
+      await api('api/timelapses/'+encodeURIComponent(snapState.tlId)+'/capture-now','POST');
+      toast('Łapię nową klatkę…','ok');
+      setTimeout(()=>{ if(activeOverlay==='snap') reloadSnapImage(); load(); }, 2500);
+    }catch(err){ toast(err.message,'bad'); }
+  });
+};
+
+document.addEventListener('keydown', e=>{
+  if(!activeOverlay) return;
+  if(e.key==='Escape'){ e.preventDefault(); closeOverlay(false); }
+  else if(activeOverlay==='player' && e.key==='ArrowLeft' && playerState.idx>0){ e.preventDefault(); playerState.idx--; loadCurrentVideo(); }
+  else if(activeOverlay==='player' && e.key==='ArrowRight' && playerState.idx<playerState.list.length-1){ e.preventDefault(); playerState.idx++; loadCurrentVideo(); }
+});
+document.addEventListener('visibilitychange', ()=>{
+  if(document.hidden && activeOverlay==='player'){
+    try{ $('plVideo').pause(); }catch(e){}
+  }
+});
+
+// --- Dane i renderowanie listy ---
+function updateSummary(){
+  const tls=CFG.timelapses||[];
+  const running=tls.filter(t=>(STATUS[t.id]||{}).status==='działa').length;
+  const parts=[];
+  parts.push(tls.length ? (running+' z '+tls.length+' aktywnych') : 'Brak skonfigurowanych kamer');
+  if(DISK) parts.push('wolne '+DISK.percent_free.toFixed(1)+'% ('+fmtGB(DISK.free)+')');
+  if(CFG.version) parts.push('v'+CFG.version);
+  $('summary').textContent=parts.join(' · ');
+  if(DISK){
+    $('settingsSummary').textContent=DISK.path+' · wolne '+DISK.percent_free.toFixed(1)+'%';
+  }
+}
+
 async function load(){
   CFG=await api('api/config');
   try{ STATUS=await api('api/status'); }catch(e){ STATUS={}; }
   renderSunWarn();
   render();
+  updateSummary();
+  if(!INIT_OPEN_SET){
+    INIT_OPEN_SET=true;
+    if(!(CFG.timelapses||[]).length) $('addDetails').open=true;
+  }
   if(!HA_CAMERAS_LOADED){ HA_CAMERAS_LOADED=true; loadHaCameras(); }
 }
+
 async function loadHaCameras(){
   const sel=$('nhacam');
   let cams=[];
   try{ cams=(await api('api/ha-cameras')).cameras||[]; }catch(e){ return; }
-  if(!cams.length) return;   // np. dodatek jeszcze bez config:ro albo brak rozpoznanych kamer
+  if(!cams.length) return;
   for(const c of cams){
     const opt=document.createElement('option');
     opt.value=c.name;
-    opt.textContent=c.rtsp_url ? c.name : c.name+' (adres trzeba wpisać ręcznie)';
+    opt.textContent=c.rtsp_url ? c.name : c.name+' (adres ręcznie)';
     opt.dataset.url=c.rtsp_url||'';
     sel.appendChild(opt);
   }
@@ -191,124 +582,156 @@ async function loadHaCameras(){
     if(!opt || !opt.value) return;
     $('nname').value=opt.value;
     if(opt.dataset.url) $('nurl').value=opt.dataset.url;
-    else alert('Ta kamera nie ma jawnego adresu RTSP w configu Home Assistanta (np. użyto '+
-               '!secret albo to kamera ONVIF) - wpisz adres ręcznie w polu „Adres RTSP”.');
+    else toast('Ta kamera nie ma jawnego adresu RTSP w configu HA — wpisz adres ręcznie poniżej.', 'bad');
   };
 }
+
 function renderSunWarn(){
   const w=$('sunwarn');
   const sun=STATUS._sun;
-  // Pokazuj ostrzeżenie tylko gdy ktoś faktycznie korzysta z okna dzień/noc — jeśli
-  // wszystkie timelapse'y są na "zawsze"/"zakres godzin", odczyt słońca i tak nie jest
-  // używany, więc jego ewentualny błąd nikogo nie powinien niepokoić.
   const usesSun=(CFG.timelapses||[]).some(t=>t.capture_window==='day'||t.capture_window==='night');
   if(usesSun && sun && !sun.ok){
-    w.style.display='';
-    w.textContent='⚠ Okno przechwytywania „dzień”/„noc” NIE DZIAŁA: '+sun.error+
-      ' Dopóki to się nie naprawi, przechwytywanie dla timelapse\'ów z tym oknem działa jak '+
-      '„zawsze” (łapie klatki także w nocy).';
+    w.hidden=false;
+    w.textContent='⚠ Okno „dzień”/„noc” NIE DZIAŁA: '+sun.error+
+      ' Dopóki to się nie naprawi, przechwytywanie działa jak „zawsze”.';
   }else{
-    w.style.display='none';
+    w.hidden=true;
   }
 }
+
 function buildRow(t){
   const l=$('list');
-  const row=document.createElement('div'); row.className='dash';
-  row.innerHTML=`<img alt="podgląd"
-       style="width:120px;height:68px;object-fit:cover;background:var(--field);border:1px solid var(--line);border-radius:6px;flex-shrink:0"
-       onload="this.style.display=''; this.nextElementSibling.style.display='none'"
-       onerror="this.style.display='none'; this.nextElementSibling.style.display='flex'">
-    <div style="width:120px;height:68px;border:1px dashed var(--line);border-radius:6px;display:none;align-items:center;justify-content:center;text-align:center;font-size:11px;color:var(--muted);flex-shrink:0">brak<br>podglądu</div>
-    <div style="flex:1;min-width:200px"><b class="nm"></b> <span class="tag"></span><br>
-    <span class="hint url" style="word-break:break-all"></span><br>
-    <span class="hint meta"></span></div>
-    <div class="row">
-      <button data-act="capture">Testuj teraz</button>
-      <button data-act="render">Renderuj teraz</button>
-      <button data-act="pause">Pauza</button>
-      <button data-act="videos">Filmy</button>
-      <button data-act="edit">Edytuj</button>
-      <button data-act="log">Log</button>
-      <button class="danger" data-act="del">Usuń</button>
-    </div>`;
-  l.appendChild(row);
-  const edit=document.createElement('div'); edit.hidden=true;
-  edit.className='row'; edit.style.cssText='padding:8px 0 4px 0';
-  edit.innerHTML=`<div class="field"><label>Nazwa</label><input class="ename" style="width:150px"></div>
-    <div class="field"><label>Adres RTSP</label><input class="eurl" style="width:270px"></div>
-    <div class="field"><label>Transport</label><select class="etransport"><option value="tcp">TCP</option><option value="udp">UDP</option></select></div>
-    <div class="field"><label>Interwał (s)</label><input class="einterval" type="number" min="5" max="86400"></div>
-    <div class="field"><label>Render o</label><input class="erendertime" type="time"></div>
-    <div class="field"><label>kl./s wideo</label><input class="efps" type="number" min="1" max="60"></div>
-    <div class="field"><label>Klatki (dni)</label><input class="eframedays" type="number" min="1" max="365"></div>
-    <div class="field"><label>Wideo (dni, 0=zawsze)</label><input class="evideodays" type="number" min="0" max="3650"></div>
-    <div class="field"><label>Okno przechwytywania</label>
-      <select class="ecapwindow">
-        <option value="always">zawsze</option>
-        <option value="time_range">zakres godzin</option>
-        <option value="night">noc (zachód→wschód)</option>
-        <option value="day">dzień (wschód→zachód)</option>
-      </select>
-    </div>
-    <div class="field ewindowrange">
-      <label>Od – do</label>
-      <div class="row" style="gap:4px;flex-wrap:nowrap">
-        <input class="ewinstart" type="time"><input class="ewinend" type="time">
+  const item=document.createElement('div');
+  item.className='tl-item';
+  item.innerHTML=`
+    <div class="tl-head">
+      <div class="thumb-wrap" title="Kliknij, aby powiększyć podgląd klatki">
+        <img alt="podgląd">
+        <div class="nothumb">brak<br>podglądu</div>
+        <span class="zoom-badge">🔍</span>
+      </div>
+      <div class="tl-info">
+        <div class="tl-title"><b class="nm"></b> <span class="tag"></span></div>
+        <div class="hint url" style="margin:0;word-break:break-all"></div>
+        <div class="hint meta" style="margin-top:4px"></div>
       </div>
     </div>
-    <div class="field esunmargin">
-      <label>Margines (min)</label>
-      <input class="esunmarginval" type="number" min="0" max="180">
+    <div class="tl-acts">
+      <button type="button" class="primary" data-act="videos">🎬 Filmy</button>
+      <button type="button" data-act="capture">📷 Złap teraz</button>
+      <button type="button" data-act="render">⚙ Renderuj</button>
+      <button type="button" data-act="pause">Pauza</button>
+      <button type="button" data-act="edit">Edytuj</button>
+      <button type="button" data-act="log">Log</button>
+      <button type="button" class="danger" data-act="del">Usuń</button>
     </div>
-    <div class="field"><label>Wykrywanie osób</label>
-      <input type="checkbox" class="epersondetect" style="width:auto;margin-top:8px">
+    <div class="editbox" hidden>
+      <div class="fgrid">
+        <div class="field"><label>Nazwa</label><input class="ename"></div>
+        <div class="field wide"><label>Adres RTSP</label><input class="eurl"></div>
+        <div class="field"><label>Transport</label><select class="etransport"><option value="tcp">TCP</option><option value="udp">UDP</option></select></div>
+        <div class="field"><label>Interwał (s)</label><input class="einterval" type="number" min="5" max="86400"></div>
+        <div class="field"><label>Render o</label><input class="erendertime" type="time"></div>
+        <div class="field"><label>kl./s wideo</label><input class="efps" type="number" min="1" max="60"></div>
+        <div class="field"><label>Klatki (dni)</label><input class="eframedays" type="number" min="1" max="365"></div>
+        <div class="field"><label>Wideo (dni, 0=zawsze)</label><input class="evideodays" type="number" min="0" max="3650"></div>
+        <div class="field"><label>Okno przechwytywania</label>
+          <select class="ecapwindow">
+            <option value="always">zawsze</option>
+            <option value="time_range">zakres godzin</option>
+            <option value="night">noc (zachód→wschód)</option>
+            <option value="day">dzień (wschód→zachód)</option>
+          </select>
+        </div>
+        <div class="field ewindowrange">
+          <label>Od – do</label>
+          <div class="inline-pair">
+            <input class="ewinstart" type="time">
+            <input class="ewinend" type="time">
+          </div>
+        </div>
+        <div class="field esunmargin">
+          <label>Margines (min)</label>
+          <input class="esunmarginval" type="number" min="0" max="180">
+        </div>
+        <div class="field">
+          <label>&nbsp;</label>
+          <label class="checkline"><input type="checkbox" class="epersondetect"> Wykrywanie osób</label>
+        </div>
+      </div>
+      <div class="row" style="margin-top:12px">
+        <button type="button" class="primary" data-act="saveedit">Zapisz edycję</button>
+        <button type="button" data-act="canceledit">Anuluj</button>
+      </div>
     </div>
-    <button data-act="saveedit" style="align-self:flex-end">Zapisz edycję</button>
-    <button data-act="canceledit" style="align-self:flex-end">Anuluj</button>`;
-  l.appendChild(edit);
-  const pre=document.createElement('pre'); pre.hidden=true; l.appendChild(pre);
-  const vids=document.createElement('div'); vids.className='vids'; vids.hidden=true; l.appendChild(vids);
+    <pre class="logbox" hidden></pre>
+    <div class="vids" hidden></div>`;
+  l.appendChild(item);
+
+  const img=item.querySelector('img');
+  const nothumb=item.querySelector('.nothumb');
+  img.onload=()=>{ img.style.display='block'; nothumb.style.display='none'; };
+  img.onerror=()=>{ img.style.display='none'; nothumb.style.display='flex'; };
+
   const entry={
-    row, edit, pre, vids,
-    img: row.querySelector('img'), tag: row.querySelector('.tag'),
-    nm: row.querySelector('.nm'), url: row.querySelector('.url'), meta: row.querySelector('.meta'),
-    pauseBtn: row.querySelector('[data-act=pause]'),
-    ename: edit.querySelector('.ename'), eurl: edit.querySelector('.eurl'),
-    etransport: edit.querySelector('.etransport'), einterval: edit.querySelector('.einterval'),
-    erendertime: edit.querySelector('.erendertime'), efps: edit.querySelector('.efps'),
-    eframedays: edit.querySelector('.eframedays'), evideodays: edit.querySelector('.evideodays'),
-    ecapwindow: edit.querySelector('.ecapwindow'), ewinstart: edit.querySelector('.ewinstart'),
-    ewinend: edit.querySelector('.ewinend'), ewindowrange: edit.querySelector('.ewindowrange'),
-    esunmarginval: edit.querySelector('.esunmarginval'), esunmargin: edit.querySelector('.esunmargin'),
-    epersondetect: edit.querySelector('.epersondetect'),
+    item,
+    edit: item.querySelector('.editbox'),
+    pre: item.querySelector('.logbox'),
+    vids: item.querySelector('.vids'),
+    img,
+    tag: item.querySelector('.tag'),
+    nm: item.querySelector('.nm'),
+    url: item.querySelector('.url'),
+    meta: item.querySelector('.meta'),
+    pauseBtn: item.querySelector('[data-act=pause]'),
+    videosBtn: item.querySelector('[data-act=videos]'),
+    ename: item.querySelector('.ename'),
+    eurl: item.querySelector('.eurl'),
+    etransport: item.querySelector('.etransport'),
+    einterval: item.querySelector('.einterval'),
+    erendertime: item.querySelector('.erendertime'),
+    efps: item.querySelector('.efps'),
+    eframedays: item.querySelector('.eframedays'),
+    evideodays: item.querySelector('.evideodays'),
+    ecapwindow: item.querySelector('.ecapwindow'),
+    ewinstart: item.querySelector('.ewinstart'),
+    ewinend: item.querySelector('.ewinend'),
+    ewindowrange: item.querySelector('.ewindowrange'),
+    esunmarginval: item.querySelector('.esunmarginval'),
+    esunmargin: item.querySelector('.esunmargin'),
+    epersondetect: item.querySelector('.epersondetect'),
+    name: t.name,
   };
+  item.querySelector('.thumb-wrap').onclick=()=>openSnapViewer(t.id, entry.name);
   entry.ecapwindow.onchange=()=>{
-    entry.ewindowrange.style.display = entry.ecapwindow.value==='time_range' ? '' : 'none';
+    entry.ewindowrange.hidden = entry.ecapwindow.value!=='time_range';
     const sun = entry.ecapwindow.value==='day' || entry.ecapwindow.value==='night';
-    entry.esunmargin.style.display = sun ? '' : 'none';
+    entry.esunmargin.hidden = !sun;
   };
-  row.querySelectorAll('button').forEach(b=>b.onclick=()=>act(b.dataset.act, t.id, entry));
-  edit.querySelectorAll('button').forEach(b=>b.onclick=()=>act(b.dataset.act, t.id, entry));
+  item.querySelectorAll('button[data-act]').forEach(b=>{
+    b.onclick=()=>act(b.dataset.act, t.id, entry, b);
+  });
   return entry;
 }
+
 function render(){
   const l=$('list');
   if(!CFG.timelapses.length){
-    rows.forEach(e=>{e.row.remove(); e.edit.remove(); e.pre.remove(); e.vids.remove();}); rows.clear();
-    l.innerHTML='<p class="hint">Brak timelapse\'ów — dodaj pierwszy powyżej.</p>';
+    rows.forEach(e=>e.item.remove());
+    rows.clear();
+    l.innerHTML='<p class="hint">Brak timelapse\'ów — rozwiń „Nowy timelapse” poniżej, żeby dodać pierwszą kamerę.</p>';
     return;
   }
-  if(l.querySelector('p.hint')) l.innerHTML='';
+  const emptyHint=l.querySelector(':scope > p.hint');
+  if(emptyHint) emptyHint.remove();
   const seen=new Set();
   for(const t of CFG.timelapses){
     seen.add(t.id);
     const st=STATUS[t.id]||{status:'?', frame_count:0, last_capture_ts:0, rendering:false};
     let e=rows.get(t.id);
     if(!e){ e=buildRow(t); rows.set(t.id, e); }
-    // Dopóki formularz edycji tego wiersza jest otwarty, NIC w nim nie dotykamy (patrz
-    // ten sam problem i naprawa w dodatku Dashboard RTSP - przeładowanie miniaturki czy
-    // zmiana statusu w trakcie pisania w polu edycji potrafiły zabierać fokus/kasować wpis).
     if(editingIds.has(t.id)) continue;
+    e.name=t.name;
     const ok=st.status==='działa', paused=st.status==='wstrzymany';
     e.tag.textContent=st.rendering?'renderowanie…':st.status;
     e.tag.className='tag '+(st.rendering?'ok':ok?'ok':paused?'paused':'err');
@@ -316,85 +739,145 @@ function render(){
     e.url.textContent=maskUrl(t.rtsp_url);
     const sunMarginLabel=(t.capture_window==='day'||t.capture_window==='night') ? ' ±'+(t.sun_margin_min==null?20:t.sun_margin_min)+'min' : '';
     const winLabel=({always:'zawsze', time_range:t.window_start+'–'+t.window_end, night:'noc'+sunMarginLabel, day:'dzień'+sunMarginLabel})[t.capture_window]||'zawsze';
-    e.meta.textContent='co '+t.interval_sec+'s ('+winLabel+') · render o '+t.render_time+' · '+t.render_fps+' kl./s wideo · '+
-      st.frame_count+' klatek · ostatnia: '+fmtTs(st.last_capture_ts)+(t.person_detect?' · 🧍 wykrywanie osób':'');
+    e.meta.textContent='co '+t.interval_sec+'s ('+winLabel+') · render '+t.render_time+' · '+t.render_fps+' kl./s · '+
+      st.frame_count+' klatek · ostatnia: '+fmtTs(st.last_capture_ts)+(t.person_detect?' · 🧍 DOODS':'');
     e.img.src='api/snapshot/'+t.id+'?t='+Date.now();
-    e.pauseBtn.textContent=paused||!t.enabled?'Wznów':'Pauza';
+    e.pauseBtn.textContent=paused||!t.enabled?'▶ Wznów':'⏸ Pauza';
     e.ename.value=t.name; e.eurl.value=t.rtsp_url; e.etransport.value=t.transport;
     e.einterval.value=t.interval_sec; e.erendertime.value=t.render_time; e.efps.value=t.render_fps;
     e.eframedays.value=t.frame_days; e.evideodays.value=t.video_days;
     e.ecapwindow.value=t.capture_window||'always'; e.ewinstart.value=t.window_start||'20:00'; e.ewinend.value=t.window_end||'06:00';
     e.esunmarginval.value=t.sun_margin_min==null?20:t.sun_margin_min;
-    e.ewindowrange.style.display = e.ecapwindow.value==='time_range' ? '' : 'none';
-    e.esunmargin.style.display = (e.ecapwindow.value==='day'||e.ecapwindow.value==='night') ? '' : 'none';
+    e.ewindowrange.hidden = e.ecapwindow.value!=='time_range';
+    e.esunmargin.hidden = !(e.ecapwindow.value==='day'||e.ecapwindow.value==='night');
     e.epersondetect.checked=!!t.person_detect;
   }
   for(const [id, e] of [...rows]) if(!seen.has(id)){
-    e.row.remove(); e.edit.remove(); e.pre.remove(); e.vids.remove(); rows.delete(id); editingIds.delete(id);
+    e.item.remove(); rows.delete(id); editingIds.delete(id);
   }
 }
+
 async function loadVideos(id, e){
-  const list=await api('api/timelapses/'+id+'/videos');
+  e.vids.innerHTML='<p class="hint" style="margin:0">Ładowanie listy filmów…</p>';
+  let list=[];
+  try{ list=await api('api/timelapses/'+id+'/videos'); }
+  catch(err){ e.vids.innerHTML=''; toast(err.message,'bad'); return; }
+  e.videosBtn.textContent='🎬 Filmy ('+list.length+')';
   e.vids.replaceChildren();
   if(!list.length){
-    const p=document.createElement('p'); p.className='hint'; p.textContent='Brak gotowych filmów jeszcze.';
+    const p=document.createElement('p'); p.className='hint'; p.style.margin='0';
+    p.textContent='Brak gotowych filmów jeszcze. Użyj „Renderuj”, aby złożyć dzisiejsze klatki.';
     e.vids.appendChild(p); return;
   }
   const mergeable=list.filter(v=>!v.name.includes('_scalone_'));
-  let mb=null;
+  const bar=document.createElement('div'); bar.className='vids-bar';
+  const countSpan=document.createElement('span'); countSpan.className='hint'; countSpan.style.margin='0';
+  countSpan.textContent='Gotowych filmów: '+list.length+' (kliknij film, aby otworzyć w odtwarzaczu)';
+  const barBtns=document.createElement('div'); barBtns.className='row';
+  const refB=document.createElement('button'); refB.type='button'; refB.textContent='↻ Odśwież';
+  refB.onclick=()=>loadVideos(id, e);
+  barBtns.append(refB);
   if(mergeable.length>=2){
-    const mr=document.createElement('div'); mr.className='vrow';
-    mb=document.createElement('button'); mb.textContent='Scal wszystkie w jeden plik ('+mergeable.length+')';
-    const mh=document.createElement('span'); mh.className='hint'; mh.textContent='Łączy wszystkie dzienne filmy w jeden, w kolejności nagrania. Działa w tle.';
-    mr.append(mb, mh); e.vids.appendChild(mr);
-  }
-  for(const v of list){
-    const row=document.createElement('div'); row.className='vrow';
-    const a=document.createElement('a'); a.href='api/videos/'+encodeURIComponent(id)+'/'+encodeURIComponent(v.name); a.target='_blank'; a.textContent=v.name;
-    const h=document.createElement('span'); h.className='hint'; h.textContent=fmtBytes(v.size)+' · '+new Date(v.mtime*1000).toLocaleString();
-    const b=document.createElement('button'); b.className='danger'; b.style.cssText='padding:2px 7px;font-size:12px'; b.textContent='Usuń';
-    b.onclick=async()=>{
-      if(!confirm('Usunąć plik '+v.name+'?')) return;
-      await api('api/videos/'+encodeURIComponent(id)+'/'+encodeURIComponent(v.name), 'DELETE');
-      loadVideos(id, e);
-    };
-    row.append(a, h, b); e.vids.appendChild(row);
-  }
-  if(mb) mb.onclick=async()=>{
-    if(!confirm('Scalić wszystkie '+mergeable.length+' plików w jeden? Dla dużej liczby/dużych '+
-                'plików może to potrwać dłużej - działa w tle, nowy plik pojawi się na '+
-                'liście automatycznie po zakończeniu.')) return;
-    mb.disabled=true; mb.textContent='Scalanie w tle…';
-    try{ await api('api/timelapses/'+id+'/merge-all','POST'); }
-    catch(err){ alert(err.message); mb.disabled=false; return; }
-    // Odpytuj status co 3 s, aż flaga "rendering" (ta sama co przy zwykłym renderze) zgaśnie,
-    // wtedy odśwież listę filmów - scalony plik pojawi się razem z resztą.
-    const poll=setInterval(async()=>{
+    const mb=document.createElement('button'); mb.type='button'; mb.textContent='Scal wszystkie ('+mergeable.length+')';
+    mb.onclick=async()=>{
+      if(!confirm('Scalić wszystkie '+mergeable.length+' dziennych plików w jeden? Działa w tle — nowy plik pojawi się na liście automatycznie.')) return;
+      mb.disabled=true; mb.textContent='Scalanie w tle…';
       try{
-        const st=await api('api/status');
-        if(!st[id] || !st[id].rendering){ clearInterval(poll); loadVideos(id, e); }
-      }catch(err){}
-    }, 3000);
-    setTimeout(()=>clearInterval(poll), 10*60*1000);   // bezpiecznik - nie pytaj wiecznie
-  };
+        await api('api/timelapses/'+id+'/merge-all','POST');
+        toast('Scalanie uruchomione w tle','ok');
+      }catch(err){ toast(err.message,'bad'); mb.disabled=false; mb.textContent='Scal wszystkie ('+mergeable.length+')'; return; }
+      const poll=setInterval(async()=>{
+        try{
+          const st=await api('api/status');
+          if(!st[id] || !st[id].rendering){ clearInterval(poll); loadVideos(id, e); toast('Scalanie zakończone','ok'); }
+        }catch(err){}
+      }, 3000);
+      setTimeout(()=>clearInterval(poll), 10*60*1000);
+    };
+    barBtns.append(mb);
+  }
+  bar.append(countSpan, barBtns);
+  e.vids.appendChild(bar);
+
+  list.forEach((v, idx)=>{
+    const row=document.createElement('div'); row.className='vrow';
+    const meta=document.createElement('div'); meta.className='vmeta';
+    meta.onclick=()=>openVideoPlayer(id, e.name, list, idx);
+    const nm=document.createElement('div'); nm.className='vname'; nm.textContent=v.name;
+    const sub=document.createElement('div'); sub.className='vsub'; sub.textContent=fmtBytes(v.size)+' · '+new Date(v.mtime*1000).toLocaleString('pl-PL');
+    meta.append(nm, sub);
+
+    const btns=document.createElement('div'); btns.className='vbtns';
+    const play=document.createElement('button'); play.type='button'; play.className='primary vplay'; play.textContent='▶ Oglądaj';
+    play.onclick=()=>openVideoPlayer(id, e.name, list, idx);
+    const dl=document.createElement('a'); dl.className='btn';
+    dl.href='api/videos/'+encodeURIComponent(id)+'/'+encodeURIComponent(v.name)+'?download=1';
+    dl.setAttribute('download', v.name);
+    dl.textContent='⬇'; dl.title='Pobierz MP4';
+    const del=document.createElement('button'); del.type='button'; del.className='danger'; del.textContent='Usuń';
+    del.onclick=async()=>{
+      if(!confirm('Usunąć plik '+v.name+'?')) return;
+      try{
+        await api('api/videos/'+encodeURIComponent(id)+'/'+encodeURIComponent(v.name), 'DELETE');
+        toast('Usunięto '+v.name,'ok');
+        loadVideos(id, e);
+      }catch(err){ toast(err.message,'bad'); }
+    };
+    btns.append(play, dl, del);
+    row.append(meta, btns);
+    e.vids.appendChild(row);
+  });
 }
-async function act(a,id,e){
-  if(a==='del'){ if(!confirm('Usunąć timelapse (razem z klatkami i filmami)?')) return; await api('api/timelapses/'+id,'DELETE'); return load(); }
-  if(a==='capture'){ await api('api/timelapses/'+id+'/capture-now','POST'); return; }
-  if(a==='render'){ await api('api/timelapses/'+id+'/render','POST'); return; }
+
+async function act(a, id, e, btn){
+  if(a==='del'){
+    if(!confirm('Usunąć timelapse „'+e.name+'” (razem z klatkami i filmami)?')) return;
+    return busy(btn, async()=>{
+      try{ await api('api/timelapses/'+id,'DELETE'); toast('Usunięto timelapse','ok'); await load(); }
+      catch(err){ toast(err.message,'bad'); }
+    });
+  }
+  if(a==='capture'){
+    return busy(btn, async()=>{
+      try{
+        await api('api/timelapses/'+id+'/capture-now','POST');
+        toast('Łapię klatkę dla „'+e.name+'”…','ok');
+        setTimeout(()=>{ if(editingIds.size===0 && !activeOverlay) load(); }, 2500);
+      }catch(err){ toast(err.message,'bad'); }
+    });
+  }
+  if(a==='render'){
+    return busy(btn, async()=>{
+      try{
+        await api('api/timelapses/'+id+'/render','POST');
+        toast('Renderowanie „'+e.name+'” dodane do kolejki','ok');
+        setTimeout(()=>{ if(editingIds.size===0 && !activeOverlay) load(); }, 1500);
+      }catch(err){ toast(err.message,'bad'); }
+    });
+  }
   if(a==='pause'){
     const t=CFG.timelapses.find(x=>x.id===id);
-    await api('api/timelapses/'+id,'PUT',{enabled: !t.enabled});
-    return load();
+    if(!t) return;
+    return busy(btn, async()=>{
+      try{
+        await api('api/timelapses/'+id,'PUT',{enabled: !t.enabled});
+        toast(!t.enabled ? 'Wznowiono „'+e.name+'”' : 'Wstrzymano „'+e.name+'”','ok');
+        await load();
+      }catch(err){ toast(err.message,'bad'); }
+    });
   }
   if(a==='videos'){
     e.vids.hidden=!e.vids.hidden;
+    e.videosBtn.classList.toggle('active', !e.vids.hidden);
     if(!e.vids.hidden) loadVideos(id, e);
     return;
   }
   if(a==='log'){
     e.pre.hidden=!e.pre.hidden;
-    if(!e.pre.hidden) e.pre.textContent=await (await fetch('api/log/'+id)).text();
+    if(!e.pre.hidden){
+      try{ e.pre.textContent=(await (await fetch('api/log/'+id)).text())||'(brak wpisów w logu)'; }
+      catch(err){ toast(err.message,'bad'); }
+    }
     return;
   }
   if(a==='edit'){
@@ -404,27 +887,31 @@ async function act(a,id,e){
   }
   if(a==='canceledit'){ e.edit.hidden=true; editingIds.delete(id); return; }
   if(a==='saveedit'){
-    try{
-      await api('api/timelapses/'+id, 'PUT', {
-        name: e.ename.value.trim(), rtsp_url: e.eurl.value.trim(), transport: e.etransport.value,
-        interval_sec: +e.einterval.value, render_time: e.erendertime.value,
-        render_fps: +e.efps.value, frame_days: +e.eframedays.value, video_days: +e.evideodays.value,
-        capture_window: e.ecapwindow.value, window_start: e.ewinstart.value, window_end: e.ewinend.value,
-        sun_margin_min: +e.esunmarginval.value,
-        person_detect: e.epersondetect.checked
-      });
-      e.edit.hidden=true;
-      editingIds.delete(id);
-      await load();
-    }catch(err){ alert(err.message); }
+    return busy(btn, async()=>{
+      try{
+        await api('api/timelapses/'+id, 'PUT', {
+          name: e.ename.value.trim(), rtsp_url: e.eurl.value.trim(), transport: e.etransport.value,
+          interval_sec: +e.einterval.value, render_time: e.erendertime.value,
+          render_fps: +e.efps.value, frame_days: +e.eframedays.value, video_days: +e.evideodays.value,
+          capture_window: e.ecapwindow.value, window_start: e.ewinstart.value, window_end: e.ewinend.value,
+          sun_margin_min: +e.esunmarginval.value,
+          person_detect: e.epersondetect.checked
+        });
+        e.edit.hidden=true;
+        editingIds.delete(id);
+        toast('Zapisano zmiany','ok');
+        await load();
+      }catch(err){ toast(err.message,'bad'); }
+    });
   }
 }
+
 $('ncapwindow').onchange=()=>{
-  $('nwindowrange').style.display = $('ncapwindow').value==='time_range' ? '' : 'none';
+  $('nwindowrange').hidden = $('ncapwindow').value!=='time_range';
   const sun = $('ncapwindow').value==='day' || $('ncapwindow').value==='night';
-  $('nsunmargin').style.display = sun ? '' : 'none';
+  $('nsunmargin').hidden = !sun;
 };
-$('addbtn').onclick=async()=>{
+$('addbtn').onclick=()=>busy($('addbtn'), async()=>{
   try{
     await api('api/timelapses','POST',{
       name:$('nname').value.trim(), rtsp_url:$('nurl').value.trim(), transport:$('ntransport').value,
@@ -435,66 +922,69 @@ $('addbtn').onclick=async()=>{
       person_detect:$('npersondetect').checked
     });
     $('nname').value=''; $('nurl').value=''; $('npersondetect').checked=false;
+    $('addDetails').open=false;
+    toast('Dodano nowy timelapse','ok');
     await load();
-  }catch(e){ alert(e.message); }
-};
+  }catch(e){ toast(e.message,'bad'); }
+});
 
-// Ustawienia (miejsce składowania) i miejsce na dysku - osobny, niezależny cykl odświeżania,
-// bo nie dotyka żadnego pola edycji timelapse'u (patrz editingIds powyżej), więc nie musi
-// być wstrzymywany, gdy ktoś akurat edytuje strumień.
+$('refreshBtn').onclick=()=>busy($('refreshBtn'), async()=>{
+  try{ await Promise.all([load(), loadDisk()]); toast('Odświeżono','ok'); }
+  catch(e){ toast(e.message,'bad'); }
+});
+
 const STORAGE_PRESETS=['/data','/media/timelapse_rtsp_storage','/share/timelapse_rtsp'];
 async function loadSettings(){
   const s=await api('api/settings');
   if(STORAGE_PRESETS.includes(s.storage_dir)){
-    $('sdirpreset').value=s.storage_dir; $('sdircustomwrap').style.display='none';
+    $('sdirpreset').value=s.storage_dir; $('sdircustomwrap').hidden=true;
   }else{
-    $('sdirpreset').value='custom'; $('sdircustomwrap').style.display=''; $('sdircustom').value=s.storage_dir;
+    $('sdirpreset').value='custom'; $('sdircustomwrap').hidden=false; $('sdircustom').value=s.storage_dir;
   }
   $('durl').value=s.doods_url||''; $('ddetector').value=s.doods_detector||'default';
   $('dconf').value=s.doods_confidence||50;
-  $('dauth').placeholder=s.doods_auth_key_set?'ustawiony - pozostaw puste, żeby nie zmieniać':'pozostaw puste, jeśli bez autoryzacji';
+  $('dauth').placeholder=s.doods_auth_key_set?'ustawiony — pozostaw puste, żeby nie zmieniać':'pozostaw puste, jeśli bez autoryzacji';
 }
-$('sdirpreset').onchange=()=>{ $('sdircustomwrap').style.display = $('sdirpreset').value==='custom' ? '' : 'none'; };
-$('sdirsave').onclick=async()=>{
+$('sdirpreset').onchange=()=>{ $('sdircustomwrap').hidden = $('sdirpreset').value!=='custom'; };
+$('sdirsave').onclick=()=>busy($('sdirsave'), async()=>{
   const dir=$('sdirpreset').value==='custom' ? $('sdircustom').value.trim() : $('sdirpreset').value;
   try{
     await api('api/settings','POST',{storage_dir:dir});
-    const ok=$('sdirok'); ok.style.display='inline'; clearTimeout(ok._t); ok._t=setTimeout(()=>ok.style.display='none', 4000);
+    toast('Zapisano miejsce składowania','ok');
     loadDisk();
-  }catch(e){ alert(e.message); }
-};
-$('dsave').onclick=async()=>{
+  }catch(e){ toast(e.message,'bad'); }
+});
+$('dsave').onclick=()=>busy($('dsave'), async()=>{
   try{
     const body={doods_url:$('durl').value.trim(), doods_detector:$('ddetector').value.trim(), doods_confidence:+$('dconf').value};
     if($('dauth').value.trim()) body.doods_auth_key=$('dauth').value.trim();
     await api('api/settings','POST',body);
     $('dauth').value='';
-    const ok=$('dok'); ok.style.display='inline'; clearTimeout(ok._t); ok._t=setTimeout(()=>ok.style.display='none', 4000);
+    toast('Zapisano ustawienia DOODS','ok');
     loadSettings();
-  }catch(e){ alert(e.message); }
-};
-function fmtGB(bytes){ return (bytes/1e9).toFixed(1)+' GB'; }
+  }catch(e){ toast(e.message,'bad'); }
+});
 async function loadDisk(){
   try{
     const d=await api('api/diskspace');
+    DISK=d;
     $('diskinfo').textContent='Miejsce w '+d.path+': wolne '+d.percent_free.toFixed(1)+'% ('+fmtGB(d.free)+' z '+fmtGB(d.total)+')';
     const w=$('diskwarn');
     if(d.low){
-      w.style.display='';
-      w.textContent='⚠ Mało miejsca na dysku w '+d.path+': tylko '+d.percent_free.toFixed(1)+'% wolnego. '+
-        'Usuń stare pliki, zmniejsz retencję klatek/wideo powyżej albo zmień miejsce składowania.';
+      w.hidden=false;
+      w.textContent='⚠ Mało miejsca na dysku w '+d.path+': tylko '+d.percent_free.toFixed(1)+'% wolnego. Usuń stare pliki, zmniejsz retencję albo zmień katalog.';
     }else{
-      w.style.display='none';
+      w.hidden=true;
     }
+    updateSummary();
   }catch(e){}
 }
+
 loadSettings();
 loadDisk();
-setInterval(loadDisk, 15000);
+setInterval(()=>{ if(!activeOverlay) loadDisk(); }, 15000);
 
 load();
-// Dopóki jakikolwiek formularz edycji jest otwarty, cykliczne odświeżanie w ogóle się nie
-// wykonuje - ani zapytanie do serwera, ani dotknięcie DOM (patrz komentarz w render()).
-setInterval(()=>{ if(editingIds.size===0) load(); }, 5000);
+setInterval(()=>{ if(editingIds.size===0 && !activeOverlay) load(); }, 5000);
 </script>
 </body></html>

@@ -45,9 +45,10 @@ export const PropertiesPanel: React.FC = () => {
     return (
       <div
         style={{
-          width: '300px',
+          width: '268px',
+          flexShrink: 0,
           backgroundColor: '#1e1e1e',
-          padding: '16px',
+          padding: '14px',
           borderLeft: '1px solid #333',
           color: '#ccc',
           overflowY: 'auto'
@@ -263,9 +264,10 @@ export const PropertiesPanel: React.FC = () => {
   return (
     <div
       style={{
-        width: '300px',
+        width: '268px',
+        flexShrink: 0,
         backgroundColor: '#1e1e1e',
-        padding: '16px',
+        padding: '14px',
         borderLeft: '1px solid #333',
         color: '#ccc',
         overflowY: 'auto'
