@@ -10,7 +10,8 @@
   --bg:#0B0F17;--card:rgba(17,24,39,.78);--card-solid:#111827;--block:rgba(28,39,60,.56);--field:rgba(9,13,22,.82);
   --line:rgba(148,163,184,.16);--line-strong:rgba(148,163,184,.28);
   --ink:#F1F5F9;--text:#CBD5E1;--muted:#94A3B8;
-  --amber:#F59E0B;--amber2:#FB923C;--amberbg:rgba(245,158,11,.14);--amberline:rgba(245,158,11,.42);
+  --amber:#60A5FA;--amber2:#3B82F6;--amberbg:rgba(59,130,246,.14);--amberline:rgba(96,165,250,.36);
+  --pri1:#2563EB;--pri2:#3B82F6;
   --blue:#38BDF8;--bad:#F43F5E;--badbg:rgba(244,63,94,.14);--badline:rgba(244,63,94,.42);--ok:#22C55E;
   --shadow:0 12px 32px rgba(0,0,0,.36),inset 0 1px 0 rgba(255,255,255,.05);
   --shadow-sm:0 4px 14px rgba(0,0,0,.22),inset 0 1px 0 rgba(255,255,255,.04);
@@ -24,7 +25,7 @@
 html{-webkit-text-size-adjust:100%}
 body{
   margin:0;min-height:100vh;color:var(--ink);font:15px/1.55 var(--sans);-webkit-font-smoothing:antialiased;
-  background:radial-gradient(ellipse 75% 45% at 12% -8%,rgba(56,189,248,.11),transparent 62%),radial-gradient(ellipse 65% 42% at 88% -12%,rgba(245,158,11,.10),transparent 58%),#0B0F17;
+  background:radial-gradient(ellipse 75% 45% at 12% -8%,rgba(56,189,248,.08),transparent 62%),radial-gradient(ellipse 65% 42% at 88% -12%,rgba(59,130,246,.07),transparent 58%),#0B0F17;
   background-attachment:fixed;overflow-x:hidden;overflow-wrap:anywhere;
 }
 button,input,select,.btn{font-family:var(--sans)}
@@ -54,10 +55,10 @@ button,.btn{
 button:hover:not(:disabled),.btn:hover{background:rgba(51,65,85,.88);border-color:var(--line-strong);transform:translateY(-1px)}
 button:active:not(:disabled),.btn:active{transform:translateY(0) scale(.985)}
 button.primary,.btn.primary{
-  background:linear-gradient(135deg,var(--amber) 0%,var(--amber2) 100%);
-  border-color:transparent;color:#0B0F17;font-weight:700;box-shadow:0 4px 16px rgba(245,158,11,.28);
+  background:linear-gradient(135deg,var(--pri1) 0%,var(--pri2) 100%);
+  border-color:transparent;color:#F8FAFC;font-weight:600;box-shadow:0 3px 12px rgba(37,99,235,.26);
 }
-button.primary:hover:not(:disabled),.btn.primary:hover{filter:brightness(1.08);box-shadow:0 6px 20px rgba(245,158,11,.40);color:#0B0F17}
+button.primary:hover:not(:disabled),.btn.primary:hover{filter:brightness(1.08);box-shadow:0 4px 16px rgba(37,99,235,.36);color:#F8FAFC}
 button.danger{background:var(--badbg);border-color:var(--badline);color:var(--bad)}
 button.danger:hover:not(:disabled){background:rgba(244,63,94,.24);border-color:var(--bad)}
 button:disabled{opacity:.5;cursor:wait;transform:none}

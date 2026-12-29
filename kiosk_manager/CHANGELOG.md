@@ -1,3 +1,6 @@
+## 1.6.4
+- **Stonowana, nowoczesna kolorystyka interfejsu:** zastąpiono jaskrawy żółto-pomarańczowy akcent (`#F59E0B` / `#FB923C`) spokojnym, eleganckim błękitem (`#2563EB` → `#3B82F6` z białym tekstem na przyciskach głównych i stonowanym `#60A5FA` na etykietach), spójnym z panelem `kiosk-setup 1:1.0.69`.
+
 ## 1.6.3
 - **Informacje o dostępnych aktualizacjach systemu operacyjnego (apt), nie tylko o samej wersji kiosk-setup.** Każda karta kiosku pokazuje teraz w statystykach pozycję „System”: nie sprawdzono / aktualny / liczbę dostępnych aktualizacji (z listą pakietów po najechaniu). W sekcji „Więcej” doszły przyciski **„Sprawdź aktualizacje systemu”** i (gdy są dostępne) **„Zainstaluj aktualizacje systemu (N)”** — wywołują te same, istniejące już w `kiosk-api` punkty `/api/os/check` i `/api/os/upgrade` przez istniejący mostek `/k/<id>/…`, bez żadnych zmian w `kiosk-setup`.
 

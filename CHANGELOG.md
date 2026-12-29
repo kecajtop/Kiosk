@@ -1,5 +1,11 @@
 # Zmiany
 
+## 1.0.69 (2026-12-29)
+- **Stonowana, nowoczesna kolorystyka panelu WWW (koniec z jaskrawym żółtym/pomarańczowym):**
+  - Zastąpiono rażący neonowy bursztyn/żółć (`#F59E0B` / `#FB923C`) spokojnym, eleganckim błękitem łupkowym (`#2563EB` → `#3B82F6` z białym tekstem na przyciskach głównych i aktywnych zakładkach, stonowany `#60A5FA` na zaznaczeniach, suwakach i checkboxach).
+  - Elementy `<code>` (adresy URL MJPEG / zrzutu ekranu / tematy MQTT) używają teraz czytelnego, delikatnego lodowego błękitu (`#93C5FD` w motywie ciemnym, `#1D4ED8` w jasnym) zamiast jaskrawej żółci.
+  - Analogicznie ujednolicono paletę w dodatku Home Assistant **Kioski (`kiosk_manager 1.6.4`)**.
+
 ## 1.0.68 (2026-12-29)
 - **Odtwarzacz starych formatów muzycznych 8-bit / MS-DOS (`SID`, `MOD`, `XM`, `S3M`, `IT`, `NSF`, `GBS`, `SPC`, `VGM`, `AY`, `SAP`, `AdLib OPL2/OPL3`, `MIDI`):**
   - **5 autentycznych skórek inspirowanych oryginalnymi odtwarzaczami MS-DOS i C64:** **Open Cubic Player (DOS 1994)**, **FastTracker II (DOS 1995)**, **Impulse Tracker (DOS 1996)**, **Commodore 64 SIDPLAY (64K RAM SYSTEM)** oraz **Scream Tracker 3 (CRT Zielony)** — z żywym 16-pasmowym analizatorem widma (peak-hold), oscyloskopem stereo PCM na żywo, listą sampli/kredytów z nagłówków binarnych (`.sid`, `.mod`, `.xm`, `.s3m`, `.it`, `.nsf`, `.sap`, `.spc`) oraz obsługą sub-utworów (`SUB - / SUB +`).

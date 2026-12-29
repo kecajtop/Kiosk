@@ -1,9 +1,9 @@
 {
     "package": "kiosk-setup",
-    "version": "1:1.0.68",
-    "url": "https://raw.githubusercontent.com/kecajtop/Kiosk/main/releases/kiosk-setup_1.0.68_amd64.deb",
-    "sha256": "ca82b4a3fd99a807dc92b3906d96679f1cb0572ca3ef6851c0dc0fbfd992cef0",
-    "size": 23338258,
+    "version": "1:1.0.69",
+    "url": "https://raw.githubusercontent.com/kecajtop/Kiosk/main/releases/kiosk-setup_1.0.69_amd64.deb",
+    "sha256": "0496c7d022b502fc365178f4af1fe2ba182f47fbad3655aa299a91cd307688e1",
+    "size": 23338502,
     "date": "2026-12-29",
-    "notes": "Nowy odtwarzacz muzyki retro 8-bit / MS-DOS (SID, MOD, XM, S3M, IT, NSF, AdLib OPL2, VGM, AY, SAP): 5 autentycznych skorek (Open Cubic Player, FastTracker II, Impulse Tracker, C64 SIDPLAY, Scream Tracker 3), zywy analizator widma 16-pasmowy i oscyloskop PCM, pelnoekranowy tryb na kiosku (kiosk-retro) i w przegladarce (/retro), wgrywanie plikow i paczek .zip, 3 wbudowane utwory demo .mod oraz silniki sidplayfp/openmpt123/xmp/adplay/ocp."
+    "notes": "Stonowana, elegancka kolorystyka panelu WWW (koniec z jaskrawym zoltym/pomaranczowym): spokojny blekit na przyciskach glownych, zakladkach, suwakach i blokach URL/kodu."
 }
