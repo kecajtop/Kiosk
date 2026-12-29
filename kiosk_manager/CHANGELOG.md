@@ -1,3 +1,6 @@
+## 1.6.1
+- **Naprawa: dodatek sam nękał fałszywym powiadomieniem „Nowa wersja dodatku Kioski: 1.6.0 (masz 1.5.1)”, mimo że 1.6.0 był już zainstalowany.** Stała `ADDON_VERSION` w `server.py` nie została zaktualizowana przy wydaniu 1.6.0 (zostawała przy 1.5.1), więc panel porównywał najnowszą wersję z GitHuba z własną, nieaktualną stałą zamiast z faktycznie zainstalowaną wersją. Teraz dodatek pyta Supervisora HA (`/addons/self/info`) o naprawdę zainstalowaną wersję zamiast polegać na ręcznie synchronizowanej stałej — ten rodzaj rozjazdu nie powtórzy się przy kolejnych wydaniach.
+
 ## 1.6.0
 - **Nowoczesny interfejs WWW (Obsidian Glass):** zastąpiono toporny styl oliwkowo-terminalowy zaokrąglonymi, półprzezroczystymi kartami z subtelną poświatą, czytelną typografią bezszeryfową (monospace tylko dla adresów/wersji), kafelkami telemetrii z paskiem statusu online/offline, gradientowymi przyciskami z mikro-animacjami oraz nowoczesnymi oknami dialogowymi z rozmytym tłem.
 

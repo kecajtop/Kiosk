@@ -38,16 +38,33 @@ ENTITY_RE = re.compile(r"^(switch|light|input_boolean|button|script)\.[a-z0-9_]{
 SCHED_TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 DAY_KEYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]   # kolejność wg time.struct_time.tm_wday (0=pon)
 LOCK = threading.Lock()
-ADDON_VERSION = "1.5.1"          # = version w config.yaml
+ADDON_VERSION = "1.6.1"          # = version w config.yaml
 RAW = "https://raw.githubusercontent.com/kecajtop/Kiosk/main/"
 _LATEST = {"t": 0, "data": None}
+
+
+def installed_addon_version():
+    """Naprawdę zainstalowana wersja wg Supervisora — nie licz na to, że ADDON_VERSION w tym pliku
+    zawsze zostanie ręcznie zsynchronizowany z config.yaml przy każdym wydaniu (już raz się
+    rozjechały, dodatek bezpodstawnie nękał o „nową" wersję, którą de facto już miał)."""
+    tok = supervisor_token()
+    if tok:
+        try:
+            req = urllib.request.Request("http://supervisor/addons/self/info", headers={"Authorization": "Bearer " + tok})
+            with urllib.request.urlopen(req, timeout=5) as r:
+                v = json.load(r)["data"].get("version")
+            if v:
+                return str(v)
+        except Exception as e:
+            log("addons/self/info (Supervisor): %s" % e)
+    return ADDON_VERSION
 
 
 def latest_versions():
     """Najnowsze wydania z GitHuba: kiosk-setup (pełna/light) i ten dodatek — pamiętane 1 h."""
     if _LATEST["data"] and time.time() - _LATEST["t"] < 3600:
         return _LATEST["data"]
-    out = {"addon_installed": ADDON_VERSION}
+    out = {"addon_installed": installed_addon_version()}
     for key, f in (("full", "update.json"), ("light", "update-light.json")):
         try:
             with urllib.request.urlopen(RAW + f, timeout=10) as r:
