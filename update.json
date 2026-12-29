@@ -1,9 +1,9 @@
 {
     "package": "kiosk-setup",
-    "version": "1:1.0.58",
-    "url": "https://raw.githubusercontent.com/kecajtop/Kiosk/main/releases/kiosk-setup_1.0.58_amd64.deb",
-    "sha256": "5d6e4ab330ce24841dbf11ffda49bf28510d6a16d494c7cb420177ce874225af",
-    "size": 23110230,
+    "version": "1:1.0.59",
+    "url": "https://raw.githubusercontent.com/kecajtop/Kiosk/main/releases/kiosk-setup_1.0.59_amd64.deb",
+    "sha256": "0ce724d25693b51664b8846e3128f7dd508eb0e3efd497ad514ec7ceb46a55ce",
+    "size": 23081184,
     "date": "2026-12-29",
-    "notes": "Natywna pelnoekranowa mapa Meshtastic (kiosk-mesh-map w Python/Tkinter bez zaleznosci od Chromium — koniec z ekranem z logo kecaj), ukrycie zdublowanej pigulki w czasie mapy i czyszczenie SingletonLock Chromium."
+    "notes": "Krytyczna naprawa: kiosk-api nie startowal po aktualizacji do 1.0.58 (SyntaxError, usluga w petli auto-restart) — poprzedni commit przypadkiem obcial plik kiosk-api o ponad 1300 linii. Przywrocono pelna tresc panelu WWW i endpoint /api/meshtastic/map, z zachowaniem trybu ekranu meshmap i poprawki uprawnien z 1.0.58."
 }
