@@ -1,31 +1,142 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { useEditorStore } from '../store/editorStore';
 import { serializePageForPreview } from '../utils/lvglPreviewSerializer';
 import { renderLvglScene } from '../wasm/lvglPreview';
 import { parseHexColor } from '../utils/colorUtils';
+import {
+  renderEmulatedScreen,
+  EmulatorRuntimeState,
+  HitRegion
+} from '../emulator/lvglEmulator';
 
-// Pokazuje stronę renderowaną przez PRAWDZIWY LVGL (skompilowany do WebAssembly, patrz
-// wasm/README.md), a nie przez przybliżenie CSS używane w CanvasWidget.tsx. To widok
-// tylko-do-podglądu w v1: nie da się w nim przeciągać/edytować widgetów (edycja zostaje
-// w zwykłym Canvas.tsx) — to jedyny sposób, żeby sprawdzić, jak layout faktycznie wygląda
-// w realnym LVGL, bez przebudowy ESPHome.
+type EngineMode = 'emulator' | 'wasm';
+
+const INITIAL_RUNTIME: EmulatorRuntimeState = {
+  values: {},
+  checked: {},
+  selected: {},
+  activeTab: {},
+  activeTile: {},
+  pressedKey: null,
+  animTimeMs: 0,
+};
+
+// Interaktywny emulator ekranu ESPHome LVGL (Canvas 2D) z opcją przełączenia na surowy
+// silnik WASM LVGL v9. Renderuje wszystkie 22 widgety ESPHome (w tym arc z kątami/indicator/knob,
+// meter z wieloma skalami i gradientowym tick_style, buttonmatrix, tabview, tileview, qrcode,
+// spinner, polskie znaki i ikony MDI/Material, FLEX/GRID, theme, top_layer) oraz obsługuje dotyk.
 export const RealLvglPreview: React.FC = () => {
-  const { displaySize, previewScale, config, currentPageId } = useEditorStore();
+  const { displaySize, previewScale, config, currentPageId, setCurrentPage } = useEditorStore();
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const hitsRef = useRef<HitRegion[]>([]);
+  const draggingRef = useRef<HitRegion | null>(null);
+
+  const [engine, setEngine] = useState<EngineMode>('emulator');
+  const [showBezel, setShowBezel] = useState(true);
+  const [roundMask, setRoundMask] = useState(false);
+  const [inspectorOn, setInspectorOn] = useState(false);
+  const [runtime, setRuntime] = useState<EmulatorRuntimeState>(INITIAL_RUNTIME);
+  const [hoverInfo, setHoverInfo] = useState<{ px: number; py: number; hit: HitRegion | null } | null>(null);
+  const [widgetCount, setWidgetCount] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [skippedTypes, setSkippedTypes] = useState<string[]>([]);
   const [rendering, setRendering] = useState(false);
+  const [fontTick, setFontTick] = useState(0);
+
   const scaleFactor = previewScale / 100;
-  const currentPage = config.pages.find(p => p.id === currentPageId);
-  const rawBg = currentPage?.bg_color !== undefined ? currentPage.bg_color : config.bg_color;
+  const pages = config.pages || [];
+  const currentPageIndex = pages.findIndex(p => p.id === currentPageId);
+  const currentPage = pages[currentPageIndex] || pages[0];
+  const rawBg = currentPage?.bg_color !== undefined
+    ? currentPage.bg_color
+    : (config.bg_color !== undefined ? config.bg_color : config.disp_bg_color);
   const bgColor = rawBg !== undefined ? parseHexColor(rawBg, config.colors) : '#ffffff';
 
+  // Auto-enable round mask hint when display is 240x240 (GC9A01)
   useEffect(() => {
+    if (displaySize.width === 240 && displaySize.height === 240) {
+      setRoundMask(true);
+    } else if (displaySize.width !== displaySize.height) {
+      setRoundMask(false);
+    }
+  }, [displaySize.width, displaySize.height]);
+
+  // Re-render automatically once async web fonts (Google Fonts / Material / MDI) finish loading
+  useEffect(() => {
+    const fonts = (document as any).fonts;
+    if (!fonts || !fonts.ready) return;
+    let alive = true;
+    fonts.ready.then(() => {
+      if (alive) setFontTick((t) => t + 1);
+    });
+    return () => { alive = false; };
+  }, [config.fonts]);
+
+  // Render in Emulator (Canvas 2D) mode
+  useEffect(() => {
+    if (engine !== 'emulator') return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    canvas.width = displaySize.width;
+    canvas.height = displaySize.height;
+    setError(null);
+    setSkippedTypes([]);
+
+    let rafId = 0;
+    let alive = true;
+    const startTs = performance.now();
+
+    const drawFrame = (nowTs: number) => {
+      if (!alive) return;
+      const frame = renderEmulatedScreen(
+        ctx,
+        displaySize.width,
+        displaySize.height,
+        config,
+        currentPageId,
+        { ...runtime, animTimeMs: nowTs - startTs }
+      );
+      hitsRef.current = frame.hits;
+      setWidgetCount(frame.widgetCount);
+
+      // Draw inspector highlight box if active
+      if (inspectorOn && hoverInfo?.hit) {
+        const h = hoverInfo.hit;
+        ctx.save();
+        ctx.strokeStyle = '#61dafb';
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([4, 3]);
+        ctx.strokeRect(h.x + 0.5, h.y + 0.5, Math.max(1, h.w - 1), Math.max(1, h.h - 1));
+        ctx.restore();
+      }
+
+      if (frame.hasAnimations) {
+        rafId = requestAnimationFrame(drawFrame);
+      }
+    };
+
+    drawFrame(startTs);
+    return () => {
+      alive = false;
+      if (rafId) cancelAnimationFrame(rafId);
+    };
+  }, [engine, config, currentPageId, displaySize.width, displaySize.height, runtime, inspectorOn, hoverInfo, fontTick]);
+
+  // Render in WASM LVGL v9 mode
+  useEffect(() => {
+    if (engine !== 'wasm') return;
     let cancelled = false;
     const timer = setTimeout(() => {
       setRendering(true);
-      const scene = serializePageForPreview(config, currentPageId, displaySize);
+      const scene = serializePageForPreview(config, currentPageId, {
+        width: displaySize.width,
+        height: displaySize.height,
+      });
       setSkippedTypes(scene.skippedTypes || []);
+      setWidgetCount(scene.widgets.length);
       renderLvglScene(displaySize.width, displaySize.height, scene)
         .then((rgba) => {
           if (cancelled) return;
@@ -36,9 +147,6 @@ export const RealLvglPreview: React.FC = () => {
           canvas.height = displaySize.height;
           const ctx = canvas.getContext('2d');
           if (!ctx) return;
-          // TS 5.7+ zapożycza generyczny typ `Uint8ClampedArray<ArrayBufferLike>` z HEAPU8
-          // (bufor WASM może być `SharedArrayBuffer` przy ALLOW_MEMORY_GROWTH), ale w runtime
-          // to zwykła, świeżo zaalokowana tablica — rzutowanie jest tu bezpieczne.
           const imageData = new ImageData(rgba as Uint8ClampedArray<ArrayBuffer>, displaySize.width, displaySize.height);
           ctx.putImageData(imageData, 0, 0);
         })
@@ -49,13 +157,160 @@ export const RealLvglPreview: React.FC = () => {
         .finally(() => {
           if (!cancelled) setRendering(false);
         });
-    }, 150); // debounce - unikamy przerenderowania przy każdym pojedynczym znaku wpisywanym w polu
+    }, 120);
 
     return () => {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [config, currentPageId, displaySize.width, displaySize.height]);
+  }, [engine, config, currentPageId, displaySize.width, displaySize.height]);
+
+  const executePageAction = useCallback((then: any) => {
+    if (!then) return;
+    const actions = Array.isArray(then) ? then : [then];
+    for (const action of actions) {
+      if (!action || typeof action !== 'object') continue;
+      if ('lvgl.page.show' in action) {
+        const target = action['lvgl.page.show'];
+        if (target && pages.find((p) => p.id === target)) setCurrentPage(target);
+      } else if ('lvgl.page.next' in action && currentPageIndex < pages.length - 1) {
+        setCurrentPage(pages[currentPageIndex + 1].id);
+      } else if ('lvgl.page.previous' in action && currentPageIndex > 0) {
+        setCurrentPage(pages[currentPageIndex - 1].id);
+      }
+    }
+  }, [pages, currentPageIndex, setCurrentPage]);
+
+  const clientToDevicePx = (e: React.MouseEvent<HTMLCanvasElement>): { px: number; py: number } => {
+    const canvas = canvasRef.current;
+    if (!canvas) return { px: 0, py: 0 };
+    const rect = canvas.getBoundingClientRect();
+    const px = ((e.clientX - rect.left) / rect.width) * displaySize.width;
+    const py = ((e.clientY - rect.top) / rect.height) * displaySize.height;
+    return { px, py };
+  };
+
+  const findTopHit = (px: number, py: number, preferInteractive: boolean): HitRegion | null => {
+    const hits = hitsRef.current;
+    const interactiveTypes = new Set(['button', 'slider', 'switch', 'checkbox', 'arc', 'dropdown', 'roller', 'buttonmatrix', 'tabview', 'tileview']);
+    if (preferInteractive) {
+      for (let i = hits.length - 1; i >= 0; i--) {
+        const h = hits[i];
+        if (px >= h.x && px <= h.x + h.w && py >= h.y && py <= h.y + h.h) {
+          if (h.subKind || interactiveTypes.has(h.widget.type)) return h;
+        }
+      }
+    }
+    for (let i = hits.length - 1; i >= 0; i--) {
+      const h = hits[i];
+      if (px >= h.x && px <= h.x + h.w && py >= h.y && py <= h.y + h.h) return h;
+    }
+    return null;
+  };
+
+  const updateRangeFromPointer = (hit: HitRegion, px: number, py: number) => {
+    const w = hit.widget as any;
+    const minV = typeof w.min_value === 'number' ? w.min_value : 0;
+    const maxV = typeof w.max_value === 'number' ? w.max_value : 100;
+    if (hit.widget.type === 'slider') {
+      const isVertical = hit.h > hit.w * 1.4;
+      const ratio = isVertical
+        ? 1 - (py - hit.y) / Math.max(1, hit.h)
+        : (px - hit.x) / Math.max(1, hit.w);
+      const clamped = Math.max(0, Math.min(1, ratio));
+      const val = Math.round(minV + clamped * (maxV - minV));
+      setRuntime((prev) => ({ ...prev, values: { ...prev.values, [hit.key]: val } }));
+    } else if (hit.widget.type === 'arc' && w.adjustable !== false) {
+      const cx = hit.x + hit.w / 2;
+      const cy = hit.y + hit.h / 2;
+      let deg = (Math.atan2(py - cy, px - cx) * 180) / Math.PI;
+      if (deg < 0) deg += 360;
+      const rot = typeof w.rotation === 'number' ? w.rotation : 0;
+      const startDeg = ((typeof w.start_angle === 'number' ? w.start_angle : 135) + rot + 360) % 360;
+      const endDeg = ((typeof w.end_angle === 'number' ? w.end_angle : 45) + rot + 360) % 360;
+      const sweep = ((endDeg - startDeg) % 360 + 360) % 360 || 360;
+      const rel = ((deg - startDeg) % 360 + 360) % 360;
+      const ratio = rel <= sweep ? rel / sweep : (rel - sweep < (360 - sweep) / 2 ? 1 : 0);
+      const val = Math.round(minV + Math.max(0, Math.min(1, ratio)) * (maxV - minV));
+      setRuntime((prev) => ({ ...prev, values: { ...prev.values, [hit.key]: val } }));
+    }
+  };
+
+  const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (engine !== 'emulator') return;
+    const { px, py } = clientToDevicePx(e);
+    const hit = findTopHit(px, py, true);
+    if (!hit) return;
+
+    if (hit.subKind === 'tab' && hit.subIndex !== undefined) {
+      const parentKey = hit.key.split(':tab:')[0];
+      setRuntime((prev) => ({ ...prev, activeTab: { ...prev.activeTab, [parentKey]: hit.subIndex! } }));
+      return;
+    }
+    if (hit.subKind === 'tile' && hit.subIndex !== undefined) {
+      const parentKey = hit.key.split(':tile:')[0];
+      setRuntime((prev) => ({ ...prev, activeTile: { ...prev.activeTile, [parentKey]: hit.subIndex! } }));
+      return;
+    }
+    if (hit.subKind === 'matrix_btn') {
+      setRuntime((prev) => ({ ...prev, pressedKey: hit.key }));
+      const btn = hit.subPayload;
+      const then = btn?.on_press?.then ?? btn?.on_click?.then ?? btn?.on_press;
+      if (then) executePageAction(then);
+      return;
+    }
+
+    const w = hit.widget as any;
+    if (hit.widget.type === 'button') {
+      setRuntime((prev) => ({ ...prev, pressedKey: hit.key }));
+      const then = w.on_click?.then ?? w.on_press?.then ?? w.on_click ?? w.on_press;
+      if (then) executePageAction(then);
+    } else if (hit.widget.type === 'switch' || hit.widget.type === 'checkbox') {
+      setRuntime((prev) => {
+        const cur = hit.key in prev.checked ? prev.checked[hit.key] : Boolean(w.checked);
+        return { ...prev, checked: { ...prev.checked, [hit.key]: !cur } };
+      });
+    } else if (hit.widget.type === 'slider' || hit.widget.type === 'arc') {
+      draggingRef.current = hit;
+      updateRangeFromPointer(hit, px, py);
+    } else if (hit.widget.type === 'dropdown' || hit.widget.type === 'roller') {
+      const opts = Array.isArray(w.options) ? w.options : String(w.options || '').split('\n').filter(Boolean);
+      if (opts.length > 1) {
+        setRuntime((prev) => {
+          const cur = hit.key in prev.selected ? prev.selected[hit.key] : (w.selected || 0);
+          return { ...prev, selected: { ...prev.selected, [hit.key]: (cur + 1) % opts.length } };
+        });
+      }
+    }
+  };
+
+  const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (engine !== 'emulator') return;
+    const { px, py } = clientToDevicePx(e);
+    if (draggingRef.current) {
+      updateRangeFromPointer(draggingRef.current, px, py);
+    }
+    if (inspectorOn) {
+      const hit = findTopHit(px, py, false);
+      setHoverInfo({ px: Math.round(px), py: Math.round(py), hit });
+    }
+  };
+
+  const handleMouseUp = () => {
+    draggingRef.current = null;
+    if (runtime.pressedKey !== null) {
+      setRuntime((prev) => ({ ...prev, pressedKey: null }));
+    }
+  };
+
+  const handleDownloadScreenshot = () => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const a = document.createElement('a');
+    a.href = canvas.toDataURL('image/png');
+    a.download = `lvgl-${currentPageId || 'screen'}-${displaySize.width}x${displaySize.height}.png`;
+    a.click();
+  };
 
   return (
     <div
@@ -65,32 +320,144 @@ export const RealLvglPreview: React.FC = () => {
         minHeight: 0,
         display: 'flex',
         flexDirection: 'column',
-        backgroundColor: '#252526',
+        backgroundColor: '#1b1d21',
         overflow: 'hidden',
         position: 'relative'
       }}
     >
+      {/* Emulator header strip */}
       <div style={{
         flexShrink: 0,
         display: 'flex',
+        flexWrap: 'wrap',
         alignItems: 'center',
-        justifyContent: 'center',
+        justifyContent: 'space-between',
         gap: '8px',
-        padding: '5px 12px',
-        backgroundColor: '#202022',
+        padding: '6px 12px',
+        backgroundColor: '#202226',
         borderBottom: '1px solid #333',
         fontSize: '12px',
-        color: '#fff',
-        fontWeight: 500
+        color: '#ddd'
       }}>
-        <span>🔍 Prawdziwy podgląd LVGL</span>
-        <span style={{ color: '#666' }}>•</span>
-        <span style={{ color: '#ccc', fontVariantNumeric: 'tabular-nums' }}>
-          {displaySize.width} × {displaySize.height} px ({previewScale}%)
-        </span>
-        {rendering && <span style={{ color: '#888' }}>renderowanie…</span>}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          <div style={{
+            display: 'inline-flex',
+            backgroundColor: '#141619',
+            border: '1px solid #3c3c3c',
+            borderRadius: '5px',
+            padding: '2px',
+            gap: '2px'
+          }}>
+            <button
+              onClick={() => setEngine('emulator')}
+              style={{
+                backgroundColor: engine === 'emulator' ? '#007acc' : 'transparent',
+                color: engine === 'emulator' ? '#fff' : '#aaa',
+                border: 'none',
+                borderRadius: '3px',
+                padding: '3px 9px',
+                cursor: 'pointer',
+                fontSize: '12px',
+                fontWeight: engine === 'emulator' ? 600 : 400
+              }}
+              title="Pełny emulator ekranu ESPHome LVGL (wszystkie widgety, czcionki, ikony, dotyk, FLEX/GRID)"
+            >
+              Emulator ESPHome
+            </button>
+            <button
+              onClick={() => setEngine('wasm')}
+              style={{
+                backgroundColor: engine === 'wasm' ? '#007acc' : 'transparent',
+                color: engine === 'wasm' ? '#fff' : '#aaa',
+                border: 'none',
+                borderRadius: '3px',
+                padding: '3px 9px',
+                cursor: 'pointer',
+                fontSize: '12px',
+                fontWeight: engine === 'wasm' ? 600 : 400
+              }}
+              title="Surowy silnik LVGL v9 WebAssembly (ograniczony zestaw widgetów i czcionek)"
+            >
+              WASM LVGL v9
+            </button>
+          </div>
+
+          <span style={{ color: '#ccc', fontVariantNumeric: 'tabular-nums' }}>
+            {displaySize.width} × {displaySize.height} px ({previewScale}%) · {widgetCount} elem.
+          </span>
+          {rendering && <span style={{ color: '#61dafb' }}>renderowanie…</span>}
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+          {pages.length > 1 && (
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+              <button
+                className="tb-btn"
+                disabled={currentPageIndex <= 0}
+                onClick={() => currentPageIndex > 0 && setCurrentPage(pages[currentPageIndex - 1].id)}
+                title="Poprzednia strona"
+                style={{ padding: '4px 7px' }}
+              >
+                ‹
+              </button>
+              <span style={{ color: '#61dafb', fontWeight: 600, padding: '0 4px' }}>
+                {currentPage?.id || 'main'} ({currentPageIndex + 1}/{pages.length})
+              </span>
+              <button
+                className="tb-btn"
+                disabled={currentPageIndex >= pages.length - 1}
+                onClick={() => currentPageIndex < pages.length - 1 && setCurrentPage(pages[currentPageIndex + 1].id)}
+                title="Następna strona"
+                style={{ padding: '4px 7px' }}
+              >
+                ›
+              </button>
+            </div>
+          )}
+
+          <button
+            className={showBezel ? 'tb-btn tb-btn-active' : 'tb-btn'}
+            onClick={() => setShowBezel(!showBezel)}
+            title="Pokaż/ukryj realistyczną ramkę wyświetlacza"
+          >
+            Ramka
+          </button>
+          <button
+            className={roundMask ? 'tb-btn tb-btn-active' : 'tb-btn'}
+            onClick={() => setRoundMask(!roundMask)}
+            title="Maska okrągłego ekranu (np. GC9A01 240×240 / 480×480)"
+          >
+            Okrągły
+          </button>
+          {engine === 'emulator' && (
+            <>
+              <button
+                className={inspectorOn ? 'tb-btn tb-btn-active' : 'tb-btn'}
+                onClick={() => { setInspectorOn(!inspectorOn); setHoverInfo(null); }}
+                title="Inspektor pikseli i ramek widgetów po najechaniu kursorem"
+              >
+                Inspektor
+              </button>
+              <button
+                className="tb-btn"
+                onClick={() => setRuntime(INITIAL_RUNTIME)}
+                title="Przywróć wartości przełączników/suwaków/zakładek do stanu z YAML"
+              >
+                Resetuj stan
+              </button>
+            </>
+          )}
+          <button
+            className="tb-btn"
+            onClick={handleDownloadScreenshot}
+            title="Zapisz zrzut ekranu urządzenia jako PNG (1:1)"
+          >
+            PNG
+          </button>
+        </div>
       </div>
 
+      {/* Scrollable centered device stage */}
       <div
         style={{
           flex: 1,
@@ -110,65 +477,111 @@ export const RealLvglPreview: React.FC = () => {
             alignItems: 'center'
           }}
         >
+          {/* Optional realistic hardware bezel */}
           <div
             style={{
-              width: displaySize.width * scaleFactor,
-              height: displaySize.height * scaleFactor,
-              position: 'relative',
-              flexShrink: 0
+              padding: showBezel ? '16px' : '0',
+              borderRadius: roundMask ? '50%' : (showBezel ? '18px' : '0'),
+              background: showBezel
+                ? 'linear-gradient(145deg, #2b2f36 0%, #14161a 55%, #0c0d10 100%)'
+                : 'transparent',
+              border: showBezel ? '2px solid #3c424d' : 'none',
+              boxShadow: showBezel
+                ? '0 18px 46px rgba(0,0,0,0.68), inset 0 1px 0 rgba(255,255,255,0.12)'
+                : 'none'
             }}
           >
-            <canvas
-              ref={canvasRef}
+            <div
               style={{
-                width: displaySize.width,
-                height: displaySize.height,
-                backgroundColor: bgColor,
-                border: '2px solid #444',
-                boxShadow: '0 4px 20px rgba(0,0,0,0.5)',
-                transform: `scale(${scaleFactor})`,
-                transformOrigin: 'top left',
-                imageRendering: 'pixelated'
+                width: displaySize.width * scaleFactor,
+                height: displaySize.height * scaleFactor,
+                position: 'relative',
+                flexShrink: 0,
+                borderRadius: roundMask ? '50%' : '4px',
+                overflow: 'hidden',
+                border: showBezel ? '1px solid #000' : '2px solid #444',
+                boxShadow: showBezel ? 'inset 0 0 0 1px rgba(255,255,255,0.06)' : '0 4px 20px rgba(0,0,0,0.5)'
               }}
-            />
+            >
+              <canvas
+                ref={canvasRef}
+                onMouseDown={handleMouseDown}
+                onMouseMove={handleMouseMove}
+                onMouseUp={handleMouseUp}
+                onMouseLeave={() => { handleMouseUp(); setHoverInfo(null); }}
+                style={{
+                  width: displaySize.width,
+                  height: displaySize.height,
+                  backgroundColor: bgColor,
+                  transform: `scale(${scaleFactor})`,
+                  transformOrigin: 'top left',
+                  imageRendering: previewScale >= 150 ? 'pixelated' : 'auto',
+                  cursor: engine === 'emulator' ? (inspectorOn ? 'crosshair' : 'pointer') : 'default',
+                  display: 'block'
+                }}
+              />
+            </div>
           </div>
+
+          {inspectorOn && hoverInfo && (
+            <div style={{
+              marginTop: '12px',
+              padding: '5px 12px',
+              borderRadius: '6px',
+              backgroundColor: '#14171c',
+              border: '1px solid #334155',
+              fontSize: '12px',
+              color: '#cbd5e1',
+              fontFamily: 'monospace'
+            }}>
+              px: ({hoverInfo.px}, {hoverInfo.py})
+              {hoverInfo.hit ? (
+                <>
+                  {' · '}
+                  <strong style={{ color: '#61dafb' }}>{hoverInfo.hit.widget.type}</strong>
+                  {hoverInfo.hit.widget.id ? ` #${hoverInfo.hit.widget.id}` : ''}
+                  {` [${Math.round(hoverInfo.hit.x)}, ${Math.round(hoverInfo.hit.y)}, ${Math.round(hoverInfo.hit.w)}×${Math.round(hoverInfo.hit.h)}]`}
+                </>
+              ) : ' · tło ekranu'}
+            </div>
+          )}
 
           {error && (
             <div style={{
-              marginTop: '16px',
-              maxWidth: '480px',
+              marginTop: '14px',
+              maxWidth: '520px',
               color: '#ff8080',
               fontSize: '13px',
               textAlign: 'center',
               backgroundColor: '#2c1a1a',
               border: '1px solid #663333',
-              borderRadius: '4px',
+              borderRadius: '6px',
               padding: '10px 14px'
             }}>
-              Błąd renderowania podglądu LVGL: {error}
+              Błąd renderowania podglądu: {error}
             </div>
           )}
 
-          {skippedTypes.length > 0 && (
+          {engine === 'wasm' && skippedTypes.length > 0 && (
             <div style={{
               marginTop: '12px',
-              maxWidth: '480px',
+              maxWidth: '520px',
               color: '#f2b035',
               fontSize: '12px',
               textAlign: 'center',
               backgroundColor: '#2d2312',
               border: '1px solid #6b4e1f',
-              borderRadius: '4px',
+              borderRadius: '6px',
               padding: '7px 12px'
             }}>
-              Pominięte w silniku WASM (widoczne w trybie Edycja): {skippedTypes.join(', ')}
+              Pominięte przez silnik WASM (w pełni widoczne w trybie „Emulator ESPHome”): {skippedTypes.join(', ')}
             </div>
           )}
 
-          <p style={{ marginTop: '14px', fontSize: '12px', color: '#888', maxWidth: '480px', textAlign: 'center' }}>
-            Ten widok renderuje stronę przez prawdziwą bibliotekę LVGL (WebAssembly) z obsługą
-            wymiarów %, <code>top_layer</code>, <code>theme</code> oraz układów FLEX/GRID. Edycja
-            działa w widoku „Edycja”.
+          <p style={{ marginTop: '12px', fontSize: '12px', color: '#8a929e', maxWidth: '540px', textAlign: 'center' }}>
+            {engine === 'emulator'
+              ? 'Interaktywny emulator ekranu ESPHome LVGL (1:1): klikaj przyciski, przełączniki, suwaki, łuki i zakładki jak na prawdziwym urządzeniu.'
+              : 'Surowy silnik LVGL v9 WebAssembly (ograniczony do podstawowych widgetów i fontów Montserrat bez polskich znaków/ikon).'}
           </p>
         </div>
       </div>

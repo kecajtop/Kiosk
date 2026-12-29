@@ -570,7 +570,9 @@ export function serializePageForPreview(
     .map(w => serializeWidget(w, config, fontRegistry, displaySize.width, displaySize.height, skipped))
     .filter((n): n is PreviewNode => n !== null);
 
-  const rawBg = page?.bg_color !== undefined ? page.bg_color : config.bg_color;
+  const rawBg = page?.bg_color !== undefined
+    ? page.bg_color
+    : (config.bg_color !== undefined ? config.bg_color : config.disp_bg_color);
   return {
     screen_bg_color: toHex(rawBg, config.colors) ?? '#ffffff',
     widgets: [...pageWidgets, ...topLayerWidgets],

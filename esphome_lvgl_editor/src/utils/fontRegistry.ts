@@ -57,7 +57,7 @@ export function resolveFontFileString(file: unknown): string {
 /** Check if a font file path is for an icon / glyph font */
 function isIconFont(filePath: string): boolean {
   const name = filePath.toLowerCase();
-  return name.includes('material') || name.includes('icons') ||
+  return name.includes('material') || name.includes('mdi') || name.includes('icons') ||
          name.includes('fontawesome') || name.includes('fa-');
 }
 
@@ -75,9 +75,18 @@ export function buildFontRegistry(fonts: FontDefinition[]): Map<string, Resolved
 
     // ---- resolve base font ----
     if (fileStr.startsWith('gfonts://')) {
-      const familyName = fileStr.replace('gfonts://', '');
+      const familyName = fileStr.replace('gfonts://', '').split('@')[0];
       injectLink(gfontsUrl(familyName));
       baseFamilies.push(`'${familyName}'`, 'sans-serif');
+    } else if (isIconFont(fileStr)) {
+      hasIcons = true;
+      if (fileStr.toLowerCase().includes('mdi') || fileStr.toLowerCase().includes('materialdesignicons')) {
+        injectLink('https://cdn.jsdelivr.net/npm/@mdi/font@7.4.47/css/materialdesignicons.min.css');
+        baseFamilies.push("'Material Design Icons'", "'Material Icons'", 'sans-serif');
+      } else {
+        injectLink('https://fonts.googleapis.com/icon?family=Material+Icons');
+        baseFamilies.push("'Material Icons'", 'sans-serif');
+      }
     } else {
       baseFamilies.push(familyFromFile(fileStr));
     }
@@ -89,10 +98,12 @@ export function buildFontRegistry(fonts: FontDefinition[]): Map<string, Resolved
         if (!extraFile) continue;
         if (isIconFont(extraFile)) {
           hasIcons = true;
-          if (extraFile.toLowerCase().includes('material')) {
-            // Load Material Icons from Google Fonts CDN
+          const lowerExtra = extraFile.toLowerCase();
+          if (lowerExtra.includes('mdi') || lowerExtra.includes('materialdesignicons')) {
+            injectLink('https://cdn.jsdelivr.net/npm/@mdi/font@7.4.47/css/materialdesignicons.min.css');
+            baseFamilies = ["'Material Design Icons'", ...baseFamilies];
+          } else if (lowerExtra.includes('material')) {
             injectLink('https://fonts.googleapis.com/icon?family=Material+Icons');
-            // Prepend so icon codepoints are resolved first
             baseFamilies = ["'Material Icons'", ...baseFamilies];
           }
         }

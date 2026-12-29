@@ -1,5 +1,5 @@
 // LVGL Widget Types
-export type WidgetType = 'label' | 'button' | 'slider' | 'switch' | 'checkbox' | 'arc' | 'bar' | 'spinner' | 'line' | 'image' | 'textarea' | 'dropdown' | 'roller' | 'obj' | 'buttonmatrix' | 'meter' | 'led' | 'spinbox' | 'msgbox';
+export type WidgetType = 'label' | 'button' | 'slider' | 'switch' | 'checkbox' | 'arc' | 'bar' | 'spinner' | 'line' | 'image' | 'textarea' | 'dropdown' | 'roller' | 'obj' | 'buttonmatrix' | 'meter' | 'led' | 'spinbox' | 'msgbox' | 'tabview' | 'tileview' | 'qrcode';
 
 export interface Position {
   x: number;
@@ -68,6 +68,9 @@ export interface BaseWidget {
   grid_cell_y_align?: string;
   indicator?: Record<string, any>;
   knob?: Record<string, any>;
+  checked?: boolean;
+  state?: Record<string, any> | string;
+  recolor?: boolean;
   pad_all?: number;
   pad_top?: number;
   pad_right?: number;
@@ -243,6 +246,35 @@ export interface MsgBoxWidget extends BaseWidget {
   buttons?: string[];
 }
 
+export interface TabViewWidget extends BaseWidget {
+  type: 'tabview';
+  position?: string;
+  size?: number | string;
+  tabs?: Array<{
+    id?: string;
+    name?: string;
+    widgets?: Widget[];
+  }>;
+}
+
+export interface TileViewWidget extends BaseWidget {
+  type: 'tileview';
+  tiles?: Array<{
+    id?: string;
+    row?: number;
+    column?: number;
+    widgets?: Widget[];
+  }>;
+}
+
+export interface QrCodeWidget extends BaseWidget {
+  type: 'qrcode';
+  text?: string;
+  size?: number;
+  dark_color?: Color | string | number;
+  light_color?: Color | string | number;
+}
+
 // Union type for all widgets
 export type Widget = 
   | LabelWidget 
@@ -263,7 +295,10 @@ export type Widget =
   | MeterWidget
   | LedWidget
   | SpinboxWidget
-  | MsgBoxWidget;
+  | MsgBoxWidget
+  | TabViewWidget
+  | TileViewWidget
+  | QrCodeWidget;
 
 // Page interface
 export interface Page {
@@ -340,10 +375,13 @@ export interface LVGLConfig {
   fonts?: FontDefinition[];
   top_layer?: TopLayer;
   bg_color?: string | number;  // LVGL background color (hex format)
+  disp_bg_color?: string | number;  // Legacy ESPHome LVGL display background color
   /** Global ESPHome lvgl: theme: per-widget default styles (for faithful preview) */
   theme?: Record<string, Record<string, any>>;
   /** Named colors from top-level ESPHome `color:` section (id -> #rrggbb) */
   colors?: Record<string, string>;
+  /** Resolved ESPHome top-level `substitutions:` map (for previewing ${var} placeholders) */
+  substitutions?: Record<string, string>;
 }
 
 // Widget configuration for the palette

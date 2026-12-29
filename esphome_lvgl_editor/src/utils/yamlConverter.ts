@@ -142,6 +142,8 @@ const widgetToYaml = (widget: Widget): any => {
   if ((widget as any).grid_cell_y_align !== undefined) baseProps.grid_cell_y_align = (widget as any).grid_cell_y_align;
   if ((widget as any).indicator !== undefined)  baseProps.indicator  = fixColorsDeep((widget as any).indicator);
   if ((widget as any).knob !== undefined)       baseProps.knob       = fixColorsDeep((widget as any).knob);
+  if ((widget as any).recolor !== undefined)    baseProps.recolor    = (widget as any).recolor;
+  if ((widget as any).state !== undefined)      baseProps.state      = (widget as any).state;
 
   const result: any = {};
 
@@ -338,6 +340,45 @@ const widgetToYaml = (widget: Widget): any => {
       if ((widget as any).buttons) result.msgbox.buttons = (widget as any).buttons;
       break;
 
+    case 'tabview':
+      result.tabview = {
+        ...baseProps
+      };
+      if ((widget as any).position !== undefined) result.tabview.position = (widget as any).position;
+      if ((widget as any).size !== undefined) result.tabview.size = (widget as any).size;
+      if (Array.isArray((widget as any).tabs)) {
+        result.tabview.tabs = (widget as any).tabs.map((tab: any) => ({
+          ...(tab.id !== undefined ? { id: tab.id } : {}),
+          ...(tab.name !== undefined ? { name: tab.name } : {}),
+          ...(Array.isArray(tab.widgets) ? { widgets: tab.widgets.map((cw: Widget) => widgetToYaml(cw)) } : {}),
+        }));
+      }
+      break;
+
+    case 'tileview':
+      result.tileview = {
+        ...baseProps
+      };
+      if (Array.isArray((widget as any).tiles)) {
+        result.tileview.tiles = (widget as any).tiles.map((tile: any) => ({
+          ...(tile.id !== undefined ? { id: tile.id } : {}),
+          ...(tile.row !== undefined ? { row: tile.row } : {}),
+          ...(tile.column !== undefined ? { column: tile.column } : {}),
+          ...(Array.isArray(tile.widgets) ? { widgets: tile.widgets.map((cw: Widget) => widgetToYaml(cw)) } : {}),
+        }));
+      }
+      break;
+
+    case 'qrcode':
+      result.qrcode = {
+        ...baseProps
+      };
+      if ((widget as any).text !== undefined) result.qrcode.text = (widget as any).text;
+      if ((widget as any).size !== undefined) result.qrcode.size = (widget as any).size;
+      if ((widget as any).dark_color !== undefined) result.qrcode.dark_color = formatColorAny((widget as any).dark_color);
+      if ((widget as any).light_color !== undefined) result.qrcode.light_color = formatColorAny((widget as any).light_color);
+      break;
+
     default:
       result[(widget as any).type] = baseProps;
   }
@@ -424,11 +465,16 @@ export const yamlToConfig = (yamlString: string, colorMap?: Record<string, strin
       return fontObj;
     });
     
-    // Extract pages from the YAML structure
-    const pages = parsed.display?.[0]?.pages || parsed.lvgl?.pages || parsed.pages || [];
-    
-    // Extract bg_color (NOTE: 0x000000 parses as number 0, so NEVER use || !)
+    // Extract pages from the YAML structure (or synthesize main_page if root `lvgl: widgets:` is used)
+    let pages = parsed.display?.[0]?.pages || parsed.lvgl?.pages || parsed.pages || [];
+    const rootWidgets = parsed.lvgl?.widgets || parsed.widgets;
+    if ((!pages || pages.length === 0) && Array.isArray(rootWidgets) && rootWidgets.length > 0) {
+      pages = [{ id: 'main_page', widgets: rootWidgets }];
+    }
+
+    // Extract bg_color and legacy disp_bg_color (NOTE: 0x000000 parses as number 0, so NEVER use || !)
     const bg_color = parsed.bg_color !== undefined ? parsed.bg_color : parsed.lvgl?.bg_color;
+    const disp_bg_color = parsed.disp_bg_color !== undefined ? parsed.disp_bg_color : parsed.lvgl?.disp_bg_color;
 
     // Extract lvgl theme (per-widget global defaults for faithful preview)
     const rawTheme = parsed.theme !== undefined ? parsed.theme : parsed.lvgl?.theme;
@@ -469,6 +515,7 @@ export const yamlToConfig = (yamlString: string, colorMap?: Record<string, strin
       style_definitions: parsedStyles.length > 0 ? parsedStyles : undefined,
       fonts: parsedFonts.length > 0 ? parsedFonts : undefined,
       bg_color: bg_color != null ? (typeof bg_color === 'number' ? formatRawColor(bg_color) : String(bg_color)) : undefined,
+      disp_bg_color: disp_bg_color != null ? (typeof disp_bg_color === 'number' ? formatRawColor(disp_bg_color) : String(disp_bg_color)) : undefined,
       top_layer: parsedTopLayer,
       theme: parsedTheme,
       colors: colorMap && Object.keys(colorMap).length > 0 ? colorMap : undefined
@@ -779,6 +826,8 @@ const parseWidget = (
           if (widgetData.grid_cell_y_align !== undefined) baseWidget.grid_cell_y_align = widgetData.grid_cell_y_align;
           if (widgetData.indicator !== undefined) baseWidget.indicator = fixColorsDeep(widgetData.indicator);
           if (widgetData.knob !== undefined) baseWidget.knob = fixColorsDeep(widgetData.knob);
+          if (widgetData.recolor !== undefined) baseWidget.recolor = Boolean(widgetData.recolor);
+          if (widgetData.state !== undefined) baseWidget.state = widgetData.state;
 
           // Generic event-trigger passthrough: copy any `on_*` key (on_click,
           // on_value, on_press, on_long_press, on_release, …) verbatim, so a
@@ -907,11 +956,39 @@ const parseWidget = (
               if (widgetData.src !== undefined) baseWidget.src = widgetData.src;
               break;
             case 'spinner':
-              // To samo dla spinnera: arc_length/spin_time z YAML nigdy nie trafiały do
-              // modelu - Panel właściwości pokazywał puste pola, a zapis/eksport bez
-              // dotknięcia tych pól po cichu gubił oryginalne wartości z pliku.
               if (widgetData.arc_length !== undefined) baseWidget.arc_length = widgetData.arc_length;
               if (widgetData.spin_time !== undefined) baseWidget.spin_time = widgetData.spin_time;
+              break;
+            case 'tabview':
+              if (widgetData.position !== undefined) baseWidget.position = widgetData.position;
+              if (widgetData.size !== undefined) baseWidget.size = widgetData.size;
+              if (Array.isArray(widgetData.tabs)) {
+                baseWidget.tabs = widgetData.tabs.map((tab: any) => ({
+                  ...(tab.id !== undefined ? { id: tab.id } : {}),
+                  ...(tab.name !== undefined ? { name: tab.name } : {}),
+                  widgets: Array.isArray(tab.widgets)
+                    ? tab.widgets.map((cw: any, idx: number) => parseWidget(cw, idx, styles, fonts, colorMap))
+                    : [],
+                }));
+              }
+              break;
+            case 'tileview':
+              if (Array.isArray(widgetData.tiles)) {
+                baseWidget.tiles = widgetData.tiles.map((tile: any) => ({
+                  ...(tile.id !== undefined ? { id: tile.id } : {}),
+                  row: tile.row ?? 0,
+                  column: tile.column ?? 0,
+                  widgets: Array.isArray(tile.widgets)
+                    ? tile.widgets.map((cw: any, idx: number) => parseWidget(cw, idx, styles, fonts, colorMap))
+                    : [],
+                }));
+              }
+              break;
+            case 'qrcode':
+              if (widgetData.text !== undefined) baseWidget.text = widgetData.text;
+              if (widgetData.size !== undefined) baseWidget.size = widgetData.size;
+              if (widgetData.dark_color != null) baseWidget.dark_color = parseColor(widgetData.dark_color, colorMap);
+              if (widgetData.light_color != null) baseWidget.light_color = parseColor(widgetData.light_color, colorMap);
               break;
           }
 
@@ -1302,6 +1379,32 @@ export const detectDisplaySizeFromYaml = (raw: string): { width: number; height:
   return undefined;
 };
 
+const extractTopLevelSubstitutions = (raw: string): Record<string, string> => {
+  const subs: Record<string, string> = {};
+  const block = extractTopLevelSection(raw, 'substitutions');
+  if (!block) return subs;
+  try {
+    const parsed = yaml.load(block, { schema: ESP_HOME_SCHEMA }) as any;
+    const obj = parsed?.substitutions;
+    if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
+      for (const [k, v] of Object.entries(obj)) {
+        if (v !== undefined && v !== null && typeof v !== 'object') {
+          subs[k] = String(v);
+        }
+      }
+    }
+  } catch { /* ignore */ }
+  return subs;
+};
+
+const applySubstitutions = (text: string, subs: Record<string, string>): string => {
+  const keys = Object.keys(subs);
+  if (!keys.length) return text;
+  let out = text.replace(/\$\{([A-Za-z_][\w]*)\}/g, (m, k) => (k in subs ? subs[k] : m));
+  out = out.replace(/\$([A-Za-z_][\w]*)\b/g, (m, k) => (k in subs ? subs[k] : m));
+  return out;
+};
+
 /**
  * Attempt to parse a full ESPHome YAML file.
  * Extracts only the `lvgl:` section for visual editing; everything else is kept
@@ -1316,9 +1419,11 @@ export const parseFullESPHomeFile = (raw: string): ESPHomeImportResult => {
     return { lvglConfig, rawEsphomeYaml: raw, isFullFile: false, issues: [] };
   }
 
-  const colorMap = extractTopLevelColors(raw);
-  const detectedDisplaySize = detectDisplaySizeFromYaml(raw);
-  const { lvglYaml } = extractLvglSection(raw);
+  const subs = extractTopLevelSubstitutions(raw);
+  const resolvedRaw = Object.keys(subs).length > 0 ? applySubstitutions(raw, subs) : raw;
+  const colorMap = extractTopLevelColors(resolvedRaw);
+  const detectedDisplaySize = detectDisplaySizeFromYaml(resolvedRaw);
+  const { lvglYaml } = extractLvglSection(resolvedRaw);
 
   let lvglConfig: LVGLConfig = { pages: [{ id: 'main_page', widgets: [] }] };
 
@@ -1326,6 +1431,9 @@ export const parseFullESPHomeFile = (raw: string): ESPHomeImportResult => {
     try {
       // The extracted block already starts at column 0 with `lvgl:`
       lvglConfig = yamlToConfig(lvglYaml, colorMap);
+      if (Object.keys(subs).length > 0) {
+        lvglConfig = { ...lvglConfig, substitutions: subs };
+      }
     } catch (e) {
       console.warn('Could not parse extracted lvgl section:', e);
     }
@@ -1334,7 +1442,7 @@ export const parseFullESPHomeFile = (raw: string): ESPHomeImportResult => {
   // Also pull font definitions from the top-level `font:` section
   // (they are referenced by LVGL widgets but live outside lvgl:)
   if (!lvglConfig.fonts || lvglConfig.fonts.length === 0) {
-    const fontBlock = extractTopLevelSection(raw, 'font');
+    const fontBlock = extractTopLevelSection(resolvedRaw, 'font');
     if (fontBlock) {
       try {
         const parsed = yaml.load(fontBlock, { schema: ESP_HOME_SCHEMA }) as any;

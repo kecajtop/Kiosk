@@ -102,8 +102,13 @@ export const parseLayoutInfo = (source: any, fallbackStyles?: Record<string, any
     };
   }
 
-  const rawFlexFlow = String(source?.flex_flow ?? layoutObj?.flex_flow ?? fallbackStyles?.flex_flow ?? '').toUpperCase();
-  const isFlex = layoutType === 'FLEX' || Boolean(rawFlexFlow);
+  const rawFlexFlow = String(
+    source?.flex_flow
+    ?? layoutObj?.flex_flow
+    ?? fallbackStyles?.flex_flow
+    ?? (layoutType === 'VERTICAL' ? 'COLUMN' : (layoutType === 'HORIZONTAL' ? 'ROW' : ''))
+  ).toUpperCase();
+  const isFlex = layoutType === 'FLEX' || layoutType === 'VERTICAL' || layoutType === 'HORIZONTAL' || Boolean(rawFlexFlow);
   if (isFlex) {
     const flexDirection: React.CSSProperties['flexDirection'] =
       rawFlexFlow.startsWith('COLUMN_REVERSE') ? 'column-reverse' :

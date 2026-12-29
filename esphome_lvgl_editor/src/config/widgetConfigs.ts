@@ -221,5 +221,9 @@ export const WIDGET_CONFIGS: WidgetConfig[] = [
 export const DISPLAY_PRESETS = {
   'ESP32-2432S028': { width: 320, height: 240 },
   'ESP32-3248S035': { width: 480, height: 320 },
+  'Round 240×240 (GC9A01)': { width: 240, height: 240 },
+  'Square 480×480 (4848S040)': { width: 480, height: 480 },
+  'Sunton 800×480 (8048S070)': { width: 800, height: 480 },
+  'Portrait 240×320': { width: 240, height: 320 },
   'Custom': { width: 320, height: 240 }
 };

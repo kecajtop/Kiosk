@@ -349,11 +349,11 @@ export const Toolbar: React.FC<ToolbarProps> = ({
         {onToggleRealPreview && (
           <button
             onClick={onToggleRealPreview}
-            title="Pokaż jak strona wygląda w prawdziwej bibliotece LVGL (WebAssembly), nie w przybliżeniu CSS"
+            title="Otwórz interaktywny emulator ekranu urządzenia ESPHome LVGL (1:1 + porównanie z WASM)"
             className={showRealPreview ? 'tb-btn tb-btn-active' : 'tb-btn'}
           >
             <Scan size={14} />
-            {showRealPreview ? 'Edycja' : 'Prawdziwy LVGL'}
+            {showRealPreview ? 'Edycja' : 'Emulator ekranu'}
           </button>
         )}
         

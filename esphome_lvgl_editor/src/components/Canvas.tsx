@@ -85,8 +85,10 @@ export const Canvas: React.FC = () => {
     }
   };
 
-  // Get LVGL background color from current page or global config (default #ffffff matches LVGL default theme)
-  const rawScreenBg = currentPage?.bg_color !== undefined ? currentPage.bg_color : config.bg_color;
+  // Get LVGL background color from current page, bg_color, or legacy disp_bg_color
+  const rawScreenBg = currentPage?.bg_color !== undefined
+    ? currentPage.bg_color
+    : (config.bg_color !== undefined ? config.bg_color : config.disp_bg_color);
   const screenBgAlpha = currentPage?.bg_opa !== undefined ? parseOpacity(currentPage.bg_opa) : 1;
   const bgColor = rawScreenBg !== undefined
     ? colorWithAlpha(rawScreenBg, screenBgAlpha, config.colors)
