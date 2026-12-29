@@ -401,7 +401,9 @@ def main():
 
     def update_mesh():
         m = read_json(MESH)
-        show = isinstance(m, dict) and bool(m.get("enabled")) and (time.time() - float(m.get("ts") or 0) < 180)
+        # Gdy na ekranie jest pełnoekranowa natywna mapa (kiosk-mesh-map), ma ona własny duży
+        # przycisk „← Wróć do widoku” — chowamy wtedy małą pigułkę, żeby nie zasłaniała mapy.
+        show = isinstance(m, dict) and bool(m.get("enabled")) and not bool(m.get("map_active")) and (time.time() - float(m.get("ts") or 0) < 180)
         if not show:
             if state["mesh_on"]:
                 mesh_win.withdraw()

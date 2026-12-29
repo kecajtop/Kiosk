@@ -1,5 +1,11 @@
 # Zmiany
 
+## 1.0.58 (2026-12-29)
+- **Mapa Meshtastic na ekranie kiosku: natywny pełnoekranowy widok `kiosk-mesh-map` (koniec z pustym ekranem z logo kecaj):**
+  - Zastąpiono otwieranie mapy na ekranie kiosku przez `chromium-browser` (który potrafił nie wystartować w trybie RTSP albo po nagłym `kill -KILL` zostawiał blokadę profilu, pokazując samo logo kecaj i małą pigułkę na dole) dedykowanym, natywnym programem **`kiosk-mesh-map`** (Python + Tkinter, ten sam lekki silnik co `kiosk-clock` i `kiosk-photos` — zero zależności od Chromium, start w <0,5 s).
+  - Pełnoekranowa mapa obsługuje kafelki OpenStreetMap (ciemne i jasne, z lokalnym cache i siatką awaryjną offline), przeciąganie/powiększanie, klikalne znaczniki stacji, linie bezpośrednich połączeń RF (`0 hop`) z dystansem i SNR, wysuwaną kartę telemetrii, panel boczny ze wszystkimi stacjami i ostatnimi wiadomościami oraz duży przycisk **`← Wróć do widoku`** w górnym pasku.
+  - Schowano zdublowaną małą pigułkę `kiosk-status` na czas wyświetlania mapy, poprawiono uprawnienia `/run/kiosk-alert.conf` (`pwd.getpwnam`) oraz automatyczne czyszczenie osieroconych plików `SingletonLock` Chromium w `kiosk-layout`.
+
 ## 1.0.57 (2026-12-29)
 - **Nowoczesny, odświeżony interfejs WWW wszystkich paneli (`kiosk-setup`, `Kioski`, `Dashboard RTSP`, `Timelapse RTSP`):**
   - Zastąpiono toporny, kanciasty styl oliwkowo-terminalowy (`4px`, wszędzie czcionka maszynowa i WIELKIE LITERY) nowoczesnym ciemnym motywem **Obsidian Glass** (`#0B0F17` z subtelną poświatą błękitno-bursztynową, półprzezroczyste karty `backdrop-filter: blur`, wyraźna głębia i cienie, zaokrąglone komponenty `10–16px`).

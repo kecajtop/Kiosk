@@ -89,12 +89,22 @@ fi
 # Z menedżerem okien (pulpit): okna kiosku bez ramek i z rozpoznawalną nazwą.
 [ "${KIOSK_SESSION:-kiosk}" = desktop ] && MPV_OPTS="$MPV_OPTS --x11-name=kiosk-setup --title=kiosk"
 
+# Sprząta osieroconą blokadę profilu Chromium po nagłym kill -KILL podczas przełączania widoku.
+clean_chrome_locks() {
+    pgrep -u "$(id -u)" -f 'chrom' >/dev/null 2>&1 && return 0
+    for d in "$HOME/.config/chromium" "$HOME/snap/chromium/common/chromium" \
+             "$(profile_dir chromium-kiosk)" "$(profile_dir chromium-kiosk-2)"; do
+        rm -f "$d/SingletonLock" "$d/SingletonSocket" "$d/SingletonCookie" 2>/dev/null || true
+    done
+}
+
 # Strona WWW w zadanym prostokącie (bez menedżera okien X przyjmuje
 # pozycję i rozmiar wprost). Restart po zamknięciu/awarii.
 web_area() {
     wx=$1; wy=$2; ww=$3; wh=$4
     (
         while true; do
+            clean_chrome_locks
             chromium-browser $CHROME_OPTS $CHROME_PROFILE --app="$KIOSK_URL" \
                 --window-position="$wx,$wy" --window-size="$ww,$wh"
             echo "Chromium zamknięty, ponawiam za 3 s"
@@ -158,7 +168,7 @@ cam_grid() {
     fi
 }
 
-if [ "$KIOSK_CLOCK" = "corner" ] && [ "$KIOSK_MODE" != clock ] && [ "$KIOSK_MODE" != photos ]; then
+if [ "$KIOSK_CLOCK" = "corner" ] && [ "$KIOSK_MODE" != clock ] && [ "$KIOSK_MODE" != photos ] && [ "$KIOSK_MODE" != meshmap ]; then
     clock --corner "$KIOSK_CLOCK_POS" --size "$KIOSK_CLOCK_SIZE" --area "${W}x${H}+${AX}+${AY}"
 fi
 
@@ -170,7 +180,7 @@ fi
 # Kalendarz z Home Assistant w rogu (kiosk-api zapisuje /run/kiosk-agenda.json).
 KIOSK_AGENDA=off
 [ -r /etc/kiosk-setup/overlay.conf ] && . /etc/kiosk-setup/overlay.conf
-if [ -z "${KIOSK_SECONDARY:-}" ] && [ -z "$ALERT" ] && [ "$KIOSK_AGENDA" != off ] && [ "$KIOSK_MODE" != photos ]; then
+if [ -z "${KIOSK_SECONDARY:-}" ] && [ -z "$ALERT" ] && [ "$KIOSK_AGENDA" != off ] && [ "$KIOSK_MODE" != photos ] && [ "$KIOSK_MODE" != meshmap ]; then
     (
         while true; do
             python3 /usr/local/bin/kiosk-agenda --corner "$KIOSK_AGENDA" --area "${W}x${H}+${AX}+${AY}"
@@ -239,6 +249,14 @@ usb)
         sleep 3
     done
     ;;
+meshmap)
+    # Pełnoekranowa, natywna mapa węzłów Meshtastic (Python + Tkinter — bez zależności od Chromium).
+    while true; do
+        python3 /usr/local/bin/kiosk-mesh-map --geometry "${W}x${H}+${AX}+${AY}"
+        echo "Mapa Meshtastic zamknięta, ponawiam za 3 s"
+        sleep 3
+    done
+    ;;
 video)
     # Pełnoekranowe wideo w pętli (np. timelapse MP4 wysłany z dodatku Timelapse RTSP).
     while true; do
@@ -251,6 +269,7 @@ video)
 *)
     # --kiosk otwiera pełny ekran na monitorze, na którym leży okno.
     while true; do
+        clean_chrome_locks
         chromium-browser $CHROME_OPTS $CHROME_PROFILE --kiosk --window-position="$AX,$AY" \
             --window-size="$W,$H" "$KIOSK_URL"
         sleep 3
