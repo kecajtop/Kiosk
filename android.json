@@ -1,9 +1,9 @@
 {
   "package": "pl.kecaj.kiosk",
-  "versionCode": 7,
-  "versionName": "1.6",
-  "url": "https://raw.githubusercontent.com/kecajtop/Kiosk/main/releases/kiosk-android-1.6.apk",
-  "sha256": "bc8f868b3f18b0145a7061a0ce87a396d437f5b7be514c0227d19b5ef8cb9028",
-  "size": 49955,
-  "notes": "Pelny ekran (podglad/sterowanie) i zoom (pinch) ekranu kiosku dzialaja w aplikacji — WebView dostal obsluge HTML5 fullscreen (onShowCustomView) i wlaczony wbudowany pinch-zoom."
+  "versionCode": 10,
+  "versionName": "1.9",
+  "url": "https://raw.githubusercontent.com/kecajtop/Kiosk/main/releases/kiosk-android-1.9.apk",
+  "sha256": "e298b7f9cdd5b3f271a98fb3bdb991630a872e879a4bc19861cd613feb1b75ab",
+  "size": 107299,
+  "notes": "Optymalizacja pod katem pionu (portrait): blokada orientacji, poprawne skalowanie panelu w WebView"
 }
