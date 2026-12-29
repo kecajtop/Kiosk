@@ -219,6 +219,7 @@ export const WIDGET_CONFIGS: WidgetConfig[] = [
 
 // Default display dimensions (common ESP32 display sizes)
 export const DISPLAY_PRESETS = {
+  'CYD 2.8" ESP32-S3': { width: 320, height: 240 },
   'ESP32-2432S028': { width: 320, height: 240 },
   'ESP32-3248S035': { width: 480, height: 320 },
   'Round 240×240 (GC9A01)': { width: 240, height: 240 },

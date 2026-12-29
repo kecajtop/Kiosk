@@ -35,7 +35,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   onTogglePalette
 }) => {
   const { config, loadConfig, displaySize, previewScale, setDisplaySize, setPreviewScale, undo, redo, canUndo, canRedo, snapToGrid, setSnapToGrid, previewMode, setPreviewMode, showPageTree, setShowPageTree, rawEsphomeYaml, setRawEsphomeYaml, lastImportIssues, setLastImportIssues, setOpenEsphomePath, setOpenEsphomeOriginalContent, saveVersion } = useEditorStore();
-  const [displayPreset, setDisplayPreset] = useState<keyof typeof DISPLAY_PRESETS>('ESP32-2432S028');
+  const [displayPreset, setDisplayPreset] = useState<keyof typeof DISPLAY_PRESETS>('CYD 2.8" ESP32-S3');
   const [showPasteModal, setShowPasteModal] = useState(false);
   const [showIssuesModal, setShowIssuesModal] = useState(false);
   const [showWizard, setShowWizard] = useState(false);

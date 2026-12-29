@@ -1,3 +1,8 @@
+## 1.15.1
+- **CYD 2.8" ESP32-S3 jako domyślna podstawa edytora i Kreatora projektu:**
+  - Dodano dedykowany preset sprzętowy **`CYD 2.8" ESP32-S3 (320×240)`** (`esp32-s3-devkitc-1`, `variant: ESP32S3`, 16 MB Flash + Octal PSRAM, SPI `GPIO12/11/13`, `ILI9341`, podświetlenie PWM `GPIO45`, dotyk pojemnościowy `CST816` I2C `GPIO16/15/17/18`) i ustawiono go jako domyślną płytkę w Kreatorze nowego projektu oraz na liście presetów wyświetlacza w pasku głównym.
+  - Klasyczna wersja `ESP32-2432S028 (CYD 2.8" ESP32)` pozostała dostępna zaraz poniżej jako osobny preset.
+
 ## 1.15.0
 Nowy **Kreator projektu ESPHome LVGL („Nowy projekt”)** do szybkiego tworzenia kompletnej konfiguracji urządzenia z wyborem płytki, wyświetlacza, dotyku i szablonu:
 

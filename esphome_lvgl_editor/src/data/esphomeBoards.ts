@@ -100,8 +100,75 @@ export const DEFAULT_CUSTOM_HARDWARE: CustomHardwareOptions = {
 
 export const ESPHOME_BOARD_PRESETS: BoardPreset[] = [
   {
+    id: 'cyd_28_s3',
+    name: 'CYD 2.8" ESP32-S3 (320×240)',
+    shortDesc: 'Domyślna podstawa · ESP32-S3 + PSRAM · ILI9341/ST7789 SPI + dotyk CST816/XPT2046',
+    category: 'Popularne (Sunton / CYD)',
+    chip: 'ESP32-S3 + PSRAM',
+    displayDriver: 'ili9xxx (ILI9341 / ST7789)',
+    touchDriver: 'CST816 (I2C)',
+    width: 320,
+    height: 240,
+    hasTouch: true,
+    hasBacklight: true,
+    hardwareYaml: (rotation) => `esp32:
+  board: esp32-s3-devkitc-1
+  variant: ESP32S3
+  flash_size: 16MB
+  framework:
+    type: esp-idf
+
+psram:
+  mode: octal
+  speed: 80MHz
+
+spi:
+  id: lcd_spi
+  clk_pin: GPIO12
+  mosi_pin: GPIO11
+  miso_pin: GPIO13
+
+i2c:
+  id: touch_i2c
+  sda: GPIO16
+  scl: GPIO15
+  scan: true
+
+output:
+  - platform: ledc
+    pin: GPIO45
+    id: backlight_pwm
+
+light:
+  - platform: monochromatic
+    output: backlight_pwm
+    name: "Podświetlenie ekranu"
+    id: display_backlight
+    restore_mode: ALWAYS_ON
+
+display:
+  - platform: ili9xxx
+    id: my_display
+    model: ILI9341
+    spi_id: lcd_spi
+    cs_pin: GPIO10
+    dc_pin: GPIO46
+    invert_colors: false
+    rotation: ${rotation}
+    auto_clear_enabled: false
+    update_interval: never
+
+touchscreen:
+  - platform: cst816
+    id: my_touch
+    i2c_id: touch_i2c
+    display: my_display
+    interrupt_pin: GPIO17
+    reset_pin: GPIO18`,
+  },
+  {
     id: 'esp32_2432s028',
-    name: 'ESP32-2432S028 (CYD 2.8")',
+    name: 'ESP32-2432S028 (CYD 2.8" ESP32)',
     shortDesc: 'Cheap Yellow Display · ILI9341 SPI + dotyk XPT2046',
     category: 'Popularne (Sunton / CYD)',
     chip: 'ESP32',

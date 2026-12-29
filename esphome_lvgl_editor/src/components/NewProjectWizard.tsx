@@ -98,7 +98,7 @@ export const NewProjectWizard: React.FC<NewProjectWizardProps> = ({ onClose, onP
     enableWebServer: false,
     enableCaptivePortal: true,
     enableHomeAssistantTime: true,
-    boardId: 'esp32_2432s028',
+    boardId: 'cyd_28_s3',
     rotation: 0,
     customHw: { ...DEFAULT_CUSTOM_HARDWARE },
     themeId: 'dark',
