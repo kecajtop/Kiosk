@@ -1,9 +1,9 @@
 {
     "package": "kiosk-setup",
-    "version": "1:1.0.45",
-    "url": "https://raw.githubusercontent.com/kecajtop/Kiosk/main/releases/kiosk-setup_1.0.45_amd64.deb",
-    "sha256": "1550b2af888ecbfe51ce982e938baa258b66d045cd3a7dd7728ec1d9c513ac99",
-    "size": 23080206,
+    "version": "1:1.0.46",
+    "url": "https://raw.githubusercontent.com/kecajtop/Kiosk/main/releases/kiosk-setup_1.0.46_amd64.deb",
+    "sha256": "16afe6b6ccce548ba74809624b99facc4d4d041fa372098734a26119818c0e11",
+    "size": 23079632,
     "date": "2026-12-29",
-    "notes": "Meshtastic w Home Assistant (MQTT): czujnik polaczenia i zdarzenie wiadomosci (ogolna/prywatna, z nadawca i trescia) do automatyzacji w HA."
+    "notes": "Kompleksowy audyt i naprawa bledow (instalacja, firewall, API, zegar, kolejka ogloszen, MeshtasticBridge z auto-ponawianiem, resolve_youtube z osobnym TTL dla transmisji na zywo, Range 416, konto domownika i inne) - szczegoly w CHANGELOG.md."
 }

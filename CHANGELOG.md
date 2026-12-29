@@ -1,5 +1,17 @@
 # Zmiany
 
+## 1.0.46 (2026-12-29)
+- **Kompleksowy audyt i naprawa błędów** we wszystkich modułach projektu (kiosk-setup,
+  dodatki HA kiosk_manager/kiosk_dashboard_rtsp/kiosk_timelapse, edytor LVGL, aplikacja
+  Android) — pełny opis w commicie `a483943`. W samym kiosk-setup m.in.: naprawiony
+  protokół debconf przy instalacji/przełączaniu edycji full↔light, `resolve_youtube()`
+  z osobnym (krótkim) czasem ważności cache dla transmisji na żywo i oddzielonym stderr
+  od wyniku, automatyczne ponawianie połączenia w `MeshtasticBridge` po jego utracie,
+  poprawne działanie `Content-Range`/416 przy przewijaniu nagrań, naprawione duplikaty ID
+  w formularzu WWW, krótsze trzymanie blokady w harmonogramie, usunięte wycieki plików
+  tymczasowych i zombie-procesów `aplay`, oraz szereg mniejszych poprawek w skryptach
+  (`kiosk-firewall`, `kiosk-clock`, `kiosk-ro`, `kiosk-photos` i innych).
+
 ## 1.0.45 (2026-12-29)
 - **Meshtastic w Home Assistant (MQTT).** Kiosk zgłasza teraz w HA (przez auto-wykrycie MQTT):
   czujnik binarny „Meshtastic” (połączono/nie) oraz encję zdarzenia „Wiadomość Meshtastic”
