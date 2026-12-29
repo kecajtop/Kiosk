@@ -1,9 +1,9 @@
 {
     "package": "kiosk-setup",
-    "version": "1:1.0.65",
-    "url": "https://raw.githubusercontent.com/kecajtop/Kiosk/main/releases/kiosk-setup_1.0.65_amd64.deb",
-    "sha256": "b037850957c0473e059aef7fb55a1d0bf58319a516aeed49a5601c9ebf70a836",
-    "size": 23086404,
+    "version": "1:1.0.66",
+    "url": "https://raw.githubusercontent.com/kecajtop/Kiosk/main/releases/kiosk-setup_1.0.66_amd64.deb",
+    "sha256": "4cadd50eb3eee2c5aee811e54912fe19017821443737c45f33361b5d56a1c848",
+    "size": 24858366,
     "date": "2026-12-29",
-    "notes": "Dziennik wykrytych twarzy (rozpoznanych i nieznanych), zaszyfrowany na dysku kiosku: miniatury z czasem, kamera i podobienstwem w zakladce Rozpoznawanie twarzy, z mozliwoscia usuwania wpisow i czyszczenia calego dziennika."
+    "notes": "Odswiezone logo kecaj (Kiosk Panel, Stream Live) z zachowaniem oryginalnego podpisu w nowoczesnej oprawie Obsidian Glass, nowe ikony PWA/Android z odrecznym 'k' oraz poprawiona widocznosc logo w jasnym motywie panelu WWW."
 }

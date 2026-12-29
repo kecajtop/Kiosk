@@ -1,5 +1,11 @@
 # Zmiany
 
+## 1.0.66 (2026-12-29)
+- **Odświeżone logo `kecaj` oraz ikony aplikacji (Kiosk Panel, Stream Live, PWA i Android):**
+  - Zachowano oryginalny odręczny podpis **`kecaj`** z charakterystyczną strzałką spod litery `j`, wygładzono krawędzie w 3-krotnym nadpróbkowaniu, dodano subtelny gradient perłowo-srebrny z akcentem kolorystycznym na kropce `j` i strzałce oraz nowoczesne ciemne kafelki Obsidian Glass z poświatą (niebieski monitor w `logo-kiosk.png`, bursztynowy obiektyw z diodą REC w `logo-stream.png`) i czytelną typografię `KIOSK • PANEL` / `STREAM • LIVE`.
+  - Odświeżono `icon-192.png`, `icon-512.png` oraz ikony `kiosk-android` (`mipmap-mdpi`..`xxxhdpi`): ciemne szkło Obsidian z bursztynowym monitorem, autentycznym odręcznym **`k`** z podpisu `kecaj` i świetlną diodą cyjanową.
+  - Poprawiono widoczność logo w jasnym motywie panelu WWW (`kiosk-api` dodaje ciemną pigułkę pod logo w trybie jasnym).
+
 ## 1.0.65 (2026-12-29)
 - **Dziennik wykrytych twarzy (rozpoznanych i nieznanych), zaszyfrowany na dysku.** Dotąd system rozpoznawania twarzy (`kiosk-faces-worker`) zapisywał wycinek wykrytej twarzy tylko tymczasowo w pamięci RAM (`/run`), nadpisywany przy każdej kolejnej detekcji — nic nie trafiało na dysk. Teraz każde nowe pojawienie się twarzy na kamerze (zarówno rozpoznanej osoby, jak i nieznanej) jest dopisywane do dziennika na dysku kiosku, do 500 wpisów (lub 500 MB).
   - **Zdjęcia w dzienniku są szyfrowane** kluczem losowanym raz na danym kiosku (`/etc/kiosk/faces.key`, tylko odczyt dla roota), strumieniem opartym o HMAC-SHA256 w trybie licznikowym z uwierzytelnieniem (szyfrowanie-potem-MAC) — bez nowych zależności pakietowych. Klucz nie wchodzi do kopii zapasowej ustawień (to dane, nie konfiguracja) i nigdzie się nie wysyła.
