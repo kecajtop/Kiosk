@@ -10386,6 +10386,7 @@ async function loadMesh(){
   $('mhmapbtn').classList.toggle('on', Boolean(m.map_active));
   if($('mhrelbtn')){
     $('mhrelbtn').hidden = !m.enabled || m.conn_type !== 'tcp';
+  }
   try{ $('volkeys').checked=APP.volumeKeys(); }catch(e){}
   $('volkeys').onchange=()=>{ try{ APP.setVolumeKeys($('volkeys').checked); }catch(e){} $('volkeyst').textContent=$('volkeys').checked?'Działa zawsze, gdy aplikacja jest otwarta.':'Przyciski głośności zmieniają głośność telefonu.'; };
   $('volkeyst').textContent=$('volkeys').checked?'Działa zawsze, gdy aplikacja jest otwarta.':'';

@@ -1,9 +1,9 @@
 {
     "package": "kiosk-setup",
-    "version": "1:1.0.66",
-    "url": "https://raw.githubusercontent.com/kecajtop/Kiosk/main/releases/kiosk-setup_1.0.66_amd64.deb",
-    "sha256": "4cadd50eb3eee2c5aee811e54912fe19017821443737c45f33361b5d56a1c848",
-    "size": 24858366,
+    "version": "1:1.0.67",
+    "url": "https://raw.githubusercontent.com/kecajtop/Kiosk/main/releases/kiosk-setup_1.0.67_amd64.deb",
+    "sha256": "48110e629abfaa5050db710559dedc5f5721bc7277ef45751325c09a1c5f5a1e",
+    "size": 23316264,
     "date": "2026-12-29",
-    "notes": "Odswiezone logo kecaj (Kiosk Panel, Stream Live) z zachowaniem oryginalnego podpisu w nowoczesnej oprawie Obsidian Glass, nowe ikony PWA/Android z odrecznym 'k' oraz poprawiona widocznosc logo w jasnym motywie panelu WWW."
+    "notes": "Krytyczna naprawa: panel WWW (Ustawienia) potrafil zostac na Ladowanie... i nie dzialac wcale (brakujaca klamra w loadMesh() lamala caly skrypt JS panelu po tej funkcji)."
 }

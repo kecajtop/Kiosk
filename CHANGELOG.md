@@ -1,5 +1,8 @@
 # Zmiany
 
+## 1.0.67 (2026-12-29)
+- **Krytyczna naprawa: panel WWW (`Ustawienia`/konfiguracja) potrafił zostać na „Ładowanie…” i nie działać wcale** (`Uncaught SyntaxError: Unexpected end of input` w konsoli przeglądarki). W funkcji `loadMesh()` (zakładka Meshtastic) brakowało jednej klamry zamykającej blok `if($('mhrelbtn')){…}` — kod obsługi przycisków głośności telefonu (`volkeys`) omyłkowo trafił do środka tego bloku, który nigdy się nie zamykał, więc cała reszta skryptu JS panelu (po funkcji `loadMesh`) stawała się częścią nigdy niezamkniętej funkcji i przeglądarka nie potrafiła sparsować całego pliku. Dodano brakującą `}` — panel znów się wczytuje.
+
 ## 1.0.66 (2026-12-29)
 - **Odświeżone logo `kecaj` oraz ikony aplikacji (Kiosk Panel, Stream Live, PWA i Android):**
   - Zachowano oryginalny odręczny podpis **`kecaj`** z charakterystyczną strzałką spod litery `j`, wygładzono krawędzie w 3-krotnym nadpróbkowaniu, dodano subtelny gradient perłowo-srebrny z akcentem kolorystycznym na kropce `j` i strzałce oraz nowoczesne ciemne kafelki Obsidian Glass z poświatą (niebieski monitor w `logo-kiosk.png`, bursztynowy obiektyw z diodą REC w `logo-stream.png`) i czytelną typografię `KIOSK • PANEL` / `STREAM • LIVE`.
