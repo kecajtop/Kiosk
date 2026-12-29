@@ -9,6 +9,7 @@ EOF_AGENDA kiosk-agenda
 EOF_TIMER kiosk-timer
 EOF_PHOTOS kiosk-photos
 EOF_MESHMAP kiosk-mesh-map
+EOF_RETRO kiosk-retro
 EOF_STATUS kiosk-status
 EOF_POWER kiosk-power
 EOF_MODE kiosk-mode

@@ -168,7 +168,7 @@ cam_grid() {
     fi
 }
 
-if [ "$KIOSK_CLOCK" = "corner" ] && [ "$KIOSK_MODE" != clock ] && [ "$KIOSK_MODE" != photos ] && [ "$KIOSK_MODE" != meshmap ]; then
+if [ "$KIOSK_CLOCK" = "corner" ] && [ "$KIOSK_MODE" != clock ] && [ "$KIOSK_MODE" != photos ] && [ "$KIOSK_MODE" != meshmap ] && [ "$KIOSK_MODE" != retro ]; then
     clock --corner "$KIOSK_CLOCK_POS" --size "$KIOSK_CLOCK_SIZE" --area "${W}x${H}+${AX}+${AY}"
 fi
 
@@ -180,7 +180,7 @@ fi
 # Kalendarz z Home Assistant w rogu (kiosk-api zapisuje /run/kiosk-agenda.json).
 KIOSK_AGENDA=off
 [ -r /etc/kiosk-setup/overlay.conf ] && . /etc/kiosk-setup/overlay.conf
-if [ -z "${KIOSK_SECONDARY:-}" ] && [ -z "$ALERT" ] && [ "$KIOSK_AGENDA" != off ] && [ "$KIOSK_MODE" != photos ] && [ "$KIOSK_MODE" != meshmap ]; then
+if [ -z "${KIOSK_SECONDARY:-}" ] && [ -z "$ALERT" ] && [ "$KIOSK_AGENDA" != off ] && [ "$KIOSK_MODE" != photos ] && [ "$KIOSK_MODE" != meshmap ] && [ "$KIOSK_MODE" != retro ]; then
     (
         while true; do
             python3 /usr/local/bin/kiosk-agenda --corner "$KIOSK_AGENDA" --area "${W}x${H}+${AX}+${AY}"
@@ -254,6 +254,14 @@ meshmap)
     while true; do
         python3 /usr/local/bin/kiosk-mesh-map --geometry "${W}x${H}+${AX}+${AY}"
         echo "Mapa Meshtastic zamknięta, ponawiam za 3 s"
+        sleep 3
+    done
+    ;;
+retro)
+    # Pełnoekranowy odtwarzacz muzyki retro 8-bit / MS-DOS (SID, MOD, XM, S3M, IT, AdLib, NSF).
+    while true; do
+        python3 /usr/local/bin/kiosk-retro --geometry "${W}x${H}+${AX}+${AY}"
+        echo "Odtwarzacz retro zamknięty, ponawiam za 3 s"
         sleep 3
     done
     ;;

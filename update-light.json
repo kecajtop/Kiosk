@@ -1,9 +1,9 @@
 {
     "package": "kiosk-setup-light",
-    "version": "1:1.0.67",
-    "url": "https://raw.githubusercontent.com/kecajtop/Kiosk/main/releases/kiosk-setup-light_1.0.67_amd64.deb",
-    "sha256": "83a7cb10006479acc3af312ecc16f25097c699349779f55dd82c01a333538264",
-    "size": 726818,
+    "version": "1:1.0.68",
+    "url": "https://raw.githubusercontent.com/kecajtop/Kiosk/main/releases/kiosk-setup-light_1.0.68_amd64.deb",
+    "sha256": "37239db0080801711ae06bfce1f60ab2bbc1d04e23c617521ad7e01ee86b7fbe",
+    "size": 748858,
     "date": "2026-12-29",
-    "notes": "Krytyczna naprawa: panel WWW (Ustawienia) potrafil zostac na Ladowanie... i nie dzialac wcale (brakujaca klamra w loadMesh() lamala caly skrypt JS panelu po tej funkcji)."
+    "notes": "Nowy odtwarzacz muzyki retro 8-bit / MS-DOS (SID, MOD, XM, S3M, IT, NSF, AdLib OPL2, VGM, AY, SAP): 5 autentycznych skorek (Open Cubic Player, FastTracker II, Impulse Tracker, C64 SIDPLAY, Scream Tracker 3), zywy analizator widma 16-pasmowy i oscyloskop PCM, pelnoekranowy tryb na kiosku (kiosk-retro) i w przegladarce (/retro), wgrywanie plikow i paczek .zip, 3 wbudowane utwory demo .mod oraz silniki sidplayfp/openmpt123/xmp/adplay/ocp."
 }

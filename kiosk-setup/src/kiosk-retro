@@ -1,0 +1,649 @@
+#!/usr/bin/env python3
+"""Pełnoekranowy odtwarzacz muzyki retro 8-bit / MS-DOS dla ekranu kiosku (Python + Tkinter).
+
+  kiosk-retro --geometry 1920x1080+0+0
+
+Wygląd wzorowany na oryginalnych odtwarzaczach MS-DOS / Amiga / C64:
+  - CUBIC : Open Cubic Player / DOS VGA (1994)
+  - FT2   : FastTracker II (MS-DOS 1995)
+  - IT    : Impulse Tracker (MS-DOS 1996)
+  - C64   : Commodore 64 SIDPLAY (64K RAM SYSTEM)
+  - DOS   : Scream Tracker 3 / CRT Green Phosphor
+
+Dane (stan odtwarzania, 16-pasmowe widmo FFT, oscyloskop PCM, lista utworów i metadane
+SID/MOD/XM/S3M/IT/NSF/AdLib) pobiera z /run/kiosk-retro.json oraz lokalnego kiosk-api.
+"""
+import argparse
+import json
+import math
+import os
+import signal
+import sys
+import threading
+import time
+import tkinter as tk
+import urllib.request
+
+API_PORT = int(os.environ.get("KIOSK_API_PORT", "8088"))
+API_BASE = "http://127.0.0.1:%d" % API_PORT
+RUNTIME_JSON = "/run/kiosk-retro.json"
+
+SKINS = {
+    "cubic": {
+        "name": "CUBIC PLAYER (DOS 1994)",
+        "border": "#0000AA",
+        "bg": "#000000",
+        "panel": "#000066",
+        "panel2": "#000033",
+        "frame": "#55FFFF",
+        "fg": "#FFFFFF",
+        "dim": "#AAAAAA",
+        "accent": "#FFFF55",
+        "accent2": "#55FFFF",
+        "bar_lo": "#00AA00",
+        "bar_mid": "#55FF55",
+        "bar_hi": "#FFFF55",
+        "bar_pk": "#FF5555",
+        "scope": "#55FFFF",
+        "scope2": "#FFFF55",
+        "sel_bg": "#00AAAA",
+        "sel_fg": "#000000",
+        "btn_bg": "#000088",
+        "btn_fg": "#FFFFFF",
+        "btn_hi": "#55FFFF",
+        "header": "OPEN CUBIC PLAYER v2.6  [C:\\KECAJ\\RETRO\\]  VGA 80x25",
+        "scanlines": False,
+    },
+    "ft2": {
+        "name": "FASTTRACKER II (DOS 1995)",
+        "border": "#3A4862",
+        "bg": "#1B2230",
+        "panel": "#4A5A78",
+        "panel2": "#2A3447",
+        "frame": "#8CA4CC",
+        "fg": "#FFFFFF",
+        "dim": "#B8C7E0",
+        "accent": "#FFEE66",
+        "accent2": "#77DDFF",
+        "bar_lo": "#386890",
+        "bar_mid": "#60A8D8",
+        "bar_hi": "#99EEFF",
+        "bar_pk": "#FFEE66",
+        "scope": "#FFFFFF",
+        "scope2": "#77DDFF",
+        "sel_bg": "#7892BC",
+        "sel_fg": "#000000",
+        "btn_bg": "#5A6C8E",
+        "btn_fg": "#FFFFFF",
+        "btn_hi": "#A4BCE4",
+        "header": "FASTTRACKER II v2.09  ·  KECAJ 8-BIT AUDIO DECK",
+        "scanlines": False,
+    },
+    "it": {
+        "name": "IMPULSE TRACKER (DOS 1996)",
+        "border": "#3A3A32",
+        "bg": "#141512",
+        "panel": "#2E3028",
+        "panel2": "#1D1F1A",
+        "frame": "#8A9278",
+        "fg": "#DCE4C8",
+        "dim": "#8E9680",
+        "accent": "#FFCC44",
+        "accent2": "#77EE66",
+        "bar_lo": "#336622",
+        "bar_mid": "#66CC44",
+        "bar_hi": "#EECC33",
+        "bar_pk": "#FF4433",
+        "scope": "#77EE66",
+        "scope2": "#FFCC44",
+        "sel_bg": "#5A6448",
+        "sel_fg": "#FFFFCC",
+        "btn_bg": "#3A3E32",
+        "btn_fg": "#DCE4C8",
+        "btn_hi": "#FFCC44",
+        "header": "IMPULSE TRACKER v2.14  ·  SB16 / GUS / SID ENGINE",
+        "scanlines": False,
+    },
+    "c64": {
+        "name": "COMMODORE 64 SIDPLAY",
+        "border": "#6C5EB5",
+        "bg": "#352879",
+        "panel": "#40318D",
+        "panel2": "#281E60",
+        "frame": "#A0A0FF",
+        "fg": "#A0A0FF",
+        "dim": "#7B72CC",
+        "accent": "#FFFFFF",
+        "accent2": "#70E8B8",
+        "bar_lo": "#6C5EB5",
+        "bar_mid": "#A0A0FF",
+        "bar_hi": "#70E8B8",
+        "bar_pk": "#FFFFFF",
+        "scope": "#FFFFFF",
+        "scope2": "#70E8B8",
+        "sel_bg": "#A0A0FF",
+        "sel_fg": "#352879",
+        "btn_bg": "#4C3E9B",
+        "btn_fg": "#FFFFFF",
+        "btn_hi": "#A0A0FF",
+        "header": "**** COMMODORE 64 BASIC V2 ****   64K RAM SYSTEM   MOS 6581/8580 SID",
+        "scanlines": True,
+    },
+    "dos": {
+        "name": "SCREAM TRACKER 3 / CRT",
+        "border": "#0A140A",
+        "bg": "#050905",
+        "panel": "#0B160B",
+        "panel2": "#071007",
+        "frame": "#33FF33",
+        "fg": "#33FF33",
+        "dim": "#1E881E",
+        "accent": "#AAFFAA",
+        "accent2": "#33FF33",
+        "bar_lo": "#116611",
+        "bar_mid": "#22BB22",
+        "bar_hi": "#33FF33",
+        "bar_pk": "#CCFFCC",
+        "scope": "#33FF33",
+        "scope2": "#99FF99",
+        "sel_bg": "#33FF33",
+        "sel_fg": "#050905",
+        "btn_bg": "#0F220F",
+        "btn_fg": "#33FF33",
+        "btn_hi": "#AAFFAA",
+        "header": "C:\\KECAJ\\RETRO> ST3PLAY.EXE /SB16 /IRQ7 /DMA1",
+        "scanlines": True,
+    },
+}
+
+SKIN_ORDER = ["cubic", "ft2", "it", "c64", "dos"]
+
+NOTES = ["C-", "C#", "D-", "D#", "E-", "F-", "F#", "G-", "G#", "A-", "A#", "B-"]
+
+
+def api_post(path, payload=None):
+    def _run():
+        try:
+            data = json.dumps(payload or {}).encode("utf-8")
+            req = urllib.request.Request(
+                API_BASE + path,
+                data=data,
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=4):
+                pass
+        except Exception:
+            pass
+    threading.Thread(target=_run, daemon=True).start()
+
+
+def fmt_time(sec):
+    s = max(0, int(sec or 0))
+    return "%02d:%02d" % (s // 60, s % 60)
+
+
+class RetroPlayerApp:
+    def __init__(self, geom):
+        wh, rest = geom.split("+", 1)
+        ox, oy = map(int, rest.split("+", 1))
+        sw, sh = map(int, wh.split("x", 1))
+        self.sw, self.sh, self.ox, self.oy = sw, sh, ox, oy
+
+        self.root = tk.Tk()
+        self.root.title("kecaj retro 8-bit player")
+        self.root.overrideredirect(True)
+        self.root.geometry("%dx%d+%d+%d" % (sw, sh, ox, oy))
+        self.root.configure(bg="#000000")
+
+        self.canvas = tk.Canvas(self.root, width=sw, height=sh, bg="#000000", highlightthickness=0, bd=0)
+        self.canvas.pack(fill="both", expand=True)
+
+        self.state = {
+            "state": "stopped",
+            "skin": "cubic",
+            "track": None,
+            "tracks": [],
+            "index": -1,
+            "subtune": 1,
+            "subtunes": 1,
+            "elapsed": 0.0,
+            "volume": 75,
+            "shuffle": False,
+            "loop": True,
+            "engine": "",
+            "engines": {},
+            "bars": [0.0] * 16,
+            "wave": [0.0] * 64,
+            "vu_l": 0.0,
+            "vu_r": 0.0,
+        }
+        self.peaks = [0.0] * 16
+        self.smooth_bars = [0.0] * 16
+        self.scroll_offset = 0
+        self.selected_idx = 0
+        self.hit_boxes = []   # (x0, y0, x1, y1, action_fn)
+        self.tick = 0
+        self.last_tracks_fetch = 0.0
+        self.tracks_cache = []
+
+        self.font_family = self._pick_font()
+        self.root.bind("<Button-1>", self.on_click)
+        self.root.bind("<MouseWheel>", self.on_wheel)
+        self.root.bind("<Button-4>", lambda e: self.scroll_list(-3))
+        self.root.bind("<Button-5>", lambda e: self.scroll_list(3))
+        self.root.bind("<Key>", self.on_key)
+        self.root.focus_force()
+
+        self._fetch_tracks_async()
+        self.loop()
+
+    def _pick_font(self):
+        import tkinter.font as tkfont
+        avail = set(tkfont.families())
+        for name in ("IBM Plex Mono", "DejaVu Sans Mono", "Liberation Mono", "Courier New", "Fixed", "TkFixedFont"):
+            if name in avail:
+                return name
+        return "TkFixedFont"
+
+    def _fetch_tracks_async(self):
+        self.last_tracks_fetch = time.time()
+        def _run():
+            try:
+                with urllib.request.urlopen(API_BASE + "/api/retro/tracks", timeout=3) as r:
+                    d = json.loads(r.read().decode("utf-8"))
+                    if isinstance(d.get("tracks"), list):
+                        self.tracks_cache = d["tracks"]
+            except Exception:
+                pass
+        threading.Thread(target=_run, daemon=True).start()
+
+    def read_runtime(self):
+        try:
+            with open(RUNTIME_JSON, "r", encoding="utf-8") as f:
+                d = json.load(f)
+            if isinstance(d, dict):
+                self.state.update(d)
+                if isinstance(d.get("tracks"), list) and d["tracks"]:
+                    self.tracks_cache = d["tracks"]
+        except Exception:
+            pass
+        if time.time() - self.last_tracks_fetch > 5.0:
+            self._fetch_tracks_async()
+
+    def scroll_list(self, delta):
+        total = len(self.tracks_cache)
+        if total <= 0:
+            return
+        self.scroll_offset = max(0, min(max(0, total - 1), self.scroll_offset + delta))
+
+    def cycle_skin(self):
+        cur = self.state.get("skin", "cubic")
+        idx = (SKIN_ORDER.index(cur) + 1) % len(SKIN_ORDER) if cur in SKIN_ORDER else 0
+        nxt = SKIN_ORDER[idx]
+        self.state["skin"] = nxt
+        api_post("/api/retro/control", {"action": "skin", "skin": nxt})
+
+    def exit_player(self):
+        api_post("/api/retro/screen", {"on": False})
+
+    def on_click(self, ev):
+        x, y = ev.x, ev.y
+        for x0, y0, x1, y1, fn in reversed(self.hit_boxes):
+            if x0 <= x <= x1 and y0 <= y <= y1:
+                try:
+                    fn()
+                except Exception:
+                    pass
+                return
+
+    def on_wheel(self, ev):
+        self.scroll_list(-2 if ev.delta > 0 else 2)
+
+    def on_key(self, ev):
+        k = (ev.keysym or "").lower()
+        if k in ("escape", "q"):
+            self.exit_player()
+        elif k == "space":
+            if self.state.get("state") == "playing":
+                api_post("/api/retro/control", {"action": "pause"})
+            else:
+                api_post("/api/retro/play", {})
+        elif k in ("right", "n"):
+            api_post("/api/retro/control", {"action": "next"})
+        elif k in ("left", "p"):
+            api_post("/api/retro/control", {"action": "prev"})
+        elif k in ("f2", "s"):
+            self.cycle_skin()
+        elif k in ("plus", "equal", "kp_add"):
+            api_post("/api/retro/control", {"action": "subtune", "delta": 1})
+        elif k in ("minus", "kp_subtract"):
+            api_post("/api/retro/control", {"action": "subtune", "delta": -1})
+        elif k == "up":
+            self.selected_idx = max(0, self.selected_idx - 1)
+            if self.selected_idx < self.scroll_offset:
+                self.scroll_offset = self.selected_idx
+        elif k == "down":
+            self.selected_idx = min(max(0, len(self.tracks_cache) - 1), self.selected_idx + 1)
+        elif k in ("return", "kp_enter"):
+            if 0 <= self.selected_idx < len(self.tracks_cache):
+                t = self.tracks_cache[self.selected_idx]
+                api_post("/api/retro/play", {"file": t.get("file")})
+
+    def draw_box(self, c, x0, y0, x1, y1, fill, outline, title="", sk=None, fs=12):
+        c.create_rectangle(x0, y0, x1, y1, fill=fill, outline=outline, width=2)
+        c.create_rectangle(x0 + 3, y0 + 3, x1 - 3, y1 - 3, fill="", outline=outline, width=1)
+        if title and sk:
+            tw = len(title) * int(fs * 0.68) + 18
+            c.create_rectangle(x0 + 14, y0 - fs // 2 - 2, x0 + 14 + tw, y0 + fs // 2 + 4, fill=fill, outline="")
+            c.create_text(x0 + 22, y0 + 1, text=title, anchor="w", fill=sk["accent"],
+                          font=(self.font_family, fs, "bold"))
+
+    def draw_button(self, c, x0, y0, x1, y1, label, sk, active=False, fn=None, fs=12):
+        bg = sk["sel_bg"] if active else sk["btn_bg"]
+        fg = sk["sel_fg"] if active else sk["btn_fg"]
+        c.create_rectangle(x0, y0, x1, y1, fill=bg, outline=sk["btn_hi"] if active else sk["frame"], width=2)
+        c.create_line(x0 + 1, y0 + 1, x1 - 1, y0 + 1, fill=sk["btn_hi"], width=1)
+        c.create_line(x0 + 1, y0 + 1, x0 + 1, y1 - 1, fill=sk["btn_hi"], width=1)
+        c.create_text((x0 + x1) // 2, (y0 + y1) // 2, text=label, fill=fg,
+                      font=(self.font_family, fs, "bold"))
+        if fn:
+            self.hit_boxes.append((x0, y0, x1, y1, fn))
+
+    def render(self):
+        c = self.canvas
+        c.delete("all")
+        self.hit_boxes = []
+        self.tick += 1
+
+        sk_id = self.state.get("skin", "cubic")
+        sk = SKINS.get(sk_id, SKINS["cubic"])
+        W, H = self.sw, self.sh
+        scale = max(0.7, min(1.5, min(W / 1280.0, H / 720.0)))
+        fs_lg = max(13, int(17 * scale))
+        fs_md = max(11, int(13 * scale))
+        fs_sm = max(9, int(11 * scale))
+        pad = max(10, int(16 * scale))
+        border_m = max(12, int(24 * scale)) if sk_id == "c64" else max(6, int(10 * scale))
+
+        # Outer border (authentic C64 / DOS screen border)
+        c.create_rectangle(0, 0, W, H, fill=sk["border"], outline="")
+        ix0, iy0, ix1, iy1 = border_m, border_m, W - border_m, H - border_m
+        c.create_rectangle(ix0, iy0, ix1, iy1, fill=sk["bg"], outline=sk["frame"], width=2)
+
+        # Top DOS / C64 banner
+        hdr_h = max(34, int(44 * scale))
+        c.create_rectangle(ix0, iy0, ix1, iy0 + hdr_h, fill=sk["panel"], outline=sk["frame"], width=2)
+        c.create_text(ix0 + pad, iy0 + hdr_h // 2, text=sk["header"], anchor="w",
+                      fill=sk["accent"], font=(self.font_family, fs_md, "bold"))
+
+        # Top-right clock + skin badge + EXIT button
+        exit_w = max(92, int(120 * scale))
+        skin_w = max(130, int(170 * scale))
+        btn_y0, btn_y1 = iy0 + 5, iy0 + hdr_h - 5
+        self.draw_button(c, ix1 - exit_w - 6, btn_y0, ix1 - 6, btn_y1, "[ESC] WYJŚCIE", sk,
+                         active=False, fn=self.exit_player, fs=fs_sm)
+        self.draw_button(c, ix1 - exit_w - skin_w - 14, btn_y0, ix1 - exit_w - 14, btn_y1,
+                         "[F2] " + sk_id.upper(), sk, active=False, fn=self.cycle_skin, fs=fs_sm)
+
+        # Layout split: Left 62% (Now Playing + Oscilloscope + 16-band Spectrum + Tracker Hex) | Right 38% (DOS File List)
+        body_y0 = iy0 + hdr_h + pad
+        ctrl_h = max(56, int(68 * scale))
+        body_y1 = iy1 - ctrl_h - pad
+        split_x = ix0 + int((ix1 - ix0) * 0.61)
+
+        tr = self.state.get("track") or {}
+        playing = self.state.get("state") == "playing"
+        paused = self.state.get("state") == "paused"
+
+        # Smooth spectrum bars + peak hold
+        raw_bars = self.state.get("bars") or [0.0] * 16
+        for i in range(16):
+            v = float(raw_bars[i]) if i < len(raw_bars) else 0.0
+            if not playing:
+                v = 0.0
+            if v >= self.smooth_bars[i]:
+                self.smooth_bars[i] = self.smooth_bars[i] * 0.35 + v * 0.65
+            else:
+                self.smooth_bars[i] = max(0.0, self.smooth_bars[i] * 0.84)
+            if self.smooth_bars[i] >= self.peaks[i]:
+                self.peaks[i] = self.smooth_bars[i]
+            else:
+                self.peaks[i] = max(0.0, self.peaks[i] - 0.018)
+
+        # --- LEFT TOP: Track Info / Header Deck ---
+        info_h = max(120, int((body_y1 - body_y0) * 0.27))
+        lx0, lx1 = ix0 + pad, split_x - pad // 2
+        self.draw_box(c, lx0, body_y0, lx1, body_y0 + info_h, sk["panel2"], sk["frame"],
+                      title="NOW PLAYING · " + (tr.get("format") or "8-BIT AUDIO"), sk=sk, fs=fs_sm)
+
+        title_txt = (tr.get("title") or tr.get("name") or "WYBIERZ UTWÓR Z LISTY PO PRAWEJ").upper()[:46]
+        author_txt = (tr.get("author") or "UNKNOWN COMPOSER")[:40]
+        chip_txt = tr.get("chip") or tr.get("format") or "RETRO"
+        eng_txt = (self.state.get("engine") or "READY").upper()
+        st_icon = "► PLAY" if playing else ("❚❚ PAUSE" if paused else "■ STOP")
+        sub_txt = "SUB %02d/%02d" % (int(self.state.get("subtune") or 1), max(1, int(self.state.get("subtunes") or 1)))
+        tm_txt = fmt_time(self.state.get("elapsed", 0))
+
+        ty = body_y0 + int(22 * scale)
+        c.create_text(lx0 + pad, ty, text=title_txt, anchor="nw", fill=sk["accent"],
+                      font=(self.font_family, fs_lg, "bold"))
+        c.create_text(lx1 - pad, ty, text="%s  %s" % (st_icon, tm_txt), anchor="ne",
+                      fill=sk["bar_mid"] if playing else sk["dim"],
+                      font=(self.font_family, fs_lg, "bold"))
+
+        ty2 = ty + int(28 * scale)
+        c.create_text(lx0 + pad, ty2, text="AUTHOR : %s" % author_txt, anchor="nw",
+                      fill=sk["fg"], font=(self.font_family, fs_md))
+        c.create_text(lx1 - pad, ty2, text="%s  |  VOL %d%%" % (sub_txt, int(self.state.get("volume") or 0)),
+                      anchor="ne", fill=sk["accent2"], font=(self.font_family, fs_md, "bold"))
+
+        ty3 = ty2 + int(22 * scale)
+        c.create_text(lx0 + pad, ty3, text="CHIP   : %s   ·   ENGINE: %s" % (chip_txt, eng_txt),
+                      anchor="nw", fill=sk["dim"], font=(self.font_family, fs_sm))
+
+        # Stereo L/R Peak VU bars inside info box
+        vu_y = body_y0 + info_h - int(26 * scale)
+        vu_w = max(120, (lx1 - lx0) - pad * 2 - int(48 * scale))
+        for ch_idx, (lbl, val) in enumerate([("L", float(self.state.get("vu_l") or 0.0)),
+                                             ("R", float(self.state.get("vu_r") or 0.0))]):
+            y_row = vu_y + ch_idx * int(11 * scale)
+            c.create_text(lx0 + pad, y_row + 4, text=lbl, anchor="w", fill=sk["accent2"],
+                          font=(self.font_family, fs_sm, "bold"))
+            vx0 = lx0 + pad + int(22 * scale)
+            segs = 32
+            sw_seg = max(3, (vu_w - segs * 2) // segs)
+            lit = int(round((val if playing else 0.0) * segs))
+            for s in range(segs):
+                sx = vx0 + s * (sw_seg + 2)
+                if s < lit:
+                    col = sk["bar_pk"] if s >= segs - 4 else (sk["bar_hi"] if s >= segs - 10 else sk["bar_mid"])
+                else:
+                    col = sk["panel"]
+                c.create_rectangle(sx, y_row, sx + sw_seg, y_row + int(7 * scale), fill=col, outline="")
+
+        # --- LEFT MIDDLE: 16-Band Retro Spectrum Analyzer + Live Stereo Oscilloscope ---
+        viz_y0 = body_y0 + info_h + pad
+        viz_h = max(150, int((body_y1 - body_y0) * 0.44))
+        viz_y1 = viz_y0 + viz_h
+        spec_x1 = lx0 + int((lx1 - lx0) * 0.56)
+
+        # Spectrum Box
+        self.draw_box(c, lx0, viz_y0, spec_x1 - pad // 2, viz_y1, sk["bg"], sk["frame"],
+                      title="SPECTRUM 16-BAND", sk=sk, fs=fs_sm)
+        sx0, sy0, sx1, sy1 = lx0 + 12, viz_y0 + int(22 * scale), spec_x1 - pad // 2 - 12, viz_y1 - int(18 * scale)
+        band_w = max(6, (sx1 - sx0) // 16)
+        led_rows = 14
+        led_h = max(3, (sy1 - sy0) // led_rows)
+        for i in range(16):
+            bx = sx0 + i * band_w + 2
+            bw = max(4, band_w - 4)
+            lit = int(round(self.smooth_bars[i] * led_rows))
+            pk = int(round(self.peaks[i] * led_rows))
+            for r in range(led_rows):
+                ry1 = sy1 - r * led_h
+                ry0 = ry1 - max(2, led_h - 2)
+                if r < lit:
+                    col = sk["bar_pk"] if r >= led_rows - 2 else (sk["bar_hi"] if r >= led_rows - 5 else (sk["bar_mid"] if r >= 4 else sk["bar_lo"]))
+                    c.create_rectangle(bx, ry0, bx + bw, ry1, fill=col, outline="")
+                elif r == pk and pk > 0:
+                    c.create_rectangle(bx, ry0, bx + bw, ry1, fill=sk["bar_pk"], outline="")
+                else:
+                    c.create_rectangle(bx, ry0, bx + bw, ry1, fill=sk["panel2"], outline="")
+
+        # Oscilloscope Box
+        osc_x0 = spec_x1 + pad // 2
+        self.draw_box(c, osc_x0, viz_y0, lx1, viz_y1, sk["bg"], sk["frame"],
+                      title="OSCILLOSCOPE · PCM", sk=sk, fs=fs_sm)
+        ox0, oy0, ox1, oy1 = osc_x0 + 10, viz_y0 + int(22 * scale), lx1 - 10, viz_y1 - 10
+        omid = (oy0 + oy1) // 2
+        # CRT grid lines
+        c.create_line(ox0, omid, ox1, omid, fill=sk["panel"], width=1)
+        for gx in range(1, 4):
+            xx = ox0 + (ox1 - ox0) * gx // 4
+            c.create_line(xx, oy0, xx, oy1, fill=sk["panel2"], width=1)
+        wave = self.state.get("wave") or [0.0] * 64
+        if len(wave) >= 2:
+            pts = []
+            amp = (oy1 - oy0) * 0.44
+            npts = len(wave)
+            for idx, val in enumerate(wave):
+                px = ox0 + (ox1 - ox0) * idx / (npts - 1)
+                py = omid - (float(val) if playing else 0.0) * amp
+                pts.extend([px, py])
+            c.create_line(*pts, fill=sk["scope"], width=max(2, int(2.5 * scale)), smooth=False)
+
+        # --- LEFT BOTTOM: Tracker Pattern / Sample Credits Box ---
+        bot_y0 = viz_y1 + pad
+        self.draw_box(c, lx0, bot_y0, lx1, body_y1, sk["panel2"], sk["frame"],
+                      title="TRACKER CHANNELS / SAMPLES", sk=sk, fs=fs_sm)
+        samples = tr.get("samples") or []
+        by = bot_y0 + int(22 * scale)
+        row_h = max(16, int(19 * scale))
+        max_rows = max(1, (body_y1 - by - 8) // row_h)
+        if samples:
+            for idx in range(min(max_rows, len(samples))):
+                s_idx = (idx + (self.tick // 25 if len(samples) > max_rows and playing else 0)) % len(samples)
+                txt = "%02d: %s" % (s_idx + 1, str(samples[s_idx])[:44])
+                c.create_text(lx0 + pad, by + idx * row_h, text=txt, anchor="nw",
+                              fill=sk["fg"] if idx % 2 == 0 else sk["dim"],
+                              font=(self.font_family, fs_sm))
+        else:
+            # Classic 4-channel tracker pattern readout driven by real live spectrum bands!
+            base_row = (self.tick // 3) % 64 if playing else 0
+            for r in range(min(max_rows, 8)):
+                prow = (base_row + r) % 64
+                cols = []
+                for ch in range(4):
+                    e = self.smooth_bars[(ch * 4 + (prow % 4)) % 16]
+                    if playing and e > 0.14:
+                        n = NOTES[(int(e * 23) + ch * 3 + prow) % 12]
+                        octv = 2 + (ch % 3)
+                        vol = min(64, int(e * 64))
+                        cols.append("%s%d %02X %02X" % (n, octv, ch + 1, vol))
+                    else:
+                        cols.append("--- .. ..")
+                line = "%02X │ %s" % (prow, " │ ".join(cols))
+                is_cur = (r == 0 and playing)
+                if is_cur:
+                    c.create_rectangle(lx0 + 8, by + r * row_h - 1, lx1 - 8, by + (r + 1) * row_h - 2,
+                                       fill=sk["sel_bg"], outline="")
+                c.create_text(lx0 + pad, by + r * row_h, text=line, anchor="nw",
+                              fill=sk["sel_fg"] if is_cur else sk["fg"],
+                              font=(self.font_family, fs_sm, "bold" if is_cur else "normal"))
+
+        # --- RIGHT SIDE: Authentic DOS File Browser / Playlist ---
+        rx0, rx1 = split_x + pad // 2, ix1 - pad
+        self.draw_box(c, rx0, body_y0, rx1, body_y1, sk["panel2"], sk["frame"],
+                      title="C:\\RETRO\\*.* (%d)" % len(self.tracks_cache), sk=sk, fs=fs_sm)
+        ly0 = body_y0 + int(24 * scale)
+        ly1 = body_y1 - int(32 * scale)
+        item_h = max(24, int(28 * scale))
+        vis_rows = max(1, (ly1 - ly0) // item_h)
+        cur_file = tr.get("file") or ""
+        if not self.tracks_cache:
+            c.create_text((rx0 + rx1) // 2, (ly0 + ly1) // 2,
+                          text="BRAK PLIKÓW\nWRZUĆ .SID .MOD .XM\nW PANELU WWW → DŹWIĘK",
+                          fill=sk["dim"], justify="center", font=(self.font_family, fs_md))
+        else:
+            max_off = max(0, len(self.tracks_cache) - vis_rows)
+            self.scroll_offset = max(0, min(max_off, self.scroll_offset))
+            for i in range(vis_rows):
+                t_idx = self.scroll_offset + i
+                if t_idx >= len(self.tracks_cache):
+                    break
+                item = self.tracks_cache[t_idx]
+                ry0 = ly0 + i * item_h
+                ry1 = ry0 + item_h - 2
+                is_play = item.get("file") == cur_file
+                is_sel = t_idx == self.selected_idx
+                if is_play:
+                    c.create_rectangle(rx0 + 8, ry0, rx1 - 8, ry1, fill=sk["sel_bg"], outline="")
+                elif is_sel:
+                    c.create_rectangle(rx0 + 8, ry0, rx1 - 8, ry1, fill=sk["panel"], outline=sk["frame"])
+                mark = "► " if is_play and playing else ("❚ " if is_play and paused else "  ")
+                fmt = (item.get("format") or "???")[:4].ljust(4)
+                nm = (item.get("title") or item.get("name") or item.get("file") or "")[:24]
+                line = "%s%-24s [%s]" % (mark, nm, fmt)
+                c.create_text(rx0 + 14, (ry0 + ry1) // 2, text=line, anchor="w",
+                              fill=sk["sel_fg"] if is_play else sk["fg"],
+                              font=(self.font_family, fs_sm, "bold" if is_play else "normal"))
+                f_name = item.get("file")
+                self.hit_boxes.append((rx0 + 8, ry0, rx1 - 8, ry1,
+                                       lambda fn=f_name, ti=t_idx: (setattr(self, "selected_idx", ti),
+                                                                    api_post("/api/retro/play", {"file": fn}))))
+
+        # Playlist scroll buttons at bottom of file box
+        sb_y0, sb_y1 = body_y1 - int(28 * scale), body_y1 - 6
+        sb_mid = (rx0 + rx1) // 2
+        self.draw_button(c, rx0 + 10, sb_y0, sb_mid - 4, sb_y1, "▲ GÓRA", sk,
+                         fn=lambda: self.scroll_list(-max(1, vis_rows // 2)), fs=fs_sm)
+        self.draw_button(c, sb_mid + 4, sb_y0, rx1 - 10, sb_y1, "▼ DÓŁ", sk,
+                         fn=lambda: self.scroll_list(max(1, vis_rows // 2)), fs=fs_sm)
+
+        # --- BOTTOM TRANSPORT BAR (Chunky DOS / Tracker Keys) ---
+        cy0, cy1 = iy1 - ctrl_h, iy1 - 6
+        btns = [
+            ("◄◄ PREV", False, lambda: api_post("/api/retro/control", {"action": "prev"})),
+            ("❚❚ PAUSE" if playing else "► PLAY", playing,
+             lambda: api_post("/api/retro/control", {"action": "pause"}) if playing else api_post("/api/retro/play", {})),
+            ("■ STOP", False, lambda: api_post("/api/retro/control", {"action": "stop"})),
+            ("►► NEXT", False, lambda: api_post("/api/retro/control", {"action": "next"})),
+            ("SUB -", False, lambda: api_post("/api/retro/control", {"action": "subtune", "delta": -1})),
+            ("SUB +", False, lambda: api_post("/api/retro/control", {"action": "subtune", "delta": 1})),
+            ("SHUF", bool(self.state.get("shuffle")), lambda: api_post("/api/retro/control", {"action": "shuffle"})),
+            ("LOOP", bool(self.state.get("loop")), lambda: api_post("/api/retro/control", {"action": "loop"})),
+            ("SKIN", False, self.cycle_skin),
+        ]
+        avail_w = (ix1 - ix0) - pad * 2
+        gap = max(6, int(8 * scale))
+        bw = (avail_w - gap * (len(btns) - 1)) // len(btns)
+        for idx, (lbl, act, fn) in enumerate(btns):
+            bx0 = ix0 + pad + idx * (bw + gap)
+            self.draw_button(c, bx0, cy0, bx0 + bw, cy1, lbl, sk, active=act, fn=fn, fs=fs_sm)
+
+        # Optional authentic CRT scanlines overlay (C64 & DOS phosphor)
+        if sk.get("scanlines"):
+            for sy in range(iy0 + hdr_h, iy1 - ctrl_h, 4):
+                c.create_line(ix0 + 2, sy, ix1 - 2, sy, fill="#000000", stipple="gray25")
+
+    def loop(self):
+        self.read_runtime()
+        self.render()
+        self.root.after(50, self.loop)
+
+    def run(self):
+        signal.signal(signal.SIGTERM, lambda *_: self.root.quit())
+        signal.signal(signal.SIGINT, lambda *_: self.root.quit())
+        self.root.mainloop()
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--geometry", default="1920x1080+0+0")
+    args = ap.parse_args()
+    RetroPlayerApp(args.geometry).run()
+
+
+if __name__ == "__main__":
+    main()

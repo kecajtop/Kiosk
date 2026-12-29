@@ -251,6 +251,14 @@ cat > /usr/local/bin/kiosk-mesh-map <<'EOF_MESHMAP'
 EOF_MESHMAP
 chmod 0755 /usr/local/bin/kiosk-mesh-map
 
+# Pełnoekranowy odtwarzacz muzyki retro 8-bit / MS-DOS (SID, MOD, XM, S3M, IT, NSF, AdLib).
+cat > /usr/local/bin/kiosk-retro <<'EOF_RETRO'
+# (treść: src/kiosk-retro — wkleja build.sh)
+EOF_RETRO
+chmod 0755 /usr/local/bin/kiosk-retro
+mkdir -p /var/lib/kiosk-retro
+chmod 0755 /var/lib/kiosk-retro
+
 # Ikony połączeń i postęp aktualizacji na ekranie kiosku.
 cat > /usr/local/bin/kiosk-status <<'EOF_STATUS'
 # (treść: src/kiosk-status — wkleja build.sh)

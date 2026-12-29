@@ -1,5 +1,11 @@
 # Zmiany
 
+## 1.0.68 (2026-12-29)
+- **Odtwarzacz starych formatów muzycznych 8-bit / MS-DOS (`SID`, `MOD`, `XM`, `S3M`, `IT`, `NSF`, `GBS`, `SPC`, `VGM`, `AY`, `SAP`, `AdLib OPL2/OPL3`, `MIDI`):**
+  - **5 autentycznych skórek inspirowanych oryginalnymi odtwarzaczami MS-DOS i C64:** **Open Cubic Player (DOS 1994)**, **FastTracker II (DOS 1995)**, **Impulse Tracker (DOS 1996)**, **Commodore 64 SIDPLAY (64K RAM SYSTEM)** oraz **Scream Tracker 3 (CRT Zielony)** — z żywym 16-pasmowym analizatorem widma (peak-hold), oscyloskopem stereo PCM na żywo, listą sampli/kredytów z nagłówków binarnych (`.sid`, `.mod`, `.xm`, `.s3m`, `.it`, `.nsf`, `.sap`, `.spc`) oraz obsługą sub-utworów (`SUB - / SUB +`).
+  - **Natywna pełnoekranowa aplikacja na ekran HDMI kiosku (`kiosk-retro`, tryb `retro`)** oraz **pełnoekranowy odtwarzacz WWW (`/retro`)** + nowa zakładka **Dźwięk → 🕹️ Retro 8-bit** (`#/retro`) i szybki przycisk na **Pilocie** z wgrywaniem plików pojedynczych oraz całych paczek `.zip`.
+  - **Prawdziwe silniki dekodujące + natychmiastowe działanie od razu po instalacji:** obsługuje natywne `sidplayfp` (MOS 6581/8580), `openmpt123` (ProTracker/FT2/ST3/IT), `xmp`, `adplay` (AdLib/OPL2/OPL3), `opencubicplayer`, `timidity`, `sc68`, `ffmpeg`, ma przycisk 1-kliknięciowej instalacji silników w Panelu WWW oraz zawiera **3 wbudowane binarne utwory demo ProTracker `.mod`** i awaryjny syntezator `.mod` w czystym Pythonie.
+
 ## 1.0.67 (2026-12-29)
 - **Krytyczna naprawa: panel WWW (`Ustawienia`/konfiguracja) potrafił zostać na „Ładowanie…” i nie działać wcale** (`Uncaught SyntaxError: Unexpected end of input` w konsoli przeglądarki). W funkcji `loadMesh()` (zakładka Meshtastic) brakowało jednej klamry zamykającej blok `if($('mhrelbtn')){…}` — kod obsługi przycisków głośności telefonu (`volkeys`) omyłkowo trafił do środka tego bloku, który nigdy się nie zamykał, więc cała reszta skryptu JS panelu (po funkcji `loadMesh`) stawała się częścią nigdy niezamkniętej funkcji i przeglądarka nie potrafiła sparsować całego pliku. Dodano brakującą `}` — panel znów się wczytuje.
 

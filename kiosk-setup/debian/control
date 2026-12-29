@@ -1,9 +1,9 @@
 Package: kiosk-setup
-Version: 1:1.0.67
+Version: 1:1.0.68
 Section: admin
 Priority: optional
 Architecture: amd64
-Recommends: gmediarender, ddcutil, python3-venv, ethtool
+Recommends: gmediarender, ddcutil, python3-venv, ethtool, sidplayfp, openmpt123, xmp, adplay, opencubicplayer
 Suggests: overlayroot
 Conflicts: kiosk-setup-light
 Replaces: kiosk-setup-light

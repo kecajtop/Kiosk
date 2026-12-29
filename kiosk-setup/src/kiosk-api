@@ -1056,6 +1056,8 @@ def audio_play(url):
     if not is_yt and url.startswith(("http://", "https://")):
         _yt_fw_allow_url(url)
     play_url = resolve_youtube(url) if is_yt else url
+    if RETRO:
+        RETRO.stop(quiet=True)
     yt_relay_stop_all()
     mpc("clearerror")
     for args in (("clear",), ("add", play_url), ("play",)):
@@ -2227,6 +2229,7 @@ def status():
         "net": NET_LAST,
         "now_playing": NOWP_LAST,
         "meshtastic": (MESH.info() if MESH else {"connected": False, "error": ""}),
+        "retro": (RETRO.brief() if RETRO else {"state": "stopped", "screen_active": False, "count": 0}),
         "time": time.strftime("%Y-%m-%d %H:%M:%S"),
     }
 
@@ -2972,7 +2975,8 @@ def nowplaying_loop():
     global NOWP_LAST
     while True:
         try:
-            np = dlna_now() or mpd_now() or {"state": "stopped"}
+            rnp = RETRO.now_playing() if RETRO else None
+            np = dlna_now() or rnp or mpd_now() or {"state": "stopped"}
             np["ts"] = time.time()
             NOWP_LAST = np
             with open(NOWP_JSON + ".tmp", "w") as f:
@@ -4951,11 +4955,12 @@ def in_window(start, end, now=None):
 
 
 class Overrides:
-    """Co zamiast zwykłej treści: alarm > mapa Meshtastic > zegar nocny > wygaszacz ze zdjęciami."""
+    """Co zamiast zwykłej treści: alarm > odtwarzacz retro > mapa Meshtastic > zegar nocny > wygaszacz ze zdjęciami."""
 
     def __init__(self):
         self.lock = threading.Lock()
         self.alert = None          # słownik wartości kiosk.conf albo None
+        self.retro_player = False
         self.mesh_map = False
         self.night_clock = False
         self.photos = False
@@ -4964,6 +4969,8 @@ class Overrides:
     def current(self):
         if self.alert:
             return "alert"
+        if self.retro_player:
+            return "retro"
         if self.mesh_map:
             return "mesh_map"
         if self.night_clock:
@@ -4976,6 +4983,8 @@ class Overrides:
         with self.lock:
             if self.alert:
                 vals = self.alert
+            elif self.retro_player:
+                vals = {"KIOSK_MODE": "retro"}
             elif self.mesh_map:
                 vals = {"KIOSK_MODE": "meshmap"}
             elif self.night_clock:
@@ -6859,6 +6868,981 @@ class MeshtasticBridge:
 MESH = None
 
 
+# ---------------------------------------------------------------- odtwarzacz muzyki retro 8-bit / MS-DOS (SID, MOD, XM, S3M, IT, NSF, AdLib)
+
+RETRO_DIR = "/var/lib/kiosk-retro"
+RETRO_JSON = "/run/kiosk-retro.json"
+RETRO_CONF = ETC + "/retro.json"
+RETRO_SKINS = ("cubic", "ft2", "it", "c64", "dos")
+
+RETRO_SID_EXT = (".sid", ".psid", ".rsid")
+RETRO_MOD_EXT = (".mod", ".xm", ".s3m", ".it", ".stm", ".mtm", ".669", ".far", ".ult",
+                 ".med", ".okt", ".ptm", ".amf", ".dmf", ".dsm", ".mt2", ".psm", ".umx", ".mptm", ".mo3")
+RETRO_ADLIB_EXT = (".rad", ".hsc", ".dro", ".imf", ".laa", ".rol", ".cmf", ".d00",
+                   ".a2m", ".amd", ".lds", ".sa2", ".sng", ".raw", ".rix")
+RETRO_CHIP_EXT = (".nsf", ".nsfe", ".gbs", ".spc", ".vgm", ".vgz", ".ay", ".sap",
+                  ".sndh", ".sc68", ".hes", ".kss", ".gym", ".mid", ".midi")
+RETRO_EXT = RETRO_SID_EXT + RETRO_MOD_EXT + RETRO_ADLIB_EXT + RETRO_CHIP_EXT
+
+# Standardowa tablica okresów ProTracker (Amiga PAL) dla generatora i syntezatora demo .mod
+_MOD_PERIODS = {
+    "C-1": 856, "C#1": 808, "D-1": 762, "D#1": 720, "E-1": 678, "F-1": 640,
+    "F#1": 604, "G-1": 570, "G#1": 538, "A-1": 508, "A#1": 480, "B-1": 453,
+    "C-2": 428, "C#2": 404, "D-2": 381, "D#2": 360, "E-2": 339, "F-2": 320,
+    "F#2": 302, "G-2": 285, "G#2": 269, "A-2": 254, "A#2": 240, "B-2": 226,
+    "C-3": 214, "C#3": 202, "D-3": 190, "D#3": 180, "E-3": 170, "F-3": 160,
+    "F#3": 151, "G-3": 143, "G#3": 135, "A-3": 127, "A#3": 120, "B-3": 113,
+}
+
+
+def _clean_ascii(b):
+    return "".join(chr(c) if 32 <= c < 127 else " " for c in b).strip()
+
+
+def parse_retro_meta(filepath):
+    """Odczytuje prawdziwe nagłówki binarne plików SID, MOD, XM, S3M, IT, NSF, SAP, SPC itd."""
+    name = os.path.basename(filepath)
+    stem, ext = os.path.splitext(name)
+    ext = ext.lower()
+    size = 0
+    try:
+        size = os.path.getsize(filepath)
+    except OSError:
+        pass
+    meta = {
+        "file": name,
+        "name": stem,
+        "title": stem.replace("_", " "),
+        "author": "",
+        "released": "",
+        "format": ext.lstrip(".").upper() or "RAW",
+        "chip": "8-BIT AUDIO",
+        "subtunes": 1,
+        "start_subtune": 1,
+        "channels": 4,
+        "samples": [],
+        "size": size,
+    }
+    try:
+        with open(filepath, "rb") as f:
+            hdr = f.read(2048)
+    except OSError:
+        return meta
+
+    import struct
+    if ext in RETRO_SID_EXT and len(hdr) >= 0x76 and hdr[:4] in (b"PSID", b"RSID"):
+        magic = hdr[:4].decode("ascii", "ignore")
+        ver, _do, _la, _ia, _pa, songs, start_song = struct.unpack(">HHHHHHH", hdr[4:18])
+        title = _clean_ascii(hdr[0x16:0x36])
+        author = _clean_ascii(hdr[0x36:0x56])
+        released = _clean_ascii(hdr[0x56:0x76])
+        chip = "MOS 6581/8580 SID"
+        if ver >= 2 and len(hdr) >= 0x78:
+            flags = struct.unpack(">H", hdr[0x76:0x78])[0]
+            sid_m = (flags >> 4) & 3
+            clk = (flags >> 2) & 3
+            chip_n = {1: "MOS 6581", 2: "MOS 8580", 3: "6581+8580"}.get(sid_m, "MOS 6581")
+            clk_n = {1: "PAL", 2: "NTSC", 3: "PAL/NTSC"}.get(clk, "PAL")
+            chip = "%s (%s · %s)" % (chip_n, clk_n, magic)
+        meta.update({
+            "title": title or meta["title"],
+            "author": author,
+            "released": released,
+            "format": "SID",
+            "chip": chip,
+            "subtunes": max(1, min(256, songs)),
+            "start_subtune": max(1, min(max(1, songs), start_song)),
+            "channels": 3,
+        })
+    elif ext == ".mod" and len(hdr) >= 1084:
+        tag = hdr[1080:1084]
+        title = _clean_ascii(hdr[:20])
+        samples = []
+        for i in range(31):
+            sn = _clean_ascii(hdr[20 + i * 30:42 + i * 30])
+            if sn:
+                samples.append(sn)
+        ch = 4
+        if tag in (b"6CHN",):
+            ch = 6
+        elif tag in (b"8CHN", b"FLT8", b"CD81", b"OCTA"):
+            ch = 8
+        elif tag.endswith(b"CH") and tag[:2].isdigit():
+            ch = int(tag[:2])
+        meta.update({
+            "title": title or meta["title"],
+            "format": "MOD",
+            "chip": "AMIGA PAULA (%d-CH PROTRACKER)" % ch,
+            "channels": ch,
+            "samples": samples[:16],
+        })
+    elif ext == ".xm" and len(hdr) >= 80 and hdr[:17] == b"Extended Module: ":
+        title = _clean_ascii(hdr[17:37])
+        tracker = _clean_ascii(hdr[38:58])
+        ch = struct.unpack("<H", hdr[68:70])[0] if len(hdr) >= 70 else 8
+        meta.update({
+            "title": title or meta["title"],
+            "author": tracker,
+            "format": "XM",
+            "chip": "FASTTRACKER II (%d-CH)" % max(1, min(64, ch)),
+            "channels": max(1, min(64, ch)),
+        })
+    elif ext == ".s3m" and len(hdr) >= 48 and hdr[44:48] == b"SCRM":
+        title = _clean_ascii(hdr[:28])
+        meta.update({
+            "title": title or meta["title"],
+            "format": "S3M",
+            "chip": "SCREAM TRACKER 3 (SB16/GUS)",
+            "channels": 16,
+        })
+    elif ext == ".it" and len(hdr) >= 32 and hdr[:4] == b"IMPM":
+        title = _clean_ascii(hdr[4:30])
+        meta.update({
+            "title": title or meta["title"],
+            "format": "IT",
+            "chip": "IMPULSE TRACKER (DOS)",
+            "channels": 32,
+        })
+    elif ext in (".nsf", ".nsfe") and len(hdr) >= 0x6E and hdr[:5] == b"NESM\x1a":
+        songs = hdr[6] or 1
+        start = hdr[7] or 1
+        meta.update({
+            "title": _clean_ascii(hdr[0x0E:0x2E]) or meta["title"],
+            "author": _clean_ascii(hdr[0x2E:0x4E]),
+            "released": _clean_ascii(hdr[0x4E:0x6E]),
+            "format": "NSF",
+            "chip": "NES 2A03 / RP2A07",
+            "subtunes": max(1, songs),
+            "start_subtune": max(1, min(songs, start)),
+            "channels": 5,
+        })
+    elif ext == ".sap" and hdr[:3] == b"SAP":
+        txt = hdr[:512].decode("latin-1", "ignore")
+        for key, field in (("NAME", "title"), ("AUTHOR", "author"), ("DATE", "released")):
+            m = re.search(r'^%s\s+"([^"]+)"' % key, txt, re.M)
+            if m:
+                meta[field] = m.group(1).strip()
+        ms = re.search(r"^SONGS\s+(\d+)", txt, re.M)
+        if ms:
+            meta["subtunes"] = max(1, int(ms.group(1)))
+        meta.update({"format": "SAP", "chip": "ATARI XL/XE POKEY"})
+    elif ext == ".spc" and len(hdr) >= 0xD0 and hdr[:27] == b"SNES-SPC700 Sound File Data":
+        meta.update({
+            "title": _clean_ascii(hdr[0x2E:0x4E]) or meta["title"],
+            "author": _clean_ascii(hdr[0xB1:0xD1]),
+            "format": "SPC",
+            "chip": "SNES SONY SPC700",
+            "channels": 8,
+        })
+    elif ext in RETRO_ADLIB_EXT:
+        meta["chip"] = "ADLIB / YM3812 OPL2-OPL3 FM"
+    elif ext in (".vgm", ".vgz"):
+        meta["chip"] = "SEGA YM2612 / SN76489 PSG"
+    elif ext == ".ay":
+        meta["chip"] = "ZX SPECTRUM / AY-3-8912"
+    elif ext == ".gbs":
+        meta["chip"] = "GAME BOY DMG-CPU"
+    elif ext in (".sndh", ".sc68"):
+        meta["chip"] = "ATARI ST YM2149"
+    elif ext in (".mid", ".midi"):
+        meta["chip"] = "DOS GENERAL MIDI / MPU-401"
+    return meta
+
+
+def _build_demo_mod(title, credits, tempo, patterns_spec):
+    """Buduje w 100% poprawny binarny plik Amiga ProTracker (.mod M.K.) z 4 próbkami 8-bit:
+      1: fala prostokątna 50% (lead)
+      2: fala impulsowa 25% (arpeggio / akordy)
+      3: fala trójkątna (bas)
+      4: szum LFSR (werbel / hi-hat 8-bit)
+    """
+    import struct
+    # 4 próbki (długość w bajtach parzysta, zapętlone 1..3, perkusja 4 jednorazowa)
+    s1 = bytes(int(96 if i < 16 else -96) & 0xFF for i in range(32))
+    s2 = bytes(int(104 if i < 8 else -76) & 0xFF for i in range(32))
+    s3 = bytes(int(((-120 + (i * 15)) if i < 16 else (120 - (i - 16) * 15))) & 0xFF for i in range(32))
+    lfsr = 0xACE1
+    s4_list = []
+    for i in range(1024):
+        bit = ((lfsr >> 0) ^ (lfsr >> 2) ^ (lfsr >> 3) ^ (lfsr >> 5)) & 1
+        lfsr = (lfsr >> 1) | (bit << 15)
+        env = max(0.0, 1.0 - (i / 1024.0))
+        val = int(((115 if (lfsr & 1) else -115)) * env)
+        s4_list.append(val & 0xFF)
+    s4 = bytes(s4_list)
+    samples = [
+        (credits[0] if len(credits) > 0 else "KECAJ 8-BIT SQUARE", s1, 56, 0, 16),
+        (credits[1] if len(credits) > 1 else "PULSE 25% ARP", s2, 46, 0, 16),
+        (credits[2] if len(credits) > 2 else "TRIANGLE SUB-BASS", s3, 60, 0, 16),
+        (credits[3] if len(credits) > 3 else "LFSR CHIP DRUMS", s4, 52, 0, 1),
+    ]
+    out = bytearray()
+    out += title.encode("ascii", "ignore")[:20].ljust(20, b"\x00")
+    for idx in range(31):
+        if idx < len(samples):
+            sn, sdata, vol, lstart, llen = samples[idx]
+            out += sn.encode("ascii", "ignore")[:22].ljust(22, b"\x00")
+            out += struct.pack(">HBBHH", len(sdata) // 2, 0, vol, lstart, llen)
+        else:
+            cname = credits[idx] if idx < len(credits) else ""
+            out += cname.encode("ascii", "ignore")[:22].ljust(22, b"\x00")
+            out += struct.pack(">HBBHH", 0, 0, 0, 0, 1)
+
+    npat = len(patterns_spec)
+    order = bytearray(128)
+    for i in range(npat):
+        order[i] = i
+    out += bytes([npat, 127])
+    out += order
+    out += b"M.K."
+
+    for p_idx, pat_rows in enumerate(patterns_spec):
+        for r in range(64):
+            row = pat_rows[r] if r < len(pat_rows) else [None, None, None, None]
+            for ch in range(4):
+                cell = row[ch] if ch < len(row) else None
+                per, smp, eff, eparam = 0, 0, 0, 0
+                if cell:
+                    note, smp = cell[0], cell[1]
+                    per = _MOD_PERIODS.get(note, 0) if note else 0
+                    if len(cell) >= 4:
+                        eff, eparam = cell[2], cell[3]
+                if p_idx == 0 and r == 0 and ch == 3 and eff == 0:
+                    eff, eparam = 0x0F, max(32, min(200, tempo))
+                b0 = (smp & 0xF0) | ((per >> 8) & 0x0F)
+                b1 = per & 0xFF
+                b2 = ((smp & 0x0F) << 4) | (eff & 0x0F)
+                b3 = eparam & 0xFF
+                out += bytes([b0, b1, b2, b3])
+    for _, sdata, _, _, _ in samples:
+        out += sdata
+    return bytes(out)
+
+
+def _make_demo_pattern(lead_seq, arp_seq, bass_seq, drum_mode=0):
+    rows = []
+    for r in range(64):
+        c0 = (lead_seq[r % len(lead_seq)], 1) if lead_seq[r % len(lead_seq)] else None
+        c1 = (arp_seq[r % len(arp_seq)], 2) if arp_seq[r % len(arp_seq)] else None
+        c2 = (bass_seq[r % len(bass_seq)], 3) if bass_seq[r % len(bass_seq)] else None
+        if drum_mode == 0:
+            c3 = ("C-2", 4) if (r % 8 == 4) else (("G-3", 4, 0x0C, 20) if (r % 4 == 2) else None)
+        else:
+            c3 = ("E-2", 4) if (r % 8 in (4, 7)) else (("A-3", 4, 0x0C, 18) if (r % 2 == 0) else None)
+        rows.append([c0, c1, c2, c3])
+    return rows
+
+
+def ensure_retro_demos(force=False):
+    os.makedirs(RETRO_DIR, exist_ok=True)
+    existing = [f for f in os.listdir(RETRO_DIR) if os.path.splitext(f)[1].lower() in RETRO_EXT]
+    if existing and not force:
+        return 0
+    demos = [
+        ("01_kecaj_cracktro.mod", "KECAJ CRACKTRO 8BIT", [
+            "SQUARE 50% LEAD", "PULSE 25% ARPEGGIO", "TRIANGLE BASS", "LFSR CHIP SNARE",
+            "--- KECAJ KIOSK ---", "AMIGA / C64 / DOS", "GREETZ DEMOSCENE!", "WRZUC SWOJE .SID/.MOD",
+        ], 136, [
+            _make_demo_pattern(
+                ["C-3", None, "D#3", None, "G-3", None, "D#3", None, "F-3", None, "D#3", None, "D-3", None, "A#2", None],
+                ["C-2", "D#2", "G-2", "C-3", "C-2", "D#2", "G-2", "C-3", "F-2", "G#2", "C-3", "G#2", "G-2", "A#2", "D-3", "A#2"],
+                ["C-1", None, "C-1", "C-2", "C-1", None, "G-1", None, "F-1", None, "F-1", "F-2", "G-1", None, "G-1", "D-2"],
+                0),
+            _make_demo_pattern(
+                ["G#2", None, "C-3", None, "D#3", None, "C-3", None, "A#2", None, "D-3", None, "F-3", None, "G-3", None],
+                ["G#2", "C-3", "D#3", "C-3", "G#2", "C-3", "D#3", "C-3", "A#2", "D-3", "F-3", "D-3", "G-2", "B-2", "D-3", "G-3"],
+                ["G#1", None, "G#1", "G#2", "G#1", None, "D#2", None, "A#1", None, "A#1", "A#2", "G-1", None, "B-1", "D-2"],
+                1),
+        ]),
+        ("02_dos_keymaker.mod", "DOS KEYMAKER 1995", [
+            "LEAD SYNTH 8-BIT", "ACID ARP CHORD", "OCTAVE BASS", "NOISE PERCUSSION",
+            "C:\\KECAJ\\RETRO\\", "FASTTRACKER II STYLE", "PLAYS SID MOD XM IT", "S3M NSF VGM ADLIB!",
+        ], 128, [
+            _make_demo_pattern(
+                ["A-2", None, "C-3", "E-3", "A-3", None, "G-3", "E-3", "F-3", None, "E-3", "D-3", "E-3", None, None, None],
+                ["A-2", "C-3", "E-3", "A-2", "G-2", "B-2", "D-3", "G-2", "F-2", "A-2", "C-3", "F-2", "E-2", "G#2", "B-2", "E-2"],
+                ["A-1", "A-2", "A-1", "A-2", "G-1", "G-2", "G-1", "G-2", "F-1", "F-2", "F-1", "F-2", "E-1", "E-2", "E-1", "B-1"],
+                1),
+            _make_demo_pattern(
+                ["D-3", None, "F-3", "A-3", "G-3", None, "E-3", "C-3", "D-3", None, "C-3", "B-2", "A-2", None, "E-2", None],
+                ["D-2", "F-2", "A-2", "D-3", "C-2", "E-2", "G-2", "C-3", "B-1", "D-2", "F-2", "B-2", "E-2", "G#2", "B-2", "E-3"],
+                ["D-1", "D-2", "D-1", "D-2", "C-1", "C-2", "C-1", "C-2", "B-1", "B-1", "E-1", "E-2", "A-1", "A-2", "E-1", "E-2"],
+                0),
+        ]),
+        ("03_midnight_sid_vibes.mod", "MIDNIGHT SID VIBES", [
+            "6581 PULSE LEAD", "C64 CHORD ARP", "WARM TRI BASS", "SID NOISE HAT",
+            "COMMODORE 64 TRIBUTE", "64K RAM SYSTEM", "READY. RUN", "KECAJ RETRO DECK",
+        ], 112, [
+            _make_demo_pattern(
+                ["E-3", None, None, "G-3", "B-3", None, "A-3", None, "G-3", None, "F#3", None, "E-3", None, "B-2", None],
+                ["E-2", "G-2", "B-2", "E-3", "C-2", "E-2", "G-2", "C-3", "D-2", "F#2", "A-2", "D-3", "B-1", "D#2", "F#2", "B-2"],
+                ["E-1", None, "E-2", None, "C-1", None, "C-2", None, "D-1", None, "D-2", None, "B-1", None, "B-1", None],
+                0),
+        ]),
+    ]
+    created = 0
+    for fname, title, creds, bpm, pats in demos:
+        dst = os.path.join(RETRO_DIR, fname)
+        if force or not os.path.exists(dst):
+            with open(dst, "wb") as f:
+                f.write(_build_demo_mod(title, creds, bpm, pats))
+            os.chmod(dst, 0o644)
+            created += 1
+    return created
+
+
+def _synth_mod_chunks(filepath, stop_ev, pause_ev):
+    """Wbudowany syntezator ProTracker .mod (czysty Python, 44.1 kHz stereo S16_LE).
+    Używany wyłącznie jako awaryjny silnik, gdy brak openmpt123/xmp/ffmpeg — dzięki temu
+    kiosk gra pliki .mod od razu po instalacji bez żadnej konfiguracji."""
+    import array
+    import struct
+    with open(filepath, "rb") as f:
+        data = f.read()
+    if len(data) < 1084:
+        return
+    smp_info = []
+    for i in range(31):
+        off = 20 + i * 30
+        slen, _ft, vol, lstart, llen = struct.unpack(">HBBHH", data[off + 22:off + 30])
+        smp_info.append((slen * 2, min(64, vol), lstart * 2, llen * 2))
+    song_len = max(1, data[950])
+    orders = list(data[952:952 + song_len])
+    num_pats = max(orders) + 1
+    pat_off = 1084
+    smp_off = pat_off + num_pats * 1024
+    smp_pcm = []
+    pos = smp_off
+    for slen, vol, lstart, llen in smp_info:
+        raw = data[pos:pos + slen]
+        pos += slen
+        arr = [b - 256 if b >= 128 else b for b in raw]
+        smp_pcm.append((arr, vol / 64.0, lstart, llen if llen > 2 else 0))
+
+    sr = 44100
+    bpm = 125
+    speed = 6
+    ch_st = [{"smp": -1, "pos": 0.0, "step": 0.0, "vol": 0.0} for _ in range(4)]
+    pan = [(0.75, 0.35), (0.35, 0.75), (0.35, 0.75), (0.75, 0.35)]
+    out_buf = array.array("h")
+    target_samples = 1764   # 40 ms stereo = 1764 pary L/R
+
+    for ord_idx in range(song_len):
+        if stop_ev.is_set():
+            return
+        pat = orders[ord_idx]
+        pbase = pat_off + pat * 1024
+        for row in range(64):
+            if stop_ev.is_set():
+                return
+            while pause_ev.is_set() and not stop_ev.is_set():
+                time.sleep(0.05)
+            rbase = pbase + row * 16
+            for ch in range(4):
+                b0, b1, b2, b3 = data[rbase + ch * 4:rbase + ch * 4 + 4]
+                smp = (b0 & 0xF0) | (b2 >> 4)
+                per = ((b0 & 0x0F) << 8) | b1
+                eff = b2 & 0x0F
+                if eff == 0x0F and b3 > 0:
+                    if b3 < 32:
+                        speed = b3
+                    else:
+                        bpm = b3
+                if smp > 0 and smp <= 31:
+                    ch_st[ch]["smp"] = smp - 1
+                    ch_st[ch]["vol"] = smp_pcm[smp - 1][1]
+                if eff == 0x0C:
+                    ch_st[ch]["vol"] = min(64, b3) / 64.0
+                if per > 0 and ch_st[ch]["smp"] >= 0:
+                    freq = 3546894.6 / float(per)
+                    ch_st[ch]["step"] = freq / float(sr)
+                    ch_st[ch]["pos"] = 0.0
+            row_samples = max(256, int(sr * (2.5 / float(bpm)) * speed))
+            for _ in range(row_samples):
+                sl = 0.0
+                sr_v = 0.0
+                for ch in range(4):
+                    st = ch_st[ch]
+                    si = st["smp"]
+                    if si < 0 or st["step"] <= 0.0:
+                        continue
+                    arr, _, lstart, llen = smp_pcm[si]
+                    n = len(arr)
+                    if n == 0:
+                        continue
+                    ip = int(st["pos"])
+                    if ip >= n:
+                        if llen > 0 and lstart < n:
+                            st["pos"] = lstart + ((st["pos"] - lstart) % llen)
+                            ip = int(st["pos"]) % n
+                        else:
+                            st["step"] = 0.0
+                            continue
+                    v = arr[ip] * st["vol"]
+                    sl += v * pan[ch][0]
+                    sr_v += v * pan[ch][1]
+                    st["pos"] += st["step"]
+                out_buf.append(max(-32767, min(32767, int(sl * 64))))
+                out_buf.append(max(-32767, min(32767, int(sr_v * 64))))
+                if len(out_buf) >= target_samples * 2:
+                    yield out_buf.tobytes()
+                    out_buf = array.array("h")
+    if out_buf:
+        yield out_buf.tobytes()
+
+
+def set_retro_screen(on=None):
+    """Włącza, wyłącza lub przełącza pełnoekranowy odtwarzacz 8-bit/MS-DOS na ekranie kiosku."""
+    target = (not OVR.retro_player) if on is None else bool(on)
+    if target:
+        try:
+            power("screen", "on")
+        except Exception as e:
+            log("retro: wybudzenie ekranu: %s" % e)
+    OVR.retro_player = target
+    OVR.update()
+    if RETRO:
+        RETRO.write_runtime()
+    after_change()
+    return "Odtwarzacz retro 8-bit na ekranie kiosku" if target else "Powrót z odtwarzacza retro do zwykłego widoku"
+
+
+class RetroPlayer:
+    """Odtwarzacz starych formatów muzycznych (SID, MOD, XM, S3M, IT, NSF, AdLib, VGM, AY, SAP, SPC).
+    Używa prawdziwych silników (sidplayfp, openmpt123, xmp, adplay, timidity, sc68, ffmpeg) z
+    awaryjnym wbudowanym syntezatorem .mod, wyjściem ALSA (aplay) i analizą widma 16-pasmowego
+    oraz oscyloskopu w czasie rzeczywistym dla ekranu kiosku (kiosk-retro) i panelu WWW."""
+
+    def __init__(self):
+        import math as _m
+        self.lock = threading.Lock()
+        self.stop_ev = threading.Event()
+        self.pause_ev = threading.Event()
+        self.thread = None
+        self.dec_proc = None
+        self.aplay_proc = None
+        self.state = "stopped"     # stopped | playing | paused
+        self.track = None
+        self.index = -1
+        self.subtune = 1
+        self.elapsed = 0.0
+        self.engine = ""
+        self.error = ""
+        self.bars = [0.0] * 16
+        self.wave = [0.0] * 64
+        self.vu_l = 0.0
+        self.vu_r = 0.0
+        self.install_state = {"running": False, "ok": None, "log": ""}
+
+        cfg = read_json(RETRO_CONF, {})
+        self.skin = cfg.get("skin") if cfg.get("skin") in RETRO_SKINS else "cubic"
+        self.shuffle = bool(cfg.get("shuffle", False))
+        self.loop = bool(cfg.get("loop", True))
+
+        # Prekalkulowane współczynniki Goertzela (16 pasm logarytmicznych 65 Hz .. 11 kHz)
+        freqs = [65, 95, 140, 200, 290, 420, 600, 860, 1220, 1720, 2400, 3350, 4600, 6300, 8600, 11500]
+        # Próbki decymowane co 14 (44100/14 = 3150 Hz -> używamy kroków co 2: 22050 Hz, okno 128)
+        self._g_coeffs = [2.0 * _m.cos(2.0 * _m.pi * f / 22050.0) for f in freqs]
+
+        try:
+            ensure_retro_demos(force=False)
+        except Exception as e:
+            log("retro demo: %s" % e)
+        self.write_runtime()
+
+    def _save_conf(self):
+        write_json(RETRO_CONF, {"skin": self.skin, "shuffle": self.shuffle, "loop": self.loop}, 0o644)
+
+    def engines(self):
+        return {
+            "sidplayfp": bool(shutil.which("sidplayfp")),
+            "openmpt123": bool(shutil.which("openmpt123")),
+            "xmp": bool(shutil.which("xmp")),
+            "adplay": bool(shutil.which("adplay")),
+            "ocp": bool(shutil.which("ocp")),
+            "timidity": bool(shutil.which("timidity")),
+            "sc68": bool(shutil.which("sc68")),
+            "ffmpeg": bool(shutil.which("ffmpeg")),
+            "aplay": bool(shutil.which("aplay")),
+        }
+
+    def list_tracks(self):
+        os.makedirs(RETRO_DIR, exist_ok=True)
+        out = []
+        try:
+            for fn in sorted(os.listdir(RETRO_DIR), key=lambda s: s.lower()):
+                fp = os.path.join(RETRO_DIR, fn)
+                if os.path.isfile(fp) and os.path.splitext(fn)[1].lower() in RETRO_EXT:
+                    out.append(parse_retro_meta(fp))
+        except OSError:
+            pass
+        return out
+
+    def _pick_decoder(self, filepath, subtune):
+        ext = os.path.splitext(filepath)[1].lower()
+        eng = self.engines()
+        if ext in RETRO_SID_EXT:
+            if eng["sidplayfp"]:
+                return ("sidplayfp", ["sidplayfp", "-q", "-f44100", "-p16", "-t0", "-o%d" % subtune, "-w-", filepath], True)
+            if eng["ffmpeg"]:
+                return ("ffmpeg", ["ffmpeg", "-hide_banner", "-loglevel", "error", "-i", filepath, "-f", "s16le", "-ac", "2", "-ar", "44100", "pipe:1"], False)
+            raise RuntimeError("Do plików .SID zainstaluj silnik sidplayfp (przycisk „Zainstaluj silniki retro”).")
+        if ext in RETRO_MOD_EXT:
+            if eng["openmpt123"]:
+                return ("openmpt123", ["openmpt123", "--stdout", "--output-type", "raw", "--samplerate", "44100",
+                                       "--channels", "2", "--subsong", str(max(0, subtune - 1)), filepath], False)
+            if eng["xmp"]:
+                return ("xmp", ["xmp", "-q", "-b", "16", "-f", "44100", "-o", "-", filepath], False)
+            if ext == ".mod":
+                return ("builtin-mod", None, False)
+            if eng["ffmpeg"]:
+                return ("ffmpeg", ["ffmpeg", "-hide_banner", "-loglevel", "error", "-i", filepath, "-f", "s16le", "-ac", "2", "-ar", "44100", "pipe:1"], False)
+            raise RuntimeError("Zainstaluj openmpt123 lub xmp (przycisk „Zainstaluj silniki retro”).")
+        if ext in RETRO_ADLIB_EXT:
+            if eng["adplay"]:
+                return ("adplay", ["adplay", "-q", "-O", "raw", "--freq", "44100", "--bits", "16", "--stereo", "-o", "-", filepath], False)
+            if eng["ffmpeg"]:
+                return ("ffmpeg", ["ffmpeg", "-hide_banner", "-loglevel", "error", "-i", filepath, "-f", "s16le", "-ac", "2", "-ar", "44100", "pipe:1"], False)
+            raise RuntimeError("Do plików AdLib/OPL zainstaluj adplay (przycisk „Zainstaluj silniki retro”).")
+        if ext in (".mid", ".midi"):
+            if eng["timidity"]:
+                return ("timidity", ["timidity", "-Ow1S", "-s", "44100", "-o", "-", filepath], True)
+            if eng["ffmpeg"]:
+                return ("ffmpeg", ["ffmpeg", "-hide_banner", "-loglevel", "error", "-i", filepath, "-f", "s16le", "-ac", "2", "-ar", "44100", "pipe:1"], False)
+            raise RuntimeError("Do plików MIDI zainstaluj timidity.")
+        if ext in (".sndh", ".sc68"):
+            if eng["sc68"]:
+                return ("sc68", ["sc68", "-c", "-t", str(subtune), "-r", "44100", filepath], False)
+        if eng["ffmpeg"]:
+            return ("ffmpeg", ["ffmpeg", "-hide_banner", "-loglevel", "error", "-i", filepath, "-f", "s16le", "-ac", "2", "-ar", "44100", "pipe:1"], False)
+        raise RuntimeError("Brak dekodera dla formatu %s — kliknij „Zainstaluj silniki retro”." % ext)
+
+    def _current_vol(self):
+        try:
+            v = audio_status().get("volume")
+            if v is not None:
+                return max(0, min(100, int(v)))
+        except Exception:
+            pass
+        return max(0, min(100, int(audio_prefs().get("default", 70))))
+
+    def _analyze_and_scale(self, raw_bytes, vol_pct):
+        import array
+        import math as _m
+        arr = array.array("h")
+        arr.frombytes(raw_bytes[:(len(raw_bytes) // 4) * 4])
+        n_frames = len(arr) // 2
+        if n_frames <= 0:
+            return raw_bytes, [0.0] * 16, [0.0] * 64, 0.0, 0.0
+        gain = (vol_pct / 100.0) ** 1.35
+        # Próbkowanie 128 punktów (co 2 ramki = 22050 Hz) do analizy widma + 64 punkty oscyloskopu
+        step = max(1, n_frames // 128)
+        mono = []
+        peak_l = 0
+        peak_r = 0
+        for i in range(0, min(n_frames, step * 128), step):
+            lv = arr[i * 2]
+            rv = arr[i * 2 + 1]
+            if abs(lv) > peak_l:
+                peak_l = abs(lv)
+            if abs(rv) > peak_r:
+                peak_r = abs(rv)
+            mono.append((lv + rv) * (0.5 / 32768.0))
+        wave = [round(mono[i * len(mono) // 64], 3) for i in range(64)] if mono else [0.0] * 64
+        bars = []
+        m_len = max(1, len(mono))
+        for coeff in self._g_coeffs:
+            s1 = 0.0
+            s2 = 0.0
+            for x in mono:
+                s0 = x + coeff * s1 - s2
+                s2 = s1
+                s1 = s0
+            pwr = max(0.0, s1 * s1 + s2 * s2 - coeff * s1 * s2)
+            mag = _m.sqrt(pwr) / (m_len * 0.24)
+            bars.append(round(min(1.0, mag ** 0.62), 3))
+        vu_l = round(min(1.0, (peak_l / 32768.0) ** 0.7), 3)
+        vu_r = round(min(1.0, (peak_r / 32768.0) ** 0.7), 3)
+        if gain < 0.99:
+            scaled = array.array("h", (max(-32767, min(32767, int(v * gain))) for v in arr))
+            out_bytes = scaled.tobytes()
+        else:
+            out_bytes = raw_bytes
+        return out_bytes, bars, wave, vu_l, vu_r
+
+    def _kill_procs(self):
+        for attr in ("dec_proc", "aplay_proc"):
+            p = getattr(self, attr, None)
+            setattr(self, attr, None)
+            if p is not None:
+                try:
+                    p.terminate()
+                    p.wait(timeout=0.5)
+                except Exception:
+                    try:
+                        p.kill()
+                    except Exception:
+                        pass
+
+    def stop(self, quiet=False):
+        with self.lock:
+            self.stop_ev.set()
+            self.pause_ev.clear()
+            self._kill_procs()
+            self.state = "stopped"
+            self.elapsed = 0.0
+            self.bars = [0.0] * 16
+            self.wave = [0.0] * 64
+            self.vu_l = 0.0
+            self.vu_r = 0.0
+        self.write_runtime()
+        if not quiet:
+            after_change()
+        return "Zatrzymano odtwarzacz retro"
+
+    def play(self, filename=None, subtune=None):
+        tracks = self.list_tracks()
+        if not tracks:
+            ensure_retro_demos(force=True)
+            tracks = self.list_tracks()
+        if not tracks:
+            raise RuntimeError("Brak plików retro w /var/lib/kiosk-retro")
+
+        # Wznowienie pauzy bez zmiany pliku
+        if filename is None and subtune is None and self.state == "paused" and self.track:
+            self.pause_ev.clear()
+            self.state = "playing"
+            self.write_runtime()
+            return "Wznowiono: " + self.track["title"]
+
+        idx = self.index if 0 <= self.index < len(tracks) else 0
+        if filename:
+            bn = os.path.basename(filename)
+            found = [i for i, t in enumerate(tracks) if t["file"] == bn]
+            if not found:
+                raise ValueError("Nie ma pliku retro: " + bn)
+            idx = found[0]
+
+        tr = tracks[idx]
+        st = int(subtune) if subtune is not None else int(tr.get("start_subtune") or 1)
+        st = max(1, min(int(tr.get("subtunes") or 1), st))
+        filepath = os.path.join(RETRO_DIR, tr["file"])
+        eng_name, cmd, strip_wav = self._pick_decoder(filepath, st)
+
+        # Pauzuj MPD, żeby nie było konfliktu o kartę dźwiękową ALSA
+        try:
+            mpc("pause")
+        except Exception:
+            pass
+
+        self.stop(quiet=True)
+        with self.lock:
+            self.stop_ev = threading.Event()
+            self.pause_ev = threading.Event()
+            self.track = tr
+            self.index = idx
+            self.subtune = st
+            self.elapsed = 0.0
+            self.engine = eng_name
+            self.error = ""
+            self.state = "playing"
+            ev_stop = self.stop_ev
+            ev_pause = self.pause_ev
+
+        t = threading.Thread(target=self._run_track,
+                             args=(filepath, eng_name, cmd, strip_wav, ev_stop, ev_pause),
+                             daemon=True)
+        self.thread = t
+        t.start()
+        self.write_runtime()
+        after_change()
+        return "Gra [%s]: %s" % (tr["format"], tr["title"])
+
+    def _run_track(self, filepath, eng_name, cmd, strip_wav, stop_ev, pause_ev):
+        chunk_bytes = 1764 * 4   # 40 ms @ 44100 Hz stereo 16-bit
+        aplay = None
+        dec = None
+        finished_naturally = False
+        try:
+            aplay = subprocess.Popen(
+                ["aplay", "-q", "-t", "raw", "-f", "S16_LE", "-c", "2", "-r", "44100"],
+                stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+            self.aplay_proc = aplay
+
+            if eng_name == "builtin-mod":
+                gen = _synth_mod_chunks(filepath, stop_ev, pause_ev)
+                t0 = time.monotonic()
+                for raw in gen:
+                    if stop_ev.is_set():
+                        break
+                    vol = self._current_vol()
+                    out_b, bars, wave, vl, vr = self._analyze_and_scale(raw, vol)
+                    if aplay.stdin:
+                        aplay.stdin.write(out_b)
+                    self.bars, self.wave, self.vu_l, self.vu_r = bars, wave, vl, vr
+                    self.elapsed = time.monotonic() - t0
+                    self.write_runtime()
+                finished_naturally = not stop_ev.is_set()
+            else:
+                dec = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                self.dec_proc = dec
+                if strip_wav and dec.stdout:
+                    hdr = dec.stdout.read(44)
+                    # Jeśli WAV ma dłuższy nagłówek, doskocz do 'data'
+                    if hdr and b"data" in hdr:
+                        di = hdr.find(b"data")
+                        extra = hdr[di + 8:]
+                    else:
+                        extra = b""
+                else:
+                    extra = b""
+                t0 = time.monotonic()
+                paused_acc = 0.0
+                buf = extra
+                while not stop_ev.is_set():
+                    if pause_ev.is_set():
+                        pt = time.monotonic()
+                        self.bars = [0.0] * 16
+                        self.vu_l = 0.0
+                        self.vu_r = 0.0
+                        self.write_runtime()
+                        while pause_ev.is_set() and not stop_ev.is_set():
+                            time.sleep(0.05)
+                        paused_acc += time.monotonic() - pt
+                        continue
+                    data = dec.stdout.read(chunk_bytes - len(buf)) if dec.stdout else b""
+                    if not data:
+                        break
+                    buf += data
+                    if len(buf) < chunk_bytes:
+                        continue
+                    frame, buf = buf[:chunk_bytes], buf[chunk_bytes:]
+                    vol = self._current_vol()
+                    out_b, bars, wave, vl, vr = self._analyze_and_scale(frame, vol)
+                    if aplay.stdin:
+                        aplay.stdin.write(out_b)
+                    self.bars, self.wave, self.vu_l, self.vu_r = bars, wave, vl, vr
+                    self.elapsed = max(0.0, time.monotonic() - t0 - paused_acc)
+                    self.write_runtime()
+                finished_naturally = not stop_ev.is_set()
+                if dec.poll() not in (None, 0) and self.elapsed < 0.5 and dec.stderr:
+                    err = dec.stderr.read().decode("utf-8", "ignore").strip()
+                    if err:
+                        self.error = "%s: %s" % (eng_name, err[:180])
+        except Exception as e:
+            if not stop_ev.is_set():
+                self.error = str(e)[:180]
+                log("retro player: %s" % e)
+        finally:
+            try:
+                if aplay and aplay.stdin:
+                    aplay.stdin.close()
+            except Exception:
+                pass
+            if self.stop_ev is stop_ev:
+                self._kill_procs()
+                if not stop_ev.is_set():
+                    if finished_naturally and self.loop:
+                        threading.Thread(target=self._auto_next, daemon=True).start()
+                    else:
+                        self.state = "stopped"
+                        self.bars = [0.0] * 16
+                        self.wave = [0.0] * 64
+                        self.vu_l = 0.0
+                        self.vu_r = 0.0
+                        self.write_runtime()
+
+    def _auto_next(self):
+        try:
+            self.step(1)
+        except Exception as e:
+            log("retro auto_next: %s" % e)
+
+    def pause(self):
+        if self.state == "playing":
+            self.pause_ev.set()
+            self.state = "paused"
+            self.write_runtime()
+            return "Pauza"
+        if self.state == "paused":
+            self.pause_ev.clear()
+            self.state = "playing"
+            self.write_runtime()
+            return "Wznowiono"
+        return self.play()
+
+    def step(self, delta):
+        import random as _rnd
+        tracks = self.list_tracks()
+        if not tracks:
+            return "Brak utworów retro"
+        if self.shuffle and len(tracks) > 1:
+            choices = [i for i in range(len(tracks)) if i != self.index]
+            nxt = _rnd.choice(choices)
+        else:
+            nxt = (self.index + delta) % len(tracks)
+        return self.play(tracks[nxt]["file"])
+
+    def set_subtune(self, delta=None, exact=None):
+        if not self.track:
+            return "Nic nie gra"
+        total = max(1, int(self.track.get("subtunes") or 1))
+        if exact is not None:
+            st = max(1, min(total, int(exact)))
+        else:
+            st = ((self.subtune - 1 + int(delta or 1)) % total) + 1
+        return self.play(self.track["file"], subtune=st)
+
+    def set_skin(self, skin):
+        s = str(skin or "").lower()
+        if s not in RETRO_SKINS:
+            raise ValueError("skin: " + ", ".join(RETRO_SKINS))
+        self.skin = s
+        self._save_conf()
+        self.write_runtime()
+        return "Skórka retro: " + s.upper()
+
+    def upload_file(self, tmp_path, orig_name):
+        import zipfile
+        os.makedirs(RETRO_DIR, exist_ok=True)
+        low = str(orig_name or "").lower()
+        added = []
+        if low.endswith(".zip"):
+            with zipfile.ZipFile(tmp_path, "r") as zf:
+                for info in zf.infolist():
+                    if info.is_dir() or info.file_size > 25_000_000:
+                        continue
+                    bn = os.path.basename(info.filename)
+                    if not bn or bn.startswith("."):
+                        continue
+                    if os.path.splitext(bn)[1].lower() not in RETRO_EXT:
+                        continue
+                    safe = re.sub(r"[^A-Za-z0-9._ -]", "_", bn)[:120]
+                    dst = os.path.join(RETRO_DIR, safe)
+                    with zf.open(info, "r") as src, open(dst, "wb") as out:
+                        out.write(src.read())
+                    os.chmod(dst, 0o644)
+                    added.append(safe)
+            if not added:
+                raise ValueError("Archiwum ZIP nie zawiera żadnych obsługiwanych plików retro (.sid, .mod, .xm, .s3m, .it, .nsf, .rad…)")
+            self.write_runtime()
+            return "Rozpakowano %d utworów retro z %s" % (len(added), os.path.basename(orig_name))
+        ext = os.path.splitext(low)[1]
+        if ext not in RETRO_EXT:
+            raise ValueError("Nieobsługiwane rozszerzenie %s (obsługiwane: .sid, .mod, .xm, .s3m, .it, .nsf, .gbs, .spc, .vgm, .ay, .sap, .rad, .zip)" % (ext or "?"))
+        safe = re.sub(r"[^A-Za-z0-9._ -]", "_", os.path.basename(orig_name))[:120]
+        dst = os.path.join(RETRO_DIR, safe)
+        os.replace(tmp_path, dst)
+        os.chmod(dst, 0o644)
+        self.write_runtime()
+        return "Dodano utwór retro: " + safe
+
+    def delete_track(self, name):
+        bn = os.path.basename(name)
+        fp = os.path.join(RETRO_DIR, bn)
+        if not os.path.isfile(fp):
+            raise FileNotFoundError("Nie ma pliku: " + bn)
+        if self.track and self.track.get("file") == bn:
+            self.stop(quiet=True)
+        os.unlink(fp)
+        self.write_runtime()
+        return "Usunięto: " + bn
+
+    def install_engines(self):
+        if self.install_state.get("running"):
+            return "Instalacja silników retro już trwa…"
+        self.install_state = {"running": True, "ok": None, "log": "Uruchamiam apt-get…"}
+        def _worker():
+            pkgs = ["sidplayfp", "openmpt123", "xmp", "adplay", "opencubicplayer"]
+            logs = []
+            try:
+                env = dict(os.environ, DEBIAN_FRONTEND="noninteractive")
+                p0 = subprocess.run(["apt-get", "update", "-qq"], capture_output=True, text=True, timeout=120, env=env)
+                if p0.stderr:
+                    logs.append(p0.stderr.strip()[:200])
+                ok_any = False
+                for pkg in pkgs:
+                    p = subprocess.run(["apt-get", "install", "-y", "--no-install-recommends", pkg],
+                                       capture_output=True, text=True, timeout=180, env=env)
+                    if p.returncode == 0:
+                        logs.append("OK: " + pkg)
+                        ok_any = True
+                    else:
+                        logs.append("Pominięto %s (%s)" % (pkg, (p.stderr or p.stdout).strip().splitlines()[-1][:80] if (p.stderr or p.stdout).strip() else "brak w repo"))
+                self.install_state = {"running": False, "ok": ok_any, "log": " · ".join(logs)}
+            except Exception as e:
+                self.install_state = {"running": False, "ok": False, "log": str(e)}
+            self.write_runtime()
+        threading.Thread(target=_worker, daemon=True).start()
+        return "Rozpoczęto instalację silników retro (sidplayfp, openmpt123, xmp, adplay, ocp)…"
+
+    def now_playing(self):
+        if self.state != "playing" or not self.track:
+            return None
+        return {
+            "state": "playing",
+            "kind": "retro",
+            "source": "Retro " + (self.track.get("format") or "8-bit"),
+            "station": self.track.get("chip") or "",
+            "title": self.track.get("title") or self.track.get("name") or "",
+            "artist": self.track.get("author") or "",
+            "art": False,
+        }
+
+    def brief(self):
+        return {
+            "state": self.state,
+            "skin": self.skin,
+            "screen_active": bool(OVR.retro_player),
+            "title": (self.track or {}).get("title", ""),
+            "format": (self.track or {}).get("format", ""),
+            "count": len(os.listdir(RETRO_DIR)) if os.path.isdir(RETRO_DIR) else 0,
+        }
+
+    def snapshot(self, include_tracks=False):
+        d = {
+            "state": self.state,
+            "skin": self.skin,
+            "skins": list(RETRO_SKINS),
+            "track": self.track,
+            "index": self.index,
+            "subtune": self.subtune,
+            "subtunes": int((self.track or {}).get("subtunes") or 1),
+            "elapsed": round(self.elapsed, 1),
+            "volume": self._current_vol(),
+            "shuffle": self.shuffle,
+            "loop": self.loop,
+            "engine": self.engine,
+            "engines": self.engines(),
+            "install": self.install_state,
+            "error": self.error,
+            "screen_active": bool(OVR.retro_player),
+            "bars": self.bars,
+            "wave": self.wave,
+            "vu_l": self.vu_l,
+            "vu_r": self.vu_r,
+            "ts": time.time(),
+        }
+        if include_tracks:
+            d["tracks"] = self.list_tracks()
+        return d
+
+    def write_runtime(self):
+        try:
+            snap = self.snapshot(include_tracks=False)
+            tmp = RETRO_JSON + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(snap, f, ensure_ascii=False)
+            os.chmod(tmp, 0o644)
+            os.replace(tmp, RETRO_JSON)
+        except Exception:
+            pass
+
+
+RETRO = None
+
+
 # ---------------------------------------------------------------- konta, kioski w sieci, powiadomienia
 
 def hash_pw(pw, salt=None):
@@ -6880,11 +7864,12 @@ def check_user(name, pw):
     return u.get("role", "user") if hmac.compare_digest(h, u.get("hash", "")) else None
 
 
-USER_GET = ("/", "/logo.png", "/mesh-map", "/api/status", "/api/views", "/api/me", "/api/voices", "/api/radio", "/api/radio/search",
+USER_GET = ("/", "/logo.png", "/mesh-map", "/retro", "/api/status", "/api/views", "/api/me", "/api/voices", "/api/radio", "/api/radio/search",
             "/api/listen", "/api/screenshot", "/api/screen/live", "/api/nowplaying/art",
-            "/api/meshtastic", "/api/meshtastic/nodes")
+            "/api/meshtastic", "/api/meshtastic/nodes", "/api/retro/status", "/api/retro/tracks")
 USER_POST = ("/api/view", "/api/bubble", "/api/say", "/api/audio", "/api/screen", "/api/radio/play", "/api/alert/stop",
              "/api/radio/step", "/api/audio/toggle", "/api/meshtastic/map",
+             "/api/retro/play", "/api/retro/control", "/api/retro/screen",
              "/api/time", "/api/weather/say", "/api/message", "/api/brightness")
 
 
@@ -7332,7 +8317,7 @@ def debug_report():
 
 PKG_VERSION = ""
 UPLOADS = {"/api/message": 15_000_000, "/api/restore": 5_000_000, "/api/update/upload": 120_000_000,
-           "/api/photos/upload": 25_000_000, "/api/faces/upload": 15_000_000}
+           "/api/photos/upload": 25_000_000, "/api/faces/upload": 15_000_000, "/api/retro/upload": 50_000_000}
 
 
 _LOGIN_CACHE = {}
@@ -7471,12 +8456,22 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, {"kecaj": True, "name": kiosk_name(), "hostname": os.uname().nodename, "version": PKG_VERSION,
                                    "pair": pair_is_open()})
         is_local = self.client_address[0] in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
-        local_mesh_get = is_local and (path in ("/mesh-map", "/api/meshtastic/nodes") or path.startswith("/api/meshtastic/tile/"))
+        local_mesh_get = is_local and (path in ("/mesh-map", "/api/meshtastic/nodes", "/retro", "/api/retro/status", "/api/retro/tracks") or path.startswith("/api/meshtastic/tile/"))
         if not local_mesh_get:
             if not self.authorized():
                 return self.deny()
             if not self.allowed("GET", path):
                 return self.send(403, {"error": "brak uprawnień (konto domownika)"})
+        if path == "/retro":
+            return self.send(200, RETRO_PAGE.replace("<title>Retro 8-bit Player</title>",
+                                                     "<title>Retro 8-bit — %s</title>" % html.escape(kiosk_name()), 1),
+                             "text/html; charset=utf-8")
+        if path == "/api/retro/status":
+            return self.send(200, RETRO.snapshot(include_tracks=False) if RETRO else {"state": "stopped"})
+        if path == "/api/retro/tracks":
+            return self.send(200, {"tracks": RETRO.list_tracks() if RETRO else [],
+                                   "engines": RETRO.engines() if RETRO else {},
+                                   "install": RETRO.install_state if RETRO else {}})
         if path == "/mesh-map":
             return self.send(200, MESH_MAP_PAGE.replace("<title>Mapa Meshtastic</title>",
                                                         "<title>Meshtastic — %s</title>" % html.escape(kiosk_name()), 1),
@@ -7693,6 +8688,17 @@ class Handler(BaseHTTPRequestHandler):
             except OSError as e:
                 return self.send(400, {"error": str(e)})
             return self.send(200, {"ok": True})
+        m = re.match(r"^/api/retro/track/(.+)$", path)
+        if m:
+            if not RETRO:
+                return self.send(500, {"error": "odtwarzacz retro nie uruchomiony"})
+            try:
+                out = RETRO.delete_track(unquote(m.group(1)))
+                return self.send(200, {"ok": True, "output": out})
+            except FileNotFoundError as e:
+                return self.send(404, {"error": str(e)})
+            except Exception as e:
+                return self.send(400, {"error": str(e)})
         m = re.match(r"^/api/(photos|clips|users|peers)/(.+)$", path)
         if m:
             kind, name = m.group(1), unquote(m.group(2))
@@ -7734,7 +8740,7 @@ class Handler(BaseHTTPRequestHandler):
         if req_path == "/api/pair/claim":
             return self.pair()
         is_local = self.client_address[0] in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
-        if not (is_local and req_path == "/api/meshtastic/map"):
+        if not (is_local and req_path in ("/api/meshtastic/map", "/api/retro/play", "/api/retro/control", "/api/retro/screen")):
             if not self.authorized():
                 return self.deny()
             if not self.allowed("POST", req_path):
@@ -8764,6 +9770,12 @@ class Handler(BaseHTTPRequestHandler):
                     faces_add(name, tmp, move=True)
                     out = "Dodano zdjęcie osoby %s%s" % (name, " (na zdjęciu %d twarze — wzorcem jest największa)" % r["faces"]
                                                          if r["faces"] > 1 else "")
+                elif path == "/api/retro/upload":
+                    from urllib.parse import parse_qs
+                    if not RETRO:
+                        raise RuntimeError("odtwarzacz retro nie uruchomiony")
+                    orig_n = parse_qs(q).get("name", ["track.mod"])[0]
+                    out = RETRO.upload_file(tmp, orig_n)
                 elif path == "/api/restore":
                     with open(tmp, "rb") as f:
                         blob = f.read()
@@ -9049,6 +10061,50 @@ class Handler(BaseHTTPRequestHandler):
                 MESH.start()
             return "Meshtastic " + ("włączony (%s)" % (cfg["tcp_host"] if cfg["conn_type"] == "tcp" else cfg["serial_port"] or "USB auto")
                                     if cfg["enabled"] else "wyłączony")
+        if path == "/api/retro/play":
+            if not RETRO:
+                raise RuntimeError("Odtwarzacz retro nie uruchomiony")
+            return RETRO.play(body.get("file"), body.get("subtune"))
+        if path == "/api/retro/control":
+            if not RETRO:
+                raise RuntimeError("Odtwarzacz retro nie uruchomiony")
+            act_name = str(body.get("action") or "").lower()
+            if act_name == "pause":
+                return RETRO.pause()
+            if act_name == "stop":
+                return RETRO.stop()
+            if act_name == "next":
+                return RETRO.step(1)
+            if act_name == "prev":
+                return RETRO.step(-1)
+            if act_name == "subtune":
+                return RETRO.set_subtune(delta=body.get("delta"), exact=body.get("subtune"))
+            if act_name == "skin":
+                return RETRO.set_skin(body.get("skin"))
+            if act_name == "shuffle":
+                RETRO.shuffle = (not RETRO.shuffle) if "value" not in body else bool(body["value"])
+                RETRO._save_conf()
+                RETRO.write_runtime()
+                return "Losowo: " + ("włączone" if RETRO.shuffle else "wyłączone")
+            if act_name == "loop":
+                RETRO.loop = (not RETRO.loop) if "value" not in body else bool(body["value"])
+                RETRO._save_conf()
+                RETRO.write_runtime()
+                return "Pętla: " + ("włączona" if RETRO.loop else "wyłączona")
+            raise ValueError("nieznana akcja retro: " + act_name)
+        if path == "/api/retro/screen":
+            if body.get("toggle"):
+                return set_retro_screen(None)
+            return set_retro_screen(bool(body.get("on", not OVR.retro_player)))
+        if path == "/api/retro/demo":
+            n = ensure_retro_demos(force=True)
+            if RETRO:
+                RETRO.write_runtime()
+            return "Przywrócono %d utworów demo 8-bit (.mod)" % n
+        if path == "/api/retro/install-engines":
+            if not RETRO:
+                raise RuntimeError("Odtwarzacz retro nie uruchomiony")
+            return RETRO.install_engines()
         if path == "/api/restart":
             code, out = run_cmd([KIOSK_MODE, "reload"])
             if code != 0:
@@ -9583,6 +10639,8 @@ img.shot{display:block;width:100%;border-radius:var(--r);border:1px solid var(--
 <div id="qviews" class="chips"></div>
 <div class="quick" style="margin-top:10px">
 <button type="button" id="pscr">⏻ Ekran</button>
+<button type="button" id="pretro">🕹️ Retro 8-bit</button>
+<a class="btn" href="retro" target="_blank" rel="noopener">Retro tutaj ↗</a>
 <button type="button" id="pmeshmap" hidden>📡 Mapa Meshtastic</button>
 <a class="btn" id="pmeshopen" href="mesh-map" target="_blank" rel="noopener" hidden>Mapa tutaj ↗</a>
 </div>
@@ -9808,6 +10866,7 @@ img.shot{display:block;width:100%;border-radius:var(--r);border:1px solid var(--
 <div class="subnav" role="tablist" aria-label="Dźwięk">
 <a href="#/glos" role="tab" data-pane="glos">Głośność i głos</a>
 <a href="#/radio" role="tab" data-pane="radio">Radio i muzyka</a>
+<a href="#/retro" role="tab" data-pane="retro">🕹️ Retro 8-bit</a>
 <a href="#/interkom" role="tab" data-pane="interkom">Wiadomość i interkom</a>
 <a href="#/asystent" role="tab" data-pane="asystent">Asystent głosowy</a>
 </div>
@@ -9837,6 +10896,50 @@ img.shot{display:block;width:100%;border-radius:var(--r);border:1px solid var(--
 <div class="row"><input type="text" class="mono" id="purl" placeholder="http://192.168.0.1:8123/local/dzwonek.mp3 albo https://youtube.com/watch?v=..." style="flex:1;min-width:200px"><button type="submit">Odtwórz</button><button type="button" id="astop">Stop</button></div>
 <div class="row" style="margin-top:6px"><input type="text" class="mono" id="pfavname" placeholder="nazwa dla ulubionych (np. Msza)" style="flex:1;min-width:160px" maxlength="80"><button type="button" id="pfav" class="adm">Do ulubionych</button></div>
 <div class="hint">Link YouTube też zadziała — film, transmisja na żywo (.../live) albo sam link do kanału (.../@nazwa, .../c/nazwa, .../channel/ID) — z kanału kiosk sam znajdzie aktualną transmisję na żywo i przetranskoduje dźwięk w locie do MP3 dla odtwarzacza. „Do ulubionych” zapisuje adres z pola wyżej pod podaną tu nazwą.</div></form>
+</section>
+<section class="card pane" role="tabpanel" id="retro" aria-labelledby="h-retro" hidden><h2 id="h-retro">🕹️ Retro 8-bit (SID / MOD / DOS)</h2>
+<p class="lead">Odtwarzacz starych formatów chiptune i trackerów: C64 (.sid), Amiga/DOS (.mod, .xm, .s3m, .it), AdLib/OPL2 (.rad, .hsc, .dro, .imf), NES/SNES/Sega/ZX/Atari (.nsf, .spc, .vgm, .ay, .sap) w stylistyce oryginalnych odtwarzaczy MS-DOS (Open Cubic Player, FastTracker II, Impulse Tracker, C64 SIDPLAY, Scream Tracker 3).</p>
+<div id="rtdeck" style="background:#000033;border:2px solid #55ffff;border-radius:8px;padding:12px 14px;font-family:var(--mono);color:#fff;box-shadow:inset 0 0 24px rgba(0,0,170,.45)">
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;border-bottom:1px solid rgba(85,255,255,.35);padding-bottom:6px;margin-bottom:8px">
+    <strong id="rttitle" style="color:#ffff55;font-size:15px;letter-spacing:.03em">C:\KECAJ\RETRO&gt; GOTOWY</strong>
+    <span id="rtmeta" style="color:#55ffff;font-size:12px">■ STOP · 00:00</span>
+  </div>
+  <div id="rtchip" style="color:#aaa;font-size:11.5px;margin-bottom:8px">Silnik: gotowy · Format: SID / MOD / XM / S3M / IT / AdLib / NSF</div>
+  <canvas id="rtviz" width="600" height="110" style="width:100%;height:110px;display:block;background:#000;border:1px solid rgba(85,255,255,.4);image-rendering:pixelated;border-radius:4px"></canvas>
+  <div class="row" style="margin-top:10px;gap:6px">
+    <button type="button" id="rtprev">⏮</button>
+    <button type="button" id="rtplay" class="primary">▶ Graj</button>
+    <button type="button" id="rtstop">■ Stop</button>
+    <button type="button" id="rtnext">⏭</button>
+    <button type="button" id="rtsubm" title="Poprzedni sub-utwór (SID/NSF)">SUB −</button>
+    <button type="button" id="rtsubp" title="Następny sub-utwór (SID/NSF)">SUB +</button>
+    <button type="button" id="rtshuf">Losowo</button>
+    <button type="button" id="rtloop">Pętla</button>
+  </div>
+  <div class="row" style="margin-top:8px;gap:6px;align-items:center">
+    <span style="font-size:11.5px;color:#aaa">Wygląd DOS/8-bit:</span>
+    <select id="rtskin" style="max-width:240px">
+      <option value="cubic">Open Cubic Player (DOS 1994)</option>
+      <option value="ft2">FastTracker II (DOS 1995)</option>
+      <option value="it">Impulse Tracker (DOS 1996)</option>
+      <option value="c64">Commodore 64 SIDPLAY</option>
+      <option value="dos">Scream Tracker 3 (CRT Zielony)</option>
+    </select>
+    <button type="button" id="rtscr" class="primary">🖥 Pokaż na ekranie kiosku</button>
+    <a class="btn" href="retro" target="_blank" rel="noopener">🕹️ Pełny ekran 8-bit ↗</a>
+  </div>
+</div>
+<h3>Biblioteka plików retro (/var/lib/kiosk-retro)</h3>
+<div class="row" style="margin-bottom:10px">
+  <label class="btn" style="cursor:pointer"><input type="file" id="rtfiles" multiple accept=".sid,.psid,.rsid,.mod,.xm,.s3m,.it,.stm,.mtm,.669,.far,.ult,.med,.okt,.ptm,.rad,.hsc,.dro,.imf,.cmf,.nsf,.nsfe,.gbs,.spc,.vgm,.vgz,.ay,.sap,.sndh,.sc68,.mid,.midi,.zip" hidden> + Dodaj pliki (.sid, .mod, .xm, .zip…)</label>
+  <button type="button" id="rtdemo" class="adm">Przywróć demo 8-bit</button>
+  <button type="button" id="rtref">Odśwież</button>
+</div>
+<div class="scroll" style="max-height:320px"><table><thead><tr><th>Utwór</th><th>Format / Układ</th><th>Akcja</th></tr></thead><tbody id="rtlist"></tbody></table></div>
+<div class="adm"><h3>Silniki dekodujące (oryginalne odtwarzacze)</h3>
+<div id="rteng" class="row" style="gap:6px;margin-bottom:8px"></div>
+<div class="row"><button type="button" id="rtinst">Zainstaluj silniki retro (sidplayfp, openmpt123, xmp, adplay, ocp)</button><span id="rtinstst" class="hint" style="align-self:center"></span></div>
+</div>
 </section>
 <section class="card pane" role="tabpanel" id="interkom" aria-labelledby="h-interkom" hidden><h2 id="h-interkom">Wiadomość i interkom</h2>
 <p class="lead">Nagraj wiadomość, która zagra na kiosku, albo posłuchaj, co słychać przy kiosku.</p>
@@ -10271,6 +11374,12 @@ async function loadStatus(){
     if($('mhmapbtn')){
       $('mhmapbtn').textContent = ms.map_active ? '← Wróć z mapy na ekranie' : '🗺️ Pokaż mapę na ekranie';
       $('mhmapbtn').classList.toggle('on', Boolean(ms.map_active));
+    }
+    const rt=s.retro||{};
+    if($('pretro')){
+      const ron=Boolean(rt.screen_active);
+      $('pretro').classList.toggle('on', ron || rt.state==='playing');
+      $('pretro').textContent = ron ? '← Wróć z Retro 8-bit' : (rt.state==='playing' ? '🕹️ Retro: '+(rt.title||rt.format||'Gra').slice(0,18) : '🕹️ Retro 8-bit');
     }
     if(!volTouched && a.volume!=null){ $('vol').value=a.volume; $('volv').textContent=a.volume; }
     document.querySelectorAll('.view').forEach(v=>v.classList.toggle('on', v.dataset.name===s.view));
@@ -10742,6 +11851,7 @@ const PANE_DESC={
   pasek:'Przewijany pasek RSS i komunikatów',
   glos:'Suwak głośności, głos lektora i gong',
   radio:'Ulubione stacje, wyszukiwarka, YouTube',
+  retro:'Odtwarzacz 8-bit DOS: SID, MOD, XM, S3M, IT, AdLib',
   interkom:'Nagrywanie wiadomości i podsłuch',
   asystent:'Integracja asystenta głosowego HA',
   harmonogram:'Akcje o zadanych godzinach i dniach',
@@ -11208,6 +12318,8 @@ function showTab(id, focus){
   if(adm && id==='tryb'){ loadIcons().catch(()=>{}); loadClockStyles().catch(()=>{}); }
   if(adm && (g==='auto' || g==='komunikaty' || id==='widoki')) loadAuto().catch(e=>toast(e.message,'err'));
   if(g==='dzwiek') loadRadio().catch(()=>{});
+  clearInterval(RTTIMER); RTTIMER=0;
+  if(id==='retro'){ loadRetroTracks().catch(()=>{}); pollRetro().catch(()=>{}); RTTIMER=setInterval(()=>{ if(!document.hidden) pollRetro().catch(()=>{}); }, 140); }
   if(adm && g==='system'){ loadUpdate().catch(e=>toast(e.message,'err')); loadUsers().catch(()=>{}); loadName().catch(()=>{}); loadRo().catch(()=>{}); loadCockpit().catch(()=>{}); loadOs().catch(()=>{}); }
   if(adm && id==='kioski') loadPeers().catch(()=>{});
   if(adm && id==='mqtt'){ loadMqtt().catch(()=>{}); loadExt().catch(()=>{}); }
@@ -11403,6 +12515,107 @@ $('veshow').onclick=()=>vedSave(true);
 $('vecancel').onclick=()=>{ $('ved').hidden=true; VED_OLD=null; };
 $('vnew').onclick=()=>vedOpen(null).catch(e=>toast(e.message,'err'));
 $('vfromscreen').onclick=()=>{ const n=(prompt('Nazwa widoku dla tego, co jest teraz na ekranie:')||'').trim(); if(n) act(()=>post('api/views',{name:n}), 'Zapisano widok „'+n+'”').then(loadViews); };
+
+// ---- Retro 8-bit / MS-DOS player
+let RTTIMER=0, RT_TRACKS=[], RT_PEAKS=new Array(16).fill(0);
+const RT_SKIN_PAL={
+  cubic:{bg:'#000033',bd:'#55ffff',hi:'#ffff55',lo:'#00aa00',mid:'#55ff55',pk:'#ff5555',sc:'#55ffff'},
+  ft2:{bg:'#1b2230',bd:'#8ca4cc',hi:'#ffee66',lo:'#386890',mid:'#60a8d8',pk:'#ffee66',sc:'#ffffff'},
+  it:{bg:'#1d1f1a',bd:'#8a9278',hi:'#ffcc44',lo:'#336622',mid:'#66cc44',pk:'#ff4433',sc:'#77ee66'},
+  c64:{bg:'#352879',bd:'#a0a0ff',hi:'#ffffff',lo:'#6c5eb5',mid:'#a0a0ff',pk:'#70e8b8',sc:'#ffffff'},
+  dos:{bg:'#060c06',bd:'#33ff33',hi:'#aaffaa',lo:'#116611',mid:'#22bb22',pk:'#ccffcc',sc:'#33ff33'},
+};
+function rtFmt(s){ s=Math.max(0,Math.floor(s||0)); return String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0'); }
+function rtDrawViz(d){
+  const cv=$('rtviz'); if(!cv) return;
+  const ctx=cv.getContext('2d'), w=cv.width, h=cv.height;
+  const pal=RT_SKIN_PAL[d.skin||'cubic']||RT_SKIN_PAL.cubic;
+  const deck=$('rtdeck'); if(deck){ deck.style.background=pal.bg; deck.style.borderColor=pal.bd; }
+  ctx.fillStyle='#000'; ctx.fillRect(0,0,w,h);
+  const bars=d.bars||[], wave=d.wave||[], playing=d.state==='playing';
+  const sw=Math.floor(w*0.58), bw=Math.floor((sw-12)/16);
+  for(let i=0;i<16;i++){
+    const v=playing?(Number(bars[i])||0):0;
+    RT_PEAKS[i]=v>=RT_PEAKS[i]?v:Math.max(0,RT_PEAKS[i]-0.03);
+    const rows=12, rh=Math.floor((h-12)/rows), lit=Math.round(v*rows), pk=Math.round(RT_PEAKS[i]*rows);
+    for(let r=0;r<rows;r++){
+      const y=h-6-(r+1)*rh;
+      if(r<lit) ctx.fillStyle=r>=rows-2?pal.pk:(r>=rows-4?pal.hi:(r>=4?pal.mid:pal.lo));
+      else if(r===pk && pk>0) ctx.fillStyle=pal.pk;
+      else ctx.fillStyle='#111';
+      ctx.fillRect(8+i*bw, y, Math.max(3,bw-3), Math.max(2,rh-2));
+    }
+  }
+  const ox=sw+10, ow=w-ox-8, omid=h/2;
+  ctx.strokeStyle='#1d2430'; ctx.beginPath(); ctx.moveTo(ox,omid); ctx.lineTo(ox+ow,omid); ctx.stroke();
+  if(wave.length>1){
+    ctx.strokeStyle=pal.sc; ctx.lineWidth=2; ctx.beginPath();
+    for(let i=0;i<wave.length;i++){
+      const x=ox+ow*i/(wave.length-1), y=omid-(playing?(Number(wave[i])||0):0)*(h*0.42);
+      if(i===0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
+    }
+    ctx.stroke();
+  }
+}
+async function pollRetro(){
+  const d=await api('api/retro/status');
+  const tr=d.track||{}, pl=d.state==='playing';
+  $('rttitle').textContent=(tr.title||tr.name||'WYBIERZ UTWÓR Z LISTY').toUpperCase();
+  $('rtmeta').textContent=(pl?'▶ PLAY':(d.state==='paused'?'❚❚ PAUSE':'■ STOP'))+' · '+rtFmt(d.elapsed)+' · SUB '+(d.subtune||1)+'/'+(d.subtunes||1);
+  $('rtchip').textContent=(tr.author?('Autor: '+tr.author+' · '):'')+(tr.chip||'8-BIT')+' · Silnik: '+(d.engine||'gotowy')+(d.error?(' · BŁĄD: '+d.error):'');
+  $('rtplay').textContent=pl?'❚❚ Pauza':'▶ Graj';
+  $('rtshuf').classList.toggle('on', !!d.shuffle);
+  $('rtloop').classList.toggle('on', !!d.loop);
+  if($('rtskin').value!==(d.skin||'cubic')) $('rtskin').value=d.skin||'cubic';
+  $('rtscr').classList.toggle('on', !!d.screen_active);
+  $('rtscr').textContent=d.screen_active?'← Schowaj z ekranu kiosku':'🖥 Pokaż na ekranie kiosku';
+  rtDrawViz(d);
+  if($('rteng') && d.engines){
+    $('rteng').replaceChildren(...Object.entries(d.engines).map(([k,ok])=>{
+      const sp=document.createElement('span'); sp.className='btn'; sp.style.cssText='min-height:26px;padding:2px 8px;font-size:11.5px;pointer-events:none;opacity:'+(ok?'1':'.48')+';border-color:'+(ok?'var(--ok)':'var(--line)');
+      sp.textContent=(ok?'✓ ':'✗ ')+k; return sp;
+    }));
+  }
+  if($('rtinstst') && d.install){ $('rtinstst').textContent=d.install.running?'Instaluję pakiety…':(d.install.log||''); }
+  document.querySelectorAll('#rtlist tr[data-file]').forEach(r=>r.style.background=(r.dataset.file===tr.file)?'var(--sel)':'');
+}
+async function loadRetroTracks(){
+  const r=await api('api/retro/tracks'); RT_TRACKS=r.tracks||[];
+  const tb=$('rtlist');
+  if(!RT_TRACKS.length){ const tr=document.createElement('tr'); const td=document.createElement('td'); td.colSpan=3; td.className='hint'; td.textContent='Brak utworów — wgraj pliki .sid/.mod/.xm/.s3m/.it/.zip albo kliknij „Przywróć demo 8-bit”.'; tr.append(td); tb.replaceChildren(tr); return; }
+  tb.replaceChildren(...RT_TRACKS.map(t=>{
+    const tr=document.createElement('tr'); tr.dataset.file=t.file;
+    const a=document.createElement('td'); const st=document.createElement('strong'); st.textContent=t.title||t.name;
+    const sm=document.createElement('div'); sm.className='hint'; sm.style.margin='0'; sm.textContent=[t.author, t.file, t.subtunes>1?(t.subtunes+' sub-utw.'):''].filter(Boolean).join(' · ');
+    a.append(st, sm);
+    const b=document.createElement('td'); b.className='mono'; b.style.fontSize='12px'; b.textContent='['+(t.format||'?')+'] '+(t.chip||'');
+    const c=document.createElement('td'); const row=document.createElement('div'); row.className='row'; row.style.gap='6px';
+    const pl=document.createElement('button'); pl.type='button'; pl.className='primary'; pl.textContent='▶'; pl.onclick=()=>act(()=>post('api/retro/play',{file:t.file})).then(()=>pollRetro().catch(()=>{}));
+    row.append(pl);
+    if(ME==='admin'){
+      const del=document.createElement('button'); del.type='button'; del.textContent='×'; del.title='Usuń '+t.file;
+      del.onclick=()=>{ if(confirm('Usunąć „'+t.file+'”?')) act(()=>api('api/retro/track/'+encodeURIComponent(t.file),{method:'DELETE'})).then(()=>loadRetroTracks().catch(()=>{})); };
+      row.append(del);
+    }
+    c.append(row); tr.append(a,b,c); return tr;
+  }));
+}
+$('pretro').onclick=()=>act(()=>post('api/retro/screen',{toggle:true})).then(()=>setTimeout(loadStatus,900));
+$('rtplay').onclick=()=>act(()=>post('api/retro/control',{action:'pause'})).then(()=>pollRetro().catch(()=>{}));
+$('rtstop').onclick=()=>act(()=>post('api/retro/control',{action:'stop'})).then(()=>pollRetro().catch(()=>{}));
+$('rtprev').onclick=()=>act(()=>post('api/retro/control',{action:'prev'})).then(()=>pollRetro().catch(()=>{}));
+$('rtnext').onclick=()=>act(()=>post('api/retro/control',{action:'next'})).then(()=>pollRetro().catch(()=>{}));
+$('rtsubm').onclick=()=>act(()=>post('api/retro/control',{action:'subtune',delta:-1})).then(()=>pollRetro().catch(()=>{}));
+$('rtsubp').onclick=()=>act(()=>post('api/retro/control',{action:'subtune',delta:1})).then(()=>pollRetro().catch(()=>{}));
+$('rtshuf').onclick=()=>act(()=>post('api/retro/control',{action:'shuffle'})).then(()=>pollRetro().catch(()=>{}));
+$('rtloop').onclick=()=>act(()=>post('api/retro/control',{action:'loop'})).then(()=>pollRetro().catch(()=>{}));
+$('rtskin').onchange=()=>act(()=>post('api/retro/control',{action:'skin',skin:$('rtskin').value})).then(()=>pollRetro().catch(()=>{}));
+$('rtscr').onclick=()=>act(()=>post('api/retro/screen',{toggle:true})).then(()=>{ pollRetro().catch(()=>{}); setTimeout(loadStatus,900); });
+$('rtdemo').onclick=()=>act(()=>post('api/retro/demo',{})).then(()=>loadRetroTracks().catch(()=>{}));
+$('rtref').onclick=()=>{ loadRetroTracks().catch(()=>{}); pollRetro().catch(()=>{}); };
+$('rtinst').onclick=()=>{ if(confirm('Zainstalować natywne dekodery retro (sidplayfp, openmpt123, xmp, adplay, opencubicplayer)?')) act(()=>post('api/retro/install-engines',{})).then(()=>setTimeout(()=>pollRetro().catch(()=>{}),3000)); };
+$('rtfiles').onchange=async()=>{ const fs=[...$('rtfiles').files]; $('rtfiles').value=''; for(const f of fs){ try{ await upload('api/retro/upload?name='+encodeURIComponent(f.name), f, 'Dodano '+f.name); }catch(e){} } loadRetroTracks().catch(()=>{}); };
+
 fillHelp('kecaj/kiosk','192.168.0.1');
 loadVoices().catch(()=>{}); loadViews().catch(()=>{}); loadStatus(); setInterval(loadStatus, 15000);
 </script></body></html>
@@ -11908,6 +13121,208 @@ setInterval(poll, 5000);
 """
 
 
+RETRO_PAGE = r"""<!doctype html>
+<html lang="pl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>Retro 8-bit Player</title>
+<style>
+@font-face{font-family:"IBM Plex Mono";font-weight:400;src:url(font/plex-mono-400.ttf) format("truetype")}
+@font-face{font-family:"IBM Plex Mono";font-weight:600;src:url(font/plex-mono-600.ttf) format("truetype")}
+:root{
+  --border:#0000aa;--bg:#000000;--panel:#000066;--panel2:#000033;--frame:#55ffff;
+  --fg:#ffffff;--dim:#aaaaaa;--accent:#ffff55;--accent2:#55ffff;--sel:#00aaaa;--selfg:#000000;--btn:#000088;
+}
+body[data-skin=ft2]{--border:#3a4862;--bg:#1b2230;--panel:#4a5a78;--panel2:#2a3447;--frame:#8ca4cc;--fg:#ffffff;--dim:#b8c7e0;--accent:#ffee66;--accent2:#77ddff;--sel:#7892bc;--selfg:#000000;--btn:#5a6c8e}
+body[data-skin=it]{--border:#3a3a32;--bg:#141512;--panel:#2e3028;--panel2:#1d1f1a;--frame:#8a9278;--fg:#dce4c8;--dim:#8e9680;--accent:#ffcc44;--accent2:#77ee66;--sel:#5a6448;--selfg:#ffffcc;--btn:#3a3e32}
+body[data-skin=c64]{--border:#6c5eb5;--bg:#352879;--panel:#40318d;--panel2:#281e60;--frame:#a0a0ff;--fg:#a0a0ff;--dim:#7b72cc;--accent:#ffffff;--accent2:#70e8b8;--sel:#a0a0ff;--selfg:#352879;--btn:#4c3e9b}
+body[data-skin=dos]{--border:#0a140a;--bg:#050905;--panel:#0b160b;--panel2:#071007;--frame:#33ff33;--fg:#33ff33;--dim:#1e881e;--accent:#aaffaa;--accent2:#33ff33;--sel:#33ff33;--selfg:#050905;--btn:#0f220f}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;background:var(--border);color:var(--fg);font:14px/1.4 "IBM Plex Mono",Consolas,monospace;overflow:hidden}
+body.scan::after{content:"";position:fixed;inset:0;pointer-events:none;background:repeating-linear-gradient(0deg,rgba(0,0,0,.22) 0 1px,transparent 1px 3px);z-index:99}
+.screen{position:fixed;inset:10px;background:var(--bg);border:2px solid var(--frame);display:flex;flex-direction:column;gap:10px;padding:10px}
+body[data-skin=c64] .screen{inset:20px}
+.bar{background:var(--panel);border:2px solid var(--frame);padding:8px 12px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.bar h1{font-size:14px;color:var(--accent);letter-spacing:.04em}
+.grid{flex:1;min-height:0;display:grid;grid-template-columns:1.45fr 1fr;gap:10px}
+.left,.right{display:flex;flex-direction:column;gap:10px;min-height:0}
+.box{background:var(--panel2);border:2px solid var(--frame);padding:10px 12px;position:relative;display:flex;flex-direction:column;min-height:0}
+.box h2{font-size:11px;color:var(--accent);letter-spacing:.08em;text-transform:uppercase;margin-bottom:6px;border-bottom:1px solid var(--frame);padding-bottom:3px}
+.title{font-size:19px;font-weight:600;color:var(--accent);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.meta{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:12.5px;margin-top:4px;color:var(--fg)}
+.sub{font-size:11.5px;color:var(--dim);margin-top:3px}
+.vizwrap{flex:1;min-height:130px;display:flex}
+canvas{width:100%;height:100%;display:block;background:#000;border:1px solid var(--frame);image-rendering:pixelated}
+.samples{font-size:11.5px;color:var(--dim);overflow:auto;max-height:110px;white-space:pre}
+.plist{flex:1;overflow:auto;display:flex;flex-direction:column;gap:2px}
+.item{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 8px;cursor:pointer;border:1px solid transparent;font-size:12.5px}
+.item:hover{border-color:var(--frame);background:var(--panel)}
+.item.on{background:var(--sel);color:var(--selfg);font-weight:600}
+.item small{opacity:.8;font-size:11px;white-space:nowrap}
+.ctrl{display:flex;gap:6px;flex-wrap:wrap;background:var(--panel);border:2px solid var(--frame);padding:8px}
+button,.abtn{background:var(--btn);color:var(--fg);border:2px solid var(--frame);padding:7px 11px;font:600 12px/1 inherit;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;gap:5px}
+button:hover,.abtn:hover{background:var(--sel);color:var(--selfg)}
+button.on{background:var(--sel);color:var(--selfg)}
+@media (max-width:820px){.grid{grid-template-columns:1fr;overflow:auto}.screen{inset:4px;padding:6px;overflow:auto}}
+</style></head><body data-skin="cubic" class="scan">
+<div class="screen">
+  <div class="bar">
+    <h1 id="hdr">OPEN CUBIC PLAYER v2.6 [C:\KECAJ\RETRO\] VGA 80x25</h1>
+    <div style="display:flex;gap:6px;flex-wrap:wrap">
+      <button type="button" id="bskin">[F2] SKIN: CUBIC</button>
+      <button type="button" id="bscan">CRT</button>
+      <button type="button" id="bkiosk">🖥 NA KIOSK</button>
+      <a class="abtn" href="./#/retro">← PANEL</a>
+    </div>
+  </div>
+  <div class="grid">
+    <div class="left">
+      <div class="box">
+        <h2 id="fmt">NOW PLAYING · 8-BIT AUDIO</h2>
+        <div class="title" id="title">GOTOWY — WYBIERZ UTWÓR</div>
+        <div class="meta"><span id="author">AUTHOR: —</span><span id="stat" style="color:var(--accent2)">■ STOP 00:00 · SUB 01/01</span></div>
+        <div class="sub" id="chip">CHIP: MOS 6581 / PAULA / OPL2 · ENGINE: READY</div>
+      </div>
+      <div class="box" style="flex:1">
+        <h2>SPECTRUM 16-BAND &amp; PCM OSCILLOSCOPE</h2>
+        <div class="vizwrap"><canvas id="cv" width="800" height="220"></canvas></div>
+      </div>
+      <div class="box">
+        <h2>SAMPLES / TRACKER CREDITS</h2>
+        <div class="samples" id="smp">Wrzuć pliki .sid .mod .xm .s3m .it .nsf .rad .zip (przeciągnij na okno albo użyj przycisku + PLIKI)</div>
+      </div>
+    </div>
+    <div class="right">
+      <div class="box" style="flex:1">
+        <h2 id="ltitle">C:\RETRO\*.* (0)</h2>
+        <div class="plist" id="plist"></div>
+      </div>
+    </div>
+  </div>
+  <div class="ctrl">
+    <button type="button" id="bprev">◄◄ PREV</button>
+    <button type="button" id="bplay">► PLAY</button>
+    <button type="button" id="bstop">■ STOP</button>
+    <button type="button" id="bnext">►► NEXT</button>
+    <button type="button" id="bsubm">SUB −</button>
+    <button type="button" id="bsubp">SUB +</button>
+    <button type="button" id="bshuf">SHUF</button>
+    <button type="button" id="bloop">LOOP</button>
+    <label class="abtn" style="margin-left:auto;cursor:pointer"><input type="file" id="upf" multiple hidden> + PLIKI (.SID/.MOD/.ZIP)</label>
+  </div>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+const HEADERS={
+  cubic:'OPEN CUBIC PLAYER v2.6  [C:\\KECAJ\\RETRO\\]  VGA 80x25',
+  ft2:'FASTTRACKER II v2.09  ·  KECAJ 8-BIT AUDIO DECK',
+  it:'IMPULSE TRACKER v2.14  ·  SB16 / GUS / SID ENGINE',
+  c64:'**** COMMODORE 64 BASIC V2 ****  64K RAM SYSTEM  MOS 6581/8580',
+  dos:'C:\\KECAJ\\RETRO> ST3PLAY.EXE /SB16 /IRQ7 /DMA1'
+};
+const PAL={
+  cubic:{lo:'#00aa00',mid:'#55ff55',hi:'#ffff55',pk:'#ff5555',sc:'#55ffff'},
+  ft2:{lo:'#386890',mid:'#60a8d8',hi:'#99eeff',pk:'#ffee66',sc:'#ffffff'},
+  it:{lo:'#336622',mid:'#66cc44',hi:'#eecc33',pk:'#ff4433',sc:'#77ee66'},
+  c64:{lo:'#6c5eb5',mid:'#a0a0ff',hi:'#70e8b8',pk:'#ffffff',sc:'#ffffff'},
+  dos:{lo:'#116611',mid:'#22bb22',hi:'#33ff33',pk:'#ccffcc',sc:'#33ff33'}
+};
+const ORDER=['cubic','ft2','it','c64','dos'];
+let CUR='cubic', TRACKS=[], PEAKS=new Array(16).fill(0), LAST_FILE='';
+const post=(u,b)=>fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{})});
+const fmt=s=>{ s=Math.max(0,Math.floor(s||0)); return String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0'); };
+function draw(d){
+  const cv=$('cv'), ctx=cv.getContext('2d'), w=cv.width, h=cv.height;
+  const p=PAL[CUR]||PAL.cubic, pl=d.state==='playing';
+  ctx.fillStyle='#000'; ctx.fillRect(0,0,w,h);
+  const bars=d.bars||[], wave=d.wave||[];
+  const sw=Math.floor(w*0.56), bw=Math.floor((sw-16)/16), rows=16, rh=Math.floor((h-14)/rows);
+  for(let i=0;i<16;i++){
+    const v=pl?(Number(bars[i])||0):0;
+    PEAKS[i]=v>=PEAKS[i]?v:Math.max(0,PEAKS[i]-0.025);
+    const lit=Math.round(v*rows), pk=Math.round(PEAKS[i]*rows);
+    for(let r=0;r<rows;r++){
+      const y=h-7-(r+1)*rh;
+      if(r<lit) ctx.fillStyle=r>=rows-2?p.pk:(r>=rows-5?p.hi:(r>=4?p.mid:p.lo));
+      else if(r===pk && pk>0) ctx.fillStyle=p.pk;
+      else ctx.fillStyle='#101318';
+      ctx.fillRect(10+i*bw, y, Math.max(4,bw-4), Math.max(2,rh-2));
+    }
+  }
+  const ox=sw+12, ow=w-ox-10, mid=h/2;
+  ctx.strokeStyle='#1d2430'; ctx.beginPath(); ctx.moveTo(ox,mid); ctx.lineTo(ox+ow,mid); ctx.stroke();
+  if(wave.length>1){
+    ctx.strokeStyle=p.sc; ctx.lineWidth=2.5; ctx.beginPath();
+    for(let i=0;i<wave.length;i++){
+      const x=ox+ow*i/(wave.length-1), y=mid-(pl?(Number(wave[i])||0):0)*(h*0.43);
+      if(i===0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
+    }
+    ctx.stroke();
+  }
+}
+function renderList(){
+  $('ltitle').textContent='C:\\RETRO\\*.* ('+TRACKS.length+')';
+  $('plist').replaceChildren(...TRACKS.map(t=>{
+    const d=document.createElement('div'); d.className='item'+(t.file===LAST_FILE?' on':'');
+    const sp=document.createElement('span'); sp.textContent=(t.file===LAST_FILE?'► ':'  ')+(t.title||t.name);
+    const sm=document.createElement('small'); sm.textContent='['+(t.format||'?')+']';
+    d.append(sp,sm); d.onclick=()=>post('api/retro/play',{file:t.file}).then(poll);
+    return d;
+  }));
+}
+async function loadTracks(){ const r=await (await fetch('api/retro/tracks')).json(); TRACKS=r.tracks||[]; renderList(); }
+async function poll(){
+  try{
+    const d=await (await fetch('api/retro/status')).json();
+    CUR=d.skin||'cubic'; document.body.dataset.skin=CUR;
+    $('hdr').textContent=HEADERS[CUR]||HEADERS.cubic;
+    $('bskin').textContent='[F2] SKIN: '+CUR.toUpperCase();
+    const tr=d.track||{}, pl=d.state==='playing';
+    $('fmt').textContent='NOW PLAYING · '+(tr.format||'8-BIT AUDIO');
+    $('title').textContent=(tr.title||tr.name||'WYBIERZ UTWÓR Z LISTY').toUpperCase();
+    $('author').textContent='AUTHOR: '+(tr.author||'—');
+    $('stat').textContent=(pl?'► PLAY':(d.state==='paused'?'❚❚ PAUSE':'■ STOP'))+' '+fmt(d.elapsed)+' · SUB '+String(d.subtune||1).padStart(2,'0')+'/'+String(d.subtunes||1).padStart(2,'0');
+    $('chip').textContent='CHIP: '+(tr.chip||'—')+' · ENGINE: '+(d.engine||'READY').toUpperCase()+' · VOL '+(d.volume??0)+'%'+(d.error?' · ERR: '+d.error:'');
+    $('bplay').textContent=pl?'❚❚ PAUSE':'► PLAY'; $('bplay').classList.toggle('on',pl);
+    $('bshuf').classList.toggle('on',!!d.shuffle); $('bloop').classList.toggle('on',!!d.loop);
+    $('bkiosk').classList.toggle('on',!!d.screen_active);
+    $('bkiosk').textContent=d.screen_active?'← SCHOWAJ Z KIOSKU':'🖥 NA KIOSK';
+    if((tr.samples||[]).length) $('smp').textContent=tr.samples.map((s,i)=>String(i+1).padStart(2,'0')+': '+s).join('\n');
+    if((tr.file||'')!==LAST_FILE){ LAST_FILE=tr.file||''; renderList(); }
+    draw(d);
+  }catch(e){}
+}
+async function upFiles(files){
+  for(const f of files){ await fetch('api/retro/upload?name='+encodeURIComponent(f.name),{method:'POST',body:f}); }
+  await loadTracks();
+}
+$('bplay').onclick=()=>post('api/retro/control',{action:'pause'}).then(poll);
+$('bstop').onclick=()=>post('api/retro/control',{action:'stop'}).then(poll);
+$('bprev').onclick=()=>post('api/retro/control',{action:'prev'}).then(poll);
+$('bnext').onclick=()=>post('api/retro/control',{action:'next'}).then(poll);
+$('bsubm').onclick=()=>post('api/retro/control',{action:'subtune',delta:-1}).then(poll);
+$('bsubp').onclick=()=>post('api/retro/control',{action:'subtune',delta:1}).then(poll);
+$('bshuf').onclick=()=>post('api/retro/control',{action:'shuffle'}).then(poll);
+$('bloop').onclick=()=>post('api/retro/control',{action:'loop'}).then(poll);
+$('bskin').onclick=()=>{ const nxt=ORDER[(ORDER.indexOf(CUR)+1)%ORDER.length]; post('api/retro/control',{action:'skin',skin:nxt}).then(poll); };
+$('bscan').onclick=()=>{ const on=document.body.classList.toggle('scan'); $('bscan').classList.toggle('on',on); };
+$('bscan').classList.add('on');
+$('bkiosk').onclick=()=>post('api/retro/screen',{toggle:true}).then(poll);
+$('upf').onchange=e=>{ upFiles([...e.target.files]); e.target.value=''; };
+document.body.addEventListener('dragover',e=>e.preventDefault());
+document.body.addEventListener('drop',e=>{ e.preventDefault(); if(e.dataTransfer&&e.dataTransfer.files.length) upFiles([...e.dataTransfer.files]); });
+document.addEventListener('keydown',e=>{
+  if(e.code==='Space'){ e.preventDefault(); $('bplay').click(); }
+  else if(e.key==='ArrowRight') $('bnext').click();
+  else if(e.key==='ArrowLeft') $('bprev').click();
+  else if(e.key==='F2'){ e.preventDefault(); $('bskin').click(); }
+  else if(e.key==='+') $('bsubp').click();
+  else if(e.key==='-') $('bsubm').click();
+});
+loadTracks(); poll(); setInterval(poll, 100); setInterval(loadTracks, 10000);
+</script></body></html>
+"""
+
+
 def cli():
     """Polecenia dla sudo kiosk-mode (menu w terminalu)."""
     if sys.argv[1] == "--detect-mqtt":
@@ -11937,7 +13352,7 @@ def cli():
 
 
 def main():
-    global BRIDGE, WEATHER, ANNOUNCER, AUTO, MOTION, FACES, UPDWATCH, PKG_VERSION, RO, SCREEN_RTSP, STATS, MESH
+    global BRIDGE, WEATHER, ANNOUNCER, AUTO, MOTION, FACES, UPDWATCH, PKG_VERSION, RO, SCREEN_RTSP, STATS, MESH, RETRO
     if len(sys.argv) > 1:
         sys.exit(cli())
     if not os.path.exists(TOKEN_FILE):
@@ -11981,6 +13396,7 @@ def main():
     BRIDGE = MqttBridge()
     BRIDGE.start()
     MESH = MeshtasticBridge()
+    RETRO = RetroPlayer()
     RO = RoSaver()
     threading.Thread(target=net_loop, daemon=True).start()
     threading.Thread(target=nowplaying_loop, daemon=True).start()
