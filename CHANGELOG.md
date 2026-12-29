@@ -1,5 +1,12 @@
 # Zmiany
 
+## 1.0.61 (2026-12-29)
+- **Meshtastic: eliminacja zakleszczeń (deadlocków) i blokowania pojedynczego portu TCP 4403 na stacji:**
+  - `MeshtasticBridge` nie wywołuje już blokującego `TCPInterface()` ani `iface.close()` z założoną blokadą `self.lock` — usuwa to zakleszczenie (gdy `close()` synchronicznie odpalało `_on_lost` na tym samym zamku albo wątek czytający pakiety węzłów wchodził w konflikt z `/api/status`).
+  - **Koniec z „wojną o port 4403” (single-client TCP na ESP32):** po rozłączeniu kiosk stosuje wykładniczy backoff (`25 s → 50 s → 100 s → 120 s`) i nie łączy się natychmiast w 0 ms, a zapisy stanu do `/run/kiosk-mesh.json` przy napływie pakietów `node.updated` są ograniczane (throttling), dzięki czemu nie zapychają wątku odbiorczego.
+  - Złagodzono TCP keepalive (`60 s / 15 s × 4` zamiast `15 s / 5 s`), co nie zrywa połączeń z węzłami ESP32 w trybie oszczędzania energii Wi-Fi.
+  - Dodano przycisk **„🔓 Zwolnij port 4403 (5 min)”** (`POST /api/meshtastic/release`) w Panelu WWW → Połączenia → Meshtastic oraz dokładne logi czasu łączenia/rozłączeń/backoffu w Diagnostyce (`kiosk-api`).
+
 ## 1.0.60 (2026-12-29)
 - **Mapa Meshtastic na ekranie: powrót do zwykłego widoku przyciskiem i (opcjonalnie) automatycznie po czasie.** W ustawieniach Meshtastic (panel WWW) doszło pole „Mapa na ekranie — automatyczny powrót po (minuty)” (0 = bez limitu, tylko ręczny powrót jak dotąd). Po włączeniu mapy z ustawionym limitem `kiosk-api` sam zaplanuje powrót do zwykłego widoku kiosku po zadanym czasie (`threading.Timer`), anulowany przy ręcznym powrocie lub ponownym włączeniu mapy.
 - **Lista stacji na panelu bocznym mapy (`kiosk-mesh-map`) nie miga już przy każdym odświeżeniu (co 5 s).** Wiersze stacji są teraz aktualizowane w miejscu (tekst/kolory) zamiast być niszczone i tworzone od nowa — pełne przebudowanie następuje tylko wtedy, gdy faktycznie zmieni się zestaw widocznych stacji.

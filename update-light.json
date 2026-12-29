@@ -1,9 +1,9 @@
 {
     "package": "kiosk-setup-light",
-    "version": "1:1.0.60",
-    "url": "https://raw.githubusercontent.com/kecajtop/Kiosk/main/releases/kiosk-setup-light_1.0.60_amd64.deb",
-    "sha256": "ac33fec40dc35d6a66fb755f0c01bc5128ef63d25094cda958270421a40aa4c6",
-    "size": 492388,
+    "version": "1:1.0.61",
+    "url": "https://raw.githubusercontent.com/kecajtop/Kiosk/main/releases/kiosk-setup-light_1.0.61_amd64.deb",
+    "sha256": "3da7b9d05abd3b57f29db168607703ce6c16ca0a3ee8ed55f7f889df5a223183",
+    "size": 493662,
     "date": "2026-12-29",
-    "notes": "Mapa Meshtastic: konfigurowalny automatyczny powrot do zwyklego widoku po czasie (oprocz dotychczasowego recznego przycisku); lista stacji na panelu bocznym mapy nie miga juz przy kazdym odswiezeniu; twardszy TCP keepalive dla polaczenia z wezlem Meshtastic (szybsze wykrywanie martwego polaczenia, krotsze okresy niedostepnosci stacji)."
+    "notes": "Meshtastic: eliminacja zakleszczen (deadlockow) w MeshtasticBridge, wykładniczy backoff i brak walki o pojedynczy port TCP 4403 na ESP32, lagodniejszy keepalive (60s/15s), throttling zapisu stacji oraz przycisk Zwolnij port 4403 (5 min) w panelu WWW."
 }

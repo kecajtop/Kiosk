@@ -6252,6 +6252,11 @@ class MeshtasticBridge:
         self.last_error = ""
         self.wanted_key = None   # (enabled, conn_type, tcp_host/serial_port) z ostatniego start()
         self._subscribed = False
+        self._dirty = False
+        self._backoff_s = 25
+        self._connected_at = 0.0
+        self._next_retry_at = 0.0
+        self._paused_until = 0.0
         self._last_nodes = []
         self._last_stats = {"online": 0, "total": 0, "with_pos": 0, "direct": 0,
                             "my_short": "", "my_long": "", "my_id": "", "my_battery": None,
@@ -6455,9 +6460,11 @@ class MeshtasticBridge:
         with self.lock:
             _, st = self._collect_nodes_locked()
             conn, err = self.connected, self.last_error
+            paused_s = max(0, int(self._paused_until - time.time()))
         return {
             "connected": conn,
             "error": err,
+            "paused_s": paused_s,
             "map_active": bool(OVR.mesh_map),
             "online": st["online"],
             "total": st["total"],
@@ -6470,100 +6477,203 @@ class MeshtasticBridge:
 
     def start(self):
         """Wołane po zapisaniu ustawień z panelu WWW — tylko budzi pętlę połączenia (patrz
-        _loop); samo łączenie dzieje się w tle, żeby nie blokować odpowiedzi HTTP (USB/sieć
-        mogą się nie odzywać przez kilka-kilkanaście sekund)."""
-        self.wanted_key = None   # wymuś ponowną ocenę przy następnym obiegu pętli
+        _loop); samo łączenie dzieje się w tle, żeby nie blokować odpowiedzi HTTP."""
+        with self.lock:
+            self.wanted_key = None   # wymuś ponowną ocenę przy następnym obiegu pętli
+            self._paused_until = 0.0
+            self._next_retry_at = 0.0
+            self._backoff_s = 25
         self.wake.set()
 
-    def _disconnect_locked(self):
-        if self.iface is not None:
-            try:
-                self.iface.close()
-            except Exception as e:
-                log("meshtastic: zamykanie połączenia: %s" % e)
+    def release(self, minutes=5):
+        """Zwalnia jedyny slot TCP (port 4403) na urządzeniu Meshtastic na podaną liczbę minut,
+        żeby można było połączyć się z aplikacji na telefonie / WWW bez walki o połączenie.
+        minutes=0 wznawia połączenie od razu."""
+        minutes = to_int(minutes, 0, 120, "minutes")
+        with self.lock:
+            old = self._detach_locked()
+            if minutes > 0:
+                self._paused_until = time.time() + minutes * 60
+                self._next_retry_at = self._paused_until
+                self.last_error = "zwolniono połączenie na %d min (dla aplikacji/telefonu)" % minutes
+            else:
+                self._paused_until = 0.0
+                self._next_retry_at = 0.0
+                self._backoff_s = 25
+                self.last_error = ""
+        self._close_iface_async(old)
+        self.write_runtime()
+        self.wake.set()
+        if minutes > 0:
+            log("meshtastic: zwolniono port TCP na %d min" % minutes)
+            return "Zwolniono stację Meshtastic na %d min — możesz połączyć się z telefonu/aplikacji." % minutes
+        log("meshtastic: wznowiono łączenie na żądanie")
+        return "Wznawiam połączenie z Meshtastic…"
+
+    def _detach_locked(self):
+        old = self.iface
         self.iface = None
         self.connected = False
+        return old
+
+    @staticmethod
+    def _close_iface(iface):
+        if iface is None:
+            return
+        try:
+            sock = getattr(iface, "socket", None)
+            if sock is not None:
+                try:
+                    sock.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+            iface.close()
+        except Exception as e:
+            log("meshtastic: zamykanie połączenia: %s" % e)
+
+    @classmethod
+    def _close_iface_async(cls, iface):
+        if iface is not None:
+            threading.Thread(target=cls._close_iface, args=(iface,), daemon=True).start()
 
     def _on_lost(self, interface=None):
         with self.lock:
             if interface is not None and interface is not self.iface:
                 return
-            log("meshtastic: utracono połączenie — ponowię za chwilę")
-            self._disconnect_locked()
-            self.last_error = "utracono połączenie"
-        self.write_runtime()
-        self.wake.set()
+            lived = time.time() - self._connected_at if self._connected_at else 0.0
+            if lived >= 60.0:
+                self._backoff_s = 25
+            else:
+                self._backoff_s = min(120, max(25, self._backoff_s * 2))
+            self._next_retry_at = time.time() + self._backoff_s
+            old = self._detach_locked()
+            self.last_error = "rozłączono (ponowię za %d s)" % self._backoff_s
+            wait_s = self._backoff_s
+        log("meshtastic: utracono połączenie (czas sesji %.0f s) — odczekam %d s przed ponowieniem" % (lived, wait_s))
+        self._close_iface_async(old)
+        self._dirty = True
 
     def _on_node_updated(self, node=None, interface=None):
         if interface is not None and interface is not self.iface:
             return
-        self.write_runtime()
+        # Tylko flaga — nie blokujemy wątku czytającego z gniazda zapisem na dysk przy 50+ węzłach.
+        self._dirty = True
 
     def _loop(self):
+        last_write = 0.0
         while True:
             try:
+                now = time.time()
                 cfg = read_mesh_conf()
                 key = (cfg["enabled"], cfg["conn_type"], cfg["tcp_host"], cfg["serial_port"])
-                need_reconnect = (key != self.wanted_key) or (cfg["enabled"] and not self.connected)
-                if need_reconnect:
+                with self.lock:
+                    cfg_changed = (key != self.wanted_key)
+                    paused = now < self._paused_until
+                    connected = self.connected
+                    ready_retry = now >= self._next_retry_at
+                    if connected and self._connected_at and (now - self._connected_at) >= 120.0:
+                        self._backoff_s = 25
+
+                if cfg_changed:
                     with self.lock:
-                        self._disconnect_locked()
+                        old = self._detach_locked()
                         self.wanted_key = key
                         self.last_error = ""
                         if not cfg["enabled"]:
+                            self._paused_until = 0.0
+                            self._next_retry_at = 0.0
                             self._last_nodes = []
                             self._last_stats = {"online": 0, "total": 0, "with_pos": 0, "direct": 0,
                                                 "my_short": "", "my_long": "", "my_id": "",
                                                 "my_battery": None, "ch_util": None, "air_util_tx": None}
-                        if cfg["enabled"]:
-                            self._connect_locked(cfg)
-                self.write_runtime()
+                    self._close_iface(old)
+                    if cfg["enabled"] and not paused:
+                        self._connect_outside_lock(cfg, key)
+                    self.write_runtime()
+                    last_write = time.time()
+                    self._dirty = False
+                elif cfg["enabled"] and not connected and not paused and ready_retry:
+                    self._connect_outside_lock(cfg, key)
+                    self.write_runtime()
+                    last_write = time.time()
+                    self._dirty = False
+                elif self._dirty or (now - last_write >= 6.0):
+                    self.write_runtime()
+                    last_write = time.time()
+                    self._dirty = False
             except Exception as e:
                 log("meshtastic: pętla połączenia: %s" % e)
-            self.wake.wait(6 if self.connected else 15)
+            self.wake.wait(3.0)
             self.wake.clear()
 
-    def _connect_locked(self, cfg):
+    def _connect_outside_lock(self, cfg, expected_key):
+        """Łączy się z węzłem Meshtastic CAŁKOWICIE POZA self.lock — eliminuje zakleszczenie
+        (deadlock) gdy wątek czytający TCPInterface wywołuje callbacki pubsub albo gdy
+        panel WWW odpytuje /api/status podczas łączenia."""
         meshtastic, pub = meshtastic_lib()
         if meshtastic is None:
-            self.last_error = "brak biblioteki meshtastic (sudo pip3 install --break-system-packages meshtastic)"
+            with self.lock:
+                self.last_error = "brak biblioteki meshtastic (sudo pip3 install --break-system-packages meshtastic)"
+                self._next_retry_at = time.time() + 60
             log("meshtastic: " + self.last_error)
             return
-        if not self._subscribed:
-            pub.subscribe(self._on_receive, "meshtastic.receive.text")
-            pub.subscribe(self._on_lost, "meshtastic.connection.lost")
-            pub.subscribe(self._on_node_updated, "meshtastic.node.updated")
-            self._subscribed = True
+        with self.lock:
+            if not self._subscribed:
+                pub.subscribe(self._on_receive, "meshtastic.receive.text")
+                pub.subscribe(self._on_lost, "meshtastic.connection.lost")
+                pub.subscribe(self._on_node_updated, "meshtastic.node.updated")
+                self._subscribed = True
+        t0 = time.time()
+        target_desc = cfg["tcp_host"] if cfg["conn_type"] == "tcp" else (cfg["serial_port"] or "auto")
+        new_iface = None
         try:
+            log("meshtastic: łączenie z %s (%s)..." % (target_desc, cfg["conn_type"]))
             if cfg["conn_type"] == "tcp":
-                self.iface = meshtastic.tcp_interface.TCPInterface(hostname=cfg["tcp_host"])
-                self._tune_tcp_keepalive(self.iface)
+                new_iface = meshtastic.tcp_interface.TCPInterface(hostname=cfg["tcp_host"])
+                self._tune_tcp_keepalive(new_iface)
             else:
-                self.iface = meshtastic.serial_interface.SerialInterface(devPath=cfg["serial_port"] or None)
-            self.connected = True
-            log("meshtastic: połączono (%s)" % (cfg["tcp_host"] if cfg["conn_type"] == "tcp" else cfg["serial_port"] or "auto"))
+                new_iface = meshtastic.serial_interface.SerialInterface(devPath=cfg["serial_port"] or None)
         except Exception as e:
-            self.iface = None
-            self.connected = False
-            self.last_error = str(e)
-            log("meshtastic: nie udało się połączyć: %s" % e)
+            self._close_iface_async(new_iface)
+            with self.lock:
+                self._backoff_s = min(120, max(25, self._backoff_s * 2))
+                self._next_retry_at = time.time() + self._backoff_s
+                self.last_error = "%s (ponowię za %d s)" % (str(e)[:120], self._backoff_s)
+                wait_s = self._backoff_s
+            log("meshtastic: nie udało się połączyć z %s (%.1f s): %s — ponowię za %d s" % (
+                target_desc, time.time() - t0, e, wait_s))
+            return
+
+        stale = None
+        with self.lock:
+            if self.wanted_key != expected_key or time.time() < self._paused_until:
+                stale = new_iface
+            else:
+                stale = self.iface
+                self.iface = new_iface
+                self.connected = True
+                self._connected_at = time.time()
+                self.last_error = ""
+                n_nodes = len(getattr(new_iface, "nodes", None) or {})
+        if stale is not None:
+            self._close_iface_async(stale)
+        if stale is not new_iface:
+            log("meshtastic: połączono z %s w %.1f s (%d znanych stacji)" % (target_desc, time.time() - t0, n_nodes))
 
     @staticmethod
     def _tune_tcp_keepalive(iface):
-        """Włącza agresywny TCP keepalive na gnieździe TCPInterface. Biblioteka meshtastic
-        nie ustawia go sama, a jej recv() blokuje się bez limitu czasu i wysyła heartbeat
-        tylko co 5 min — gdy węzeł zgubi Wi-Fi bez czystego zamknięcia TCP (FIN/RST), kiosk
-        może trzymać „zombie" połączenie przez wiele minut, zanim je wykryje. Z keepalive
-        system wykrywa martwe łącze w ~30-60 s zamiast dopiero po retransmisjach TCP."""
+        """Ustawia umiarkowany TCP keepalive na gnieździe TCPInterface (60 s bezczynności +
+        4 próby co 15 s = detekcja martwego łącza w ~2 min). Zbyt agresywny interwał (15 s)
+        potrafi zrywać połączenia z węzłami ESP32 w trybie oszczędzania energii Wi-Fi."""
         sock = getattr(iface, "socket", None)
         if sock is None:
             return
         try:
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
             if hasattr(socket, "TCP_KEEPIDLE"):
-                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPIDLE, 15)
+                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPIDLE, 60)
             if hasattr(socket, "TCP_KEEPINTVL"):
-                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, 5)
+                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, 15)
             if hasattr(socket, "TCP_KEEPCNT"):
                 sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPCNT, 4)
         except OSError as e:
@@ -7413,6 +7523,10 @@ class Handler(BaseHTTPRequestHandler):
             if body.get("toggle"):
                 return set_mesh_map(None, minutes=mins)
             return set_mesh_map(bool(body.get("on", not OVR.mesh_map)), minutes=mins)
+        if path == "/api/meshtastic/release":
+            if not MESH:
+                raise RuntimeError("Meshtastic nie jest uruchomiony")
+            return MESH.release(body.get("minutes", 5))
         if path == "/api/meshtastic":
             cfg = read_mesh_conf()
             cfg.update(MESH.info() if MESH else {"connected": False, "error": ""})
@@ -8764,6 +8878,10 @@ class Handler(BaseHTTPRequestHandler):
             if body.get("toggle"):
                 return set_mesh_map(None, minutes=mins)
             return set_mesh_map(bool(body.get("on", not OVR.mesh_map)), minutes=mins)
+        if path == "/api/meshtastic/release":
+            if not MESH:
+                raise RuntimeError("Meshtastic nie jest uruchomiony")
+            return MESH.release(body.get("minutes", 5))
         if path == "/api/meshtastic":
             cfg = validate_mesh(body, read_mesh_conf())
             write_mesh_conf(cfg)
@@ -9703,6 +9821,7 @@ img.shot{display:block;width:100%;border-radius:var(--r);border:1px solid var(--
 <div class="row" style="margin:0 22px 14px">
 <button type="button" id="mhmapbtn" class="primary">🗺️ Pokaż mapę na ekranie</button>
 <a class="btn" href="mesh-map" target="_blank" rel="noopener">Otwórz mapę w przeglądarce ↗</a>
+<button type="button" id="mhrelbtn" title="Urządzenia Meshtastic obsługują tylko jedno połączenie TCP (port 4403) naraz — zwolnij je, aby połączyć aplikację w telefonie">🔓 Zwolnij port 4403 (5 min)</button>
 </div>
 <form id="mhf">
 <label class="check"><input type="checkbox" id="mhen"> Włącz Meshtastic</label>
@@ -10038,10 +10157,16 @@ async function loadMesh(){
   } else { stBox.hidden=true; }
   $('mhmapbtn').textContent = m.map_active ? '← Wróć z mapy na ekranie' : '🗺️ Pokaż mapę na ekranie';
   $('mhmapbtn').classList.toggle('on', Boolean(m.map_active));
+  if($('mhrelbtn')){
+    $('mhrelbtn').hidden = !m.enabled || m.conn_type !== 'tcp';
+    $('mhrelbtn').textContent = (m.paused_s > 0) ? ('🔌 Połącz ponownie teraz ('+Math.ceil(m.paused_s/60)+' min)') : '🔓 Zwolnij port 4403 (5 min)';
+    $('mhrelbtn').dataset.paused = m.paused_s > 0 ? '1' : '';
+  }
 }
 const toggleMeshMap=()=>act(()=>post('api/meshtastic/map',{toggle:true})).then(()=>{ loadStatus(); loadMesh().catch(()=>{}); });
 $('pmeshmap').onclick=toggleMeshMap;
 $('mhmapbtn').onclick=toggleMeshMap;
+$('mhrelbtn').onclick=()=>{ const resume=$('mhrelbtn').dataset.paused==='1'; act(()=>post('api/meshtastic/release',{minutes:resume?0:5})).then(()=>setTimeout(()=>loadMesh().catch(()=>{}),1200)); };
 document.querySelectorAll('input[name=mhconn]').forEach(r=>r.onchange=()=>{ $('mhtcpf').hidden=$('mhconnser').checked; $('mhserf').hidden=$('mhconntcp').checked; });
 $('mhf').addEventListener('submit', e=>{ e.preventDefault(); act(()=>post('api/meshtastic',{
   enabled:$('mhen').checked, conn_type:$('mhconnser').checked?'serial':'tcp', tcp_host:$('mhhost').value.trim(), serial_port:$('mhport').value.trim(),

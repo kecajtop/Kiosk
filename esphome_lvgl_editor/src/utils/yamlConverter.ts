@@ -19,9 +19,15 @@ const formatColor = (color: Color | undefined): string | undefined => {
   return `0x${color.r.toString(16).padStart(2, '0')}${color.g.toString(16).padStart(2, '0')}${color.b.toString(16).padStart(2, '0')}`;
 };
 
-// Format a raw numeric or string color value (from deep structures like meter scales) to hex string
+// Format a raw numeric or string color value (from deep structures like meter scales) to canonical 0xRRGGBB hex string
 const formatRawColor = (v: any): string => {
-  if (typeof v === 'number') return '0x' + v.toString(16).padStart(6, '0');
+  if (typeof v === 'number') return '0x' + Math.max(0, Math.min(0xffffff, Math.round(v))).toString(16).padStart(6, '0').toUpperCase();
+  if (typeof v === 'string') {
+    const trimmed = v.trim();
+    if (/^0x[0-9a-fA-F]{1,6}$/.test(trimmed)) {
+      return '0x' + trimmed.slice(2).padStart(6, '0').toUpperCase();
+    }
+  }
   return v;
 };
 
@@ -38,21 +44,26 @@ const normalizeLvglSpacing = (yamlText: string): string => {
     .replace(/(\n\s*pages:\n(?:[\s\S]*?))(\n\s*top_layer:)/, '$1\n$2');
 };
 
-// Recursively walk an arbitrary object and convert numeric color field values to hex strings.
-// Used for widgets like meter whose `scales` are stored raw, and indicator/knob sub-blocks.
+// Recursively walk an arbitrary object and normalize color field values (numbers, Color {r,g,b}, or 0x... strings)
+// to canonical uppercase 0xRRGGBB strings so parse -> dump -> parse is always 100% lossless and symmetrical.
 const COLOR_FIELD_NAMES = new Set([
   'color', 'color_start', 'color_end', 'line_color', 'arc_color', 'bg_color', 'bg_grad_color',
-  'border_color', 'text_color', 'outline_color', 'shadow_color'
+  'border_color', 'text_color', 'outline_color', 'shadow_color', 'image_recolor', 'dark_color', 'light_color'
 ]);
 const fixColorsDeep = (obj: any): any => {
   if (obj === null || obj === undefined || typeof obj !== 'object') return obj;
   if (Array.isArray(obj)) return obj.map(fixColorsDeep);
   if ('r' in obj && 'g' in obj && 'b' in obj && Object.keys(obj).length === 3) {
-    return formatColor(obj as Color);
+    return formatColor(obj as Color)?.replace(/^0x([0-9a-f]+)$/i, (_m, h) => '0x' + h.toUpperCase());
   }
   const result: any = {};
   for (const [k, v] of Object.entries(obj)) {
-    result[k] = COLOR_FIELD_NAMES.has(k) && typeof v === 'number' ? formatRawColor(v) : fixColorsDeep(v);
+    if (v === undefined) continue;
+    if (COLOR_FIELD_NAMES.has(k) && (typeof v === 'number' || typeof v === 'string')) {
+      result[k] = formatRawColor(v);
+    } else {
+      result[k] = fixColorsDeep(v);
+    }
   }
   return result;
 };
@@ -88,9 +99,22 @@ const widgetToYaml = (widget: Widget): any => {
   if (widget.x !== undefined) baseProps.x = widget.x;
   if (widget.y !== undefined) baseProps.y = widget.y;
 
-  // Only export width/height if they were explicitly set
-  if (widget.width !== undefined && !skip('width') && (widget.width === 'SIZE_CONTENT' || (typeof widget.width === 'string' && widget.width.includes('%')) || (typeof widget.width === 'number' && (widget as any)._explicitWidth))) baseProps.width = widget.width;
-  if (widget.height !== undefined && !skip('height') && (widget.height === 'SIZE_CONTENT' || (typeof widget.height === 'string' && widget.height.includes('%')) || (typeof widget.height === 'number' && (widget as any)._explicitHeight))) baseProps.height = widget.height;
+  // Export width/height for any explicit string dimension ("100%", "SIZE_CONTENT", "content", "44px", …)
+  // or explicit numeric dimension (not auto-measured/style-injected defaults)
+  if (widget.width !== undefined && !skip('width') && ((typeof widget.width === 'string' && widget.width.trim() !== '') || (typeof widget.width === 'number' && (widget as any)._explicitWidth))) baseProps.width = widget.width;
+  if (widget.height !== undefined && !skip('height') && ((typeof widget.height === 'string' && widget.height.trim() !== '') || (typeof widget.height === 'number' && (widget as any)._explicitHeight))) baseProps.height = widget.height;
+  if ((widget as any).min_width !== undefined && !skip('min_width')) baseProps.min_width = (widget as any).min_width;
+  if ((widget as any).max_width !== undefined && !skip('max_width')) baseProps.max_width = (widget as any).max_width;
+  if ((widget as any).min_height !== undefined && !skip('min_height')) baseProps.min_height = (widget as any).min_height;
+  if ((widget as any).max_height !== undefined && !skip('max_height')) baseProps.max_height = (widget as any).max_height;
+  if ((widget as any).scrollable !== undefined) baseProps.scrollable = (widget as any).scrollable;
+  if ((widget as any).scrollbar_mode !== undefined) baseProps.scrollbar_mode = (widget as any).scrollbar_mode;
+  if ((widget as any).clickable !== undefined) baseProps.clickable = (widget as any).clickable;
+  if ((widget as any).clip_corner !== undefined && !skip('clip_corner')) baseProps.clip_corner = (widget as any).clip_corner;
+  if ((widget as any).floating !== undefined) baseProps.floating = (widget as any).floating;
+  if ((widget as any).ignore_layout !== undefined) baseProps.ignore_layout = (widget as any).ignore_layout;
+  if ((widget as any).pad_ver !== undefined && !skip('pad_ver')) baseProps.pad_ver = (widget as any).pad_ver;
+  if ((widget as any).pad_hor !== undefined && !skip('pad_hor')) baseProps.pad_hor = (widget as any).pad_hor;
   if (widget.bg_color      && !skip('bg_color'))      baseProps.bg_color      = formatColor(widget.bg_color);
   if ((widget as any).bg_image_src !== undefined && !skip('bg_image_src')) baseProps.bg_image_src = (widget as any).bg_image_src;
   if ((widget as any).bg_grad_color && !skip('bg_grad_color')) baseProps.bg_grad_color = formatColor((widget as any).bg_grad_color);
@@ -308,10 +332,10 @@ const widgetToYaml = (widget: Widget): any => {
       result.buttonmatrix = {
         ...baseProps
       };
-      if ((widget as any).rows) result.buttonmatrix.rows = (widget as any).rows;
-      if ((widget as any).items) result.buttonmatrix.items = (widget as any).items;
+      if ((widget as any).rows) result.buttonmatrix.rows = fixColorsDeep((widget as any).rows);
+      if ((widget as any).items) result.buttonmatrix.items = fixColorsDeep((widget as any).items);
       if ((widget as any).one_checked !== undefined) result.buttonmatrix.one_checked = (widget as any).one_checked;
-      if ((widget as any).outline_width !== undefined) result.buttonmatrix.outline_width = (widget as any).outline_width;
+      if ((widget as any).selected_button !== undefined) result.buttonmatrix.selected_button = (widget as any).selected_button;
       break;
 
     case 'meter':
@@ -727,19 +751,20 @@ const parseWidget = (
               if (autoWidth) baseWidget._measuredWidth = metrics.width;
               if (autoHeight) baseWidget._measuredHeight = Math.max(metrics.height, 36);
             } else if (widgetType === 'obj') {
-              // For containers, use SIZE_CONTENT or calculate from children
+              // For containers, use SIZE_CONTENT or calculate safely from numeric children positions
               if (widgetData.height === 'SIZE_CONTENT') {
                 baseWidget.height = 'SIZE_CONTENT';
-              } else if (autoHeight && widgetData.widgets) {
-                // Calculate based on children positions
+              } else if (autoHeight && Array.isArray(widgetData.widgets)) {
                 let maxY = 0;
                 widgetData.widgets.forEach((child: any) => {
-                  const childData = child[Object.keys(child)[0]];
-                  const childY = childData.y || 0;
-                  const childHeight = childData.height || 50;
+                  if (!child || typeof child !== 'object') return;
+                  const childData = child[Object.keys(child)[0]] || {};
+                  const childY = typeof childData.y === 'number' && Number.isFinite(childData.y) ? childData.y : 0;
+                  const childHeight = typeof childData.height === 'number' && Number.isFinite(childData.height) ? childData.height : 50;
                   maxY = Math.max(maxY, childY + childHeight);
                 });
-                baseWidget.height = Math.max(maxY + (widgetData.pad_all || 8), 60);
+                const padVal = typeof widgetData.pad_all === 'number' && Number.isFinite(widgetData.pad_all) ? widgetData.pad_all : 8;
+                baseWidget.height = Math.max(maxY + padVal, 60);
               } else if (autoHeight) {
                 baseWidget.height = 100;
               }
@@ -790,6 +815,18 @@ const parseWidget = (
             baseWidget.height = resolvedHeight;
             baseWidget._styleApplied = [...(baseWidget._styleApplied || []), 'height'];
           }
+          if (widgetData.min_width !== undefined) baseWidget.min_width = widgetData.min_width;
+          if (widgetData.max_width !== undefined) baseWidget.max_width = widgetData.max_width;
+          if (widgetData.min_height !== undefined) baseWidget.min_height = widgetData.min_height;
+          if (widgetData.max_height !== undefined) baseWidget.max_height = widgetData.max_height;
+          if (widgetData.scrollable !== undefined) baseWidget.scrollable = widgetData.scrollable;
+          if (widgetData.scrollbar_mode !== undefined) baseWidget.scrollbar_mode = widgetData.scrollbar_mode;
+          if (widgetData.clickable !== undefined) baseWidget.clickable = widgetData.clickable;
+          if (widgetData.clip_corner !== undefined) baseWidget.clip_corner = widgetData.clip_corner;
+          if (widgetData.floating !== undefined) baseWidget.floating = widgetData.floating;
+          if (widgetData.ignore_layout !== undefined) baseWidget.ignore_layout = widgetData.ignore_layout;
+          if (widgetData.pad_ver !== undefined) baseWidget.pad_ver = widgetData.pad_ver;
+          if (widgetData.pad_hor !== undefined) baseWidget.pad_hor = widgetData.pad_hor;
           if (widgetData.bg_color != null) baseWidget.bg_color = parseColor(widgetData.bg_color, colorMap);
           if (widgetData.bg_image_src !== undefined) baseWidget.bg_image_src = widgetData.bg_image_src;
           if (widgetData.bg_grad_color != null) baseWidget.bg_grad_color = parseColor(widgetData.bg_grad_color, colorMap);
@@ -965,13 +1002,13 @@ const parseWidget = (
               if (widgetData.buttons) baseWidget.buttons = widgetData.buttons;
               break;
             case 'buttonmatrix':
-              if (widgetData.rows) baseWidget.rows = widgetData.rows;
-              if (widgetData.items) baseWidget.items = widgetData.items;
+              if (widgetData.rows) baseWidget.rows = fixColorsDeep(widgetData.rows);
+              if (widgetData.items) baseWidget.items = fixColorsDeep(widgetData.items);
               if (widgetData.one_checked !== undefined) baseWidget.one_checked = widgetData.one_checked;
-              if (widgetData.outline_width !== undefined) baseWidget.outline_width = widgetData.outline_width;
+              if (widgetData.selected_button !== undefined) baseWidget.selected_button = widgetData.selected_button;
               break;
             case 'meter':
-              if (widgetData.scales) baseWidget.scales = widgetData.scales;
+              if (widgetData.scales) baseWidget.scales = fixColorsDeep(widgetData.scales);
               break;
             case 'image':
               if (widgetData.src !== undefined) baseWidget.src = widgetData.src;
@@ -1687,7 +1724,7 @@ const sortedDeep = (value: any): any => {
   if (Array.isArray(value)) return value.map(sortedDeep);
   if (value && typeof value === 'object') {
     return Object.keys(value).sort().reduce((acc: Record<string, any>, key) => {
-      acc[key] = sortedDeep(value[key]);
+      if (value[key] !== undefined) acc[key] = sortedDeep(value[key]);
       return acc;
     }, {});
   }
@@ -1695,14 +1732,46 @@ const sortedDeep = (value: any): any => {
 };
 
 const widgetSignature = (widget: any): any => {
+  if (!widget || typeof widget !== 'object') return widget;
   const clean: any = {};
   for (const key of Object.keys(widget)) {
-    if (WIDGET_BOOKKEEPING_KEYS.has(key)) continue;
-    clean[key] = key === 'widgets' && Array.isArray(widget[key])
-      ? widget[key].map(widgetSignature)
-      : widget[key];
+    if (WIDGET_BOOKKEEPING_KEYS.has(key) || widget[key] === undefined) continue;
+    if (key === 'widgets' && Array.isArray(widget[key])) {
+      clean[key] = widget[key].map(widgetSignature);
+    } else if ((key === 'tabs' || key === 'tiles') && Array.isArray(widget[key])) {
+      clean[key] = widget[key].map((entry: any) => ({
+        ...entry,
+        ...(Array.isArray(entry?.widgets) ? { widgets: entry.widgets.map(widgetSignature) } : {}),
+      }));
+    } else {
+      clean[key] = widget[key];
+    }
   }
   return sortedDeep(clean);
+};
+
+const diffKeysSummary = (beforeObj: any, afterObj: any, prefix = ''): string[] => {
+  if (!beforeObj || !afterObj || typeof beforeObj !== 'object' || typeof afterObj !== 'object') {
+    return [prefix || 'value'];
+  }
+  const diffs: string[] = [];
+  const allKeys = Array.from(new Set([...Object.keys(beforeObj), ...Object.keys(afterObj)])).sort();
+  for (const k of allKeys) {
+    const a = JSON.stringify(beforeObj[k]);
+    const b = JSON.stringify(afterObj[k]);
+    if (a !== b) {
+      const path = prefix ? `${prefix}.${k}` : k;
+      if (k === 'widgets' && Array.isArray(beforeObj[k]) && Array.isArray(afterObj[k]) && beforeObj[k].length === afterObj[k].length) {
+        beforeObj[k].forEach((cw: any, ci: number) => {
+          diffs.push(...diffKeysSummary(cw, afterObj[k][ci], `${path}[${ci}]`));
+        });
+      } else {
+        diffs.push(`${path}: ${a ?? 'undefined'} → ${b ?? 'undefined'}`);
+      }
+    }
+    if (diffs.length >= 4) break;
+  }
+  return diffs.slice(0, 4);
 };
 
 const compareWidgetLists = (label: string, original: Widget[], reparsed: Widget[], issues: string[]) => {
@@ -1715,11 +1784,12 @@ const compareWidgetLists = (label: string, original: Widget[], reparsed: Widget[
   }
   original.forEach((widget, index) => {
     const reparsedWidget = reparsed[index];
-    const before = JSON.stringify(widgetSignature(widget));
-    const after = JSON.stringify(widgetSignature(reparsedWidget));
-    if (before !== after) {
+    const sigBefore = widgetSignature(widget);
+    const sigAfter = widgetSignature(reparsedWidget);
+    if (JSON.stringify(sigBefore) !== JSON.stringify(sigAfter)) {
       const name = widget.id && !(widget as any)._autoGeneratedId ? `"${widget.id}"` : `#${index + 1}`;
-      issues.push(`${label}: widget ${name} (${widget.type}) changed after a round trip.`);
+      const details = diffKeysSummary(sigBefore, sigAfter).join('; ');
+      issues.push(`${label}: widget ${name} (${widget.type}) changed after a round trip${details ? ` (${details})` : ''}.`);
     }
   });
 };

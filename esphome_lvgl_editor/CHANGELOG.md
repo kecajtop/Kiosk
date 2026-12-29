@@ -1,3 +1,10 @@
+## 1.10.1
+- **Naprawa niezgodności testu round-trip YAML (`obj`, `buttonmatrix`, `meter`, zagnieżdżone style i wymiary):**
+  - Symetryczna normalizacja kolorów szesnastkowych (`0xRRGGBB`) w obu kierunkach (`parseWidget` i `widgetToYaml`) dla `buttonmatrix.items`, `buttonmatrix.rows`, `meter.scales`, `indicator`, `knob`, `checked` i `pressed` — eliminuje rozjazd między cytowanym `"0x..."` a liczbą/małymi literami po eksporcie.
+  - Zachowywanie wszystkich tekstowych wymiarów (`"content"`, `"44px"`, `"100%"`, `"SIZE_CONTENT"`) oraz standardowych właściwości ESPHome LVGL (`scrollable`, `scrollbar_mode`, `clickable`, `clip_corner`, `floating`, `ignore_layout`, `min_width`/`max_width`/`min_height`/`max_height`, `pad_ver`/`pad_hor`, `selected_button`).
+  - Bezpieczne obliczanie domyślnej wysokości kontenera `obj` (bez `NaN`, gdy dziecko ma wysokość w `%` lub `SIZE_CONTENT`), usunięcie duplikatu eksportu `outline_width` w `buttonmatrix` oraz poprawka `widgetSignature` dla zagnieżdżonych zakładek `tabs`/`tiles`.
+  - Raport walidacji round-trip wskazuje teraz dokładne nazwy i wartości zmienionych pól.
+
 ## 1.10.0
 Zgodność emulatora i edytora wizualnego z oficjalnymi przykładami z dokumentacji `esphome.io/components/lvgl/`:
 
