@@ -1,5 +1,12 @@
 # Zmiany
 
+## 1.0.45 (2026-12-29)
+- **Meshtastic w Home Assistant (MQTT).** Kiosk zgłasza teraz w HA (przez auto-wykrycie MQTT):
+  czujnik binarny „Meshtastic” (połączono/nie) oraz encję zdarzenia „Wiadomość Meshtastic”
+  (typ zdarzenia `ogolna`/`prywatna`, z atrybutami nadawca i treść) — każda odebrana wiadomość
+  trafia do HA od razu, więc można na niej budować automatyzacje (np. powiadomienie na telefon,
+  zapis do loga, warunek w automatyzacji) niezależnie od dymka/głosu na samym kiosku.
+
 ## 1.0.44 (2026-12-29)
 - **Radio i muzyka: obsługa linków YouTube.** W „Odtwórz z adresu” i w ulubionych stacjach
   można teraz podać zwykły link YouTube — do filmu, do transmisji na żywo (`.../live`) albo

@@ -1680,6 +1680,7 @@ def status():
         "ro": ro_active(),
         "net": NET_LAST,
         "now_playing": NOWP_LAST,
+        "meshtastic": (MESH.info() if MESH else {"connected": False, "error": ""}),
         "time": time.strftime("%Y-%m-%d %H:%M:%S"),
     }
 
@@ -2978,6 +2979,12 @@ class MqttBridge:
                                        value_template="{{ value_json.camera_players }}")),
             ("sensor", "uptime", dict(st, name="Czas pracy", device_class="duration", unit_of_measurement="s",
                                       entity_category="diagnostic", value_template="{{ value_json.uptime_s }}")),
+            ("binary_sensor", "meshtastic", dict(st, name="Meshtastic", icon="mdi:access-point-network",
+                                                 device_class="connectivity", entity_category="diagnostic",
+                                                 value_template="{{ 'ON' if value_json.meshtastic.connected else 'OFF' }}")),
+            ("event", "meshtastic_message", {"name": "Wiadomość Meshtastic", "icon": "mdi:message-text-lock",
+                                             "state_topic": p + "/meshtastic/event",
+                                             "event_types": ["ogolna", "prywatna"]}),
         ]
         for comp, oid, conf in ents:
             topic = "homeassistant/%s/%s/%s/config" % (comp, did, oid)
@@ -5522,6 +5529,10 @@ class MeshtasticBridge:
                             "seconds": 25, "say": bool(cat.get("say"))})
             elif cat.get("say"):
                 say((title + ". " + text)[:1000])
+            if BRIDGE:
+                BRIDGE.publish_raw("meshtastic/event", json.dumps(
+                    {"event_type": "ogolna" if is_general else "prywatna",
+                     "nadawca": str(sender)[:120], "tresc": text[:600]}, ensure_ascii=False), retain=False)
         except Exception as e:
             log("meshtastic: błąd obsługi wiadomości: %s" % e)
 

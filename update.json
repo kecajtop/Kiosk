@@ -1,9 +1,9 @@
 {
     "package": "kiosk-setup",
-    "version": "1:1.0.44",
-    "url": "https://raw.githubusercontent.com/kecajtop/Kiosk/main/releases/kiosk-setup_1.0.44_amd64.deb",
-    "sha256": "92c865e1236cff6823b56df38b5e33a40cb8c326d3b635b75edd6ec33e11ba8e",
-    "size": 23080204,
+    "version": "1:1.0.45",
+    "url": "https://raw.githubusercontent.com/kecajtop/Kiosk/main/releases/kiosk-setup_1.0.45_amd64.deb",
+    "sha256": "1550b2af888ecbfe51ce982e938baa258b66d045cd3a7dd7728ec1d9c513ac99",
+    "size": 23080206,
     "date": "2026-12-29",
-    "notes": "Radio/muzyka: obsluga linkow YouTube (filmy, transmisje na zywo, linki do kanalu - przez yt-dlp, doinstalowywany sam). Nowa integracja Meshtastic (LoRa): wiadomosci ogolne i prywatne dymkiem na ekranie i/lub na glos, konfigurowalne osobno w panelu WWW."
+    "notes": "Meshtastic w Home Assistant (MQTT): czujnik polaczenia i zdarzenie wiadomosci (ogolna/prywatna, z nadawca i trescia) do automatyzacji w HA."
 }

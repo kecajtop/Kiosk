@@ -662,6 +662,11 @@ Połączenie z węzłem, jedno z dwóch:
 Biblioteka `meshtastic` (Python, pip) doinstalowywana automatycznie przy pierwszym
 włączeniu integracji — potrzebny dostęp do internetu przy tej pierwszej próbie.
 
+W HA (przez MQTT, patrz niżej): czujnik binarny „Meshtastic” (połączono/nie) oraz zdarzenie
+„Wiadomość Meshtastic” (`event.<kiosk>_meshtastic_message`) z typem `ogolna`/`prywatna` i
+atrybutami nadawcy oraz treści — przydatne do automatyzacji (np. powiadomienie na telefon).
+MQTT: `<prefiks>/meshtastic/event`.
+
 ## MQTT
 
 Włącz w panelu (sekcja MQTT) albo przy instalacji. Kiosk łączy się z
