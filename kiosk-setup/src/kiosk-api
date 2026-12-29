@@ -10973,7 +10973,6 @@ img.shot{display:block;width:100%;border-radius:var(--r);border:1px solid var(--
 </section>
 <section class="card pane" role="tabpanel" id="asystent" aria-labelledby="h-asystent" hidden><h2 id="h-asystent">Asystent głosowy</h2>
 <div class="field">
-<p id="satst" class="hint" style="margin:0 0 8px"></p>
 <div class="row"><button type="button" id="satinst">Zainstaluj / zaktualizuj</button><button type="button" id="satrst">Uruchom ponownie</button><button type="button" id="satrm" class="danger">Usuń</button></div>
 <div class="hint">Kiosk słucha mikrofonem i przekazuje mowę do HA (Assist). W HA potrzebne: dodatki openWakeWord, Whisper (lub HA Cloud) i Piper; kiosk pojawi się jako „Wykryto: Wyoming Protocol”. Słowo budzące wybierasz w HA, np. „Hey Jarvis”.</div></div>
 </section>
