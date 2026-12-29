@@ -13,15 +13,19 @@ export const RealLvglPreview: React.FC = () => {
   const { displaySize, previewScale, config, currentPageId } = useEditorStore();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [error, setError] = useState<string | null>(null);
+  const [skippedTypes, setSkippedTypes] = useState<string[]>([]);
   const [rendering, setRendering] = useState(false);
   const scaleFactor = previewScale / 100;
-  const bgColor = config.bg_color ? parseHexColor(config.bg_color) : '#000000';
+  const currentPage = config.pages.find(p => p.id === currentPageId);
+  const rawBg = currentPage?.bg_color !== undefined ? currentPage.bg_color : config.bg_color;
+  const bgColor = rawBg !== undefined ? parseHexColor(rawBg, config.colors) : '#ffffff';
 
   useEffect(() => {
     let cancelled = false;
     const timer = setTimeout(() => {
       setRendering(true);
-      const scene = serializePageForPreview(config, currentPageId);
+      const scene = serializePageForPreview(config, currentPageId, displaySize);
+      setSkippedTypes(scene.skippedTypes || []);
       renderLvglScene(displaySize.width, displaySize.height, scene)
         .then((rgba) => {
           if (cancelled) return;
@@ -145,10 +149,26 @@ export const RealLvglPreview: React.FC = () => {
             </div>
           )}
 
-          <p style={{ marginTop: '16px', fontSize: '12px', color: '#888', maxWidth: '480px', textAlign: 'center' }}>
-            Ten widok renderuje stronę przez prawdziwą bibliotekę LVGL (WebAssembly) — nie da się w
-            nim jeszcze przeciągać widgetów. Edycja działa normalnie w widoku "Edycja". Nie wszystkie
-            typy widgetów i właściwości są jeszcze obsługiwane (patrz wasm/README.md).
+          {skippedTypes.length > 0 && (
+            <div style={{
+              marginTop: '12px',
+              maxWidth: '480px',
+              color: '#f2b035',
+              fontSize: '12px',
+              textAlign: 'center',
+              backgroundColor: '#2d2312',
+              border: '1px solid #6b4e1f',
+              borderRadius: '4px',
+              padding: '7px 12px'
+            }}>
+              Pominięte w silniku WASM (widoczne w trybie Edycja): {skippedTypes.join(', ')}
+            </div>
+          )}
+
+          <p style={{ marginTop: '14px', fontSize: '12px', color: '#888', maxWidth: '480px', textAlign: 'center' }}>
+            Ten widok renderuje stronę przez prawdziwą bibliotekę LVGL (WebAssembly) z obsługą
+            wymiarów %, <code>top_layer</code>, <code>theme</code> oraz układów FLEX/GRID. Edycja
+            działa w widoku „Edycja”.
           </p>
         </div>
       </div>

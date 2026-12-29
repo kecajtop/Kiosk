@@ -4,7 +4,8 @@ import { useEditorStore } from '../store/editorStore';
 import { Widget, WidgetType } from '../types/widgets';
 import { WidgetConfig } from '../types/widgets';
 import { CanvasWidget } from './CanvasWidget';
-import { parseHexColor } from '../utils/colorUtils';
+import { parseOpacity, colorWithAlpha } from '../utils/colorUtils';
+import { parseLayoutInfo } from '../utils/lvglLayout';
 
 export const Canvas: React.FC = () => {
   const { displaySize, previewScale, addWidget, getCurrentPage, selectedWidgetId, selectedWidgetPath, selectWidget, config, previewMode, snapToGrid, snapSize, editMode, addTopLayerWidget, currentPageId, setCurrentPage } = useEditorStore();
@@ -84,8 +85,20 @@ export const Canvas: React.FC = () => {
     }
   };
 
-  // Get LVGL background color from config
-  const bgColor = config.bg_color ? parseHexColor(config.bg_color) : '#000000';
+  // Get LVGL background color from current page or global config (default #ffffff matches LVGL default theme)
+  const rawScreenBg = currentPage?.bg_color !== undefined ? currentPage.bg_color : config.bg_color;
+  const screenBgAlpha = currentPage?.bg_opa !== undefined ? parseOpacity(currentPage.bg_opa) : 1;
+  const bgColor = rawScreenBg !== undefined
+    ? colorWithAlpha(rawScreenBg, screenBgAlpha, config.colors)
+    : '#ffffff';
+
+  const pageLayout = parseLayoutInfo(currentPage);
+  const pagePadTop = currentPage?.pad_top ?? currentPage?.pad_all ?? 0;
+  const pagePadRight = currentPage?.pad_right ?? currentPage?.pad_all ?? 0;
+  const pagePadBottom = currentPage?.pad_bottom ?? currentPage?.pad_all ?? 0;
+  const pagePadLeft = currentPage?.pad_left ?? currentPage?.pad_all ?? 0;
+  const pageInnerW = Math.max(0, displaySize.width - pagePadLeft - pagePadRight);
+  const pageInnerH = Math.max(0, displaySize.height - pagePadTop - pagePadBottom);
   const navButtonStyle: React.CSSProperties = {
     position: 'absolute',
     top: '50%',
@@ -215,16 +228,48 @@ export const Canvas: React.FC = () => {
         )}
         
         {/* Render page widgets when in pages mode */}
-        {editMode === 'pages' && currentPage?.widgets.map((widget, index) => (
-          <CanvasWidget
-            key={widget.id}
-            widget={widget}
-            widgetPath={`${index}`}
-            isSelected={!previewMode && selectedWidgetPath === `${index}`}
-          />
-        ))}
+        {editMode === 'pages' && currentPage && (
+          <div
+            onClick={handleCanvasClick}
+            style={{
+              position: 'absolute',
+              inset: 0,
+              paddingTop: `${pagePadTop}px`,
+              paddingRight: `${pagePadRight}px`,
+              paddingBottom: `${pagePadBottom}px`,
+              paddingLeft: `${pagePadLeft}px`,
+              boxSizing: 'border-box',
+              display: pageLayout.mode === 'grid' ? 'grid' : (pageLayout.mode === 'flex' ? 'flex' : 'block'),
+              flexDirection: pageLayout.flexDirection,
+              flexWrap: pageLayout.flexWrap,
+              justifyContent: pageLayout.justifyContent,
+              alignItems: pageLayout.alignItems,
+              alignContent: pageLayout.alignContent,
+              gridTemplateColumns: pageLayout.gridTemplateColumns,
+              gridTemplateRows: pageLayout.gridTemplateRows,
+              rowGap: pageLayout.mode ? `${pageLayout.rowGap}px` : undefined,
+              columnGap: pageLayout.mode ? `${pageLayout.columnGap}px` : undefined,
+            }}
+          >
+            {currentPage.widgets.map((widget, index) => (
+              <CanvasWidget
+                key={widget.id}
+                widget={widget}
+                widgetPath={`${index}`}
+                inLayoutMode={pageLayout.mode}
+                parentBounds={{
+                  width: pageInnerW,
+                  height: pageInnerH,
+                  offsetX: pagePadLeft,
+                  offsetY: pagePadTop,
+                }}
+                isSelected={!previewMode && selectedWidgetPath === `${index}`}
+              />
+            ))}
+          </div>
+        )}
         
-        {/* Top layer widgets - always rendered but only editable in top_layer mode */}
+        {/* Top layer widgets - always rendered above page content, unaffected by page layout */}
         {topLayerWidgets.map((widget) => (
           <CanvasWidget
             key={widget.id}

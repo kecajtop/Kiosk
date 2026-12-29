@@ -15,7 +15,8 @@ export const EsphomeFileBrowser: React.FC = () => {
   const {
     config, loadConfig, rawEsphomeYaml, setRawEsphomeYaml,
     setLastImportIssues, openEsphomePath, setOpenEsphomePath,
-    openEsphomeOriginalContent, setOpenEsphomeOriginalContent, saveVersion
+    openEsphomeOriginalContent, setOpenEsphomeOriginalContent, saveVersion,
+    setDisplaySize
   } = useEditorStore();
 
   const [open, setOpen] = useState(false);
@@ -53,6 +54,9 @@ export const EsphomeFileBrowser: React.FC = () => {
       if (!res.ok) throw new Error(data.error || 'Could not read file');
       const result = parseFullESPHomeFile(data.content);
       loadConfig(result.lvglConfig);
+      if (result.detectedDisplaySize) {
+        setDisplaySize(result.detectedDisplaySize);
+      }
       setRawEsphomeYaml(result.isFullFile ? data.content : null);
       setLastImportIssues(result.issues);
       setOpenEsphomePath(file.path);

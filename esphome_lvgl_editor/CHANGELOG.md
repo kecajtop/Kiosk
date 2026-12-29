@@ -1,3 +1,16 @@
+## 1.8.0
+Gruntowna poprawa wierności podglądu/emulacji względem rzeczywistego urządzenia ESPHome — zarówno na płótnie edycji (CSS), jak i w „Prawdziwym LVGL” (WASM):
+
+- **Naprawa: `bg_opa: TRANSP` / `0%` / `0` na kontenerach `obj` ukrywało wszystkie dzieci!** Wcześniej `bg_opa` było stosowane jako CSS `opacity` na całym kontenerze zamiast na kanale alfa tła (`rgba`), przez co przezroczyste kontenery znikały razem ze swoją zawartością, a numeryczne `bg_opa: 0` i `bg_color: 0x000000` były gubione w parserze YAML.
+- **Koniec ze sztywnym przeliczaniem procentów na `320×240` + autodetekcja rozdzielczości ekranu:**
+  - Parser YAML (`yamlConverter.ts`) zachowuje teraz wymiary procentowe (`"100%"`, `"50%"`) bez zamieniania ich na `320`/`240`, dzięki czemu podgląd CSS i WASM przeliczają je względem rzeczywistego kontenera i rozdzielczości ekranu (naprawia też procentowe wymiary widgetu `meter` w WASM).
+  - Otwarcie/import pełnego pliku ESPHome automatycznie odczytuje rozdzielczość z sekcji `display:` (`dimensions`, `width`/`height`, `rotation: 90/270`, `swap_xy`, popularne modele ekranów).
+- **Pełniejsza obsługa prawdziwego schematu ESPHome LVGL:**
+  - Obsługa globalnego `lvgl: theme:` (domyślne style per typ widgetu), nazwanych kolorów (`white`, `black`, `red`, `#fff` i top-level sekcji `color:`), właściwości stron (`page.bg_color`, `bg_opa`, `pad_*`, `layout`), `radius: CIRCLE` (32767), cieni (`shadow_*`), obrysów (`outline_*`) oraz `text_opa` / `border_opa` / `opa`.
+  - Obsługa układu **`GRID`** (`layout: { type: GRID, grid_columns, grid_rows }` z `FR(n)`/`CONTENT`, `grid_cell_*`, `flex_grow`) na stronach, kontenerach `obj` i przyciskach — zarówno w CSS, jak i przeliczanego na piksele dla silnika WASM.
+  - Wierniejsze widgety: `label` (tło, obramowanie, wieloliniowy tekst `\n`), `button` (renderowanie wszystkich dzieci, w tym ikon + etykiet i ich własnych czcionek/kolorów), `arc` (własne `arc_color`/`arc_width`/`indicator`/`knob`/`adjustable` i brak narzuconej fałszywej liczby na środku), `bar`/`slider`/`switch` (kolory `indicator`/`knob`), `meter` (brak narzuconego białego kółka przy przezroczystym/ciemnym tle, renderowanie `tick_style`), `buttonmatrix` (style z `items`).
+- **Ulepszony „Prawdziwy LVGL” (WASM):** uwzględnia teraz `top_layer`, pomija ukryte widgety (`hidden: true`), respektuje `page.bg_color`, `theme:`, wbudowane czcionki (`montserrat_24` itd.), wymiary procentowe oraz układy `FLEX`/`GRID`, a jeśli na stronie są typy nieobsługiwane przez WASM, informuje o nich w czytelnym pasku.
+
 ## 1.7.1
 Gruntowna poprawa układu interfejsu edytora oraz renderowania podglądu widgetów na płótnie (Canvas), żeby grafika przestała się rozjeżdżać w oknie Home Assistant (Ingress) i na mniejszych ekranach.
 

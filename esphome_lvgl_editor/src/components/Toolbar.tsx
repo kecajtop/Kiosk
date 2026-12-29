@@ -108,6 +108,10 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   const applyYamlImport = (yamlCode: string) => {
     const result = parseFullESPHomeFile(yamlCode);
     loadConfig(result.lvglConfig);
+    if (result.detectedDisplaySize) {
+      setDisplaySize(result.detectedDisplaySize);
+      setDisplayPreset('Custom');
+    }
     setRawEsphomeYaml(result.isFullFile ? yamlCode : null);
     setLastImportIssues(result.issues);
     setOpenEsphomePath(null);

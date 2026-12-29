@@ -1,17 +1,19 @@
 import React, { useRef, useEffect, useLayoutEffect, useState } from 'react';
 import { Widget } from '../types/widgets';
 import { useEditorStore } from '../store/editorStore';
-import { parseHexColor, colorToRgb, parseOpacity } from '../utils/colorUtils';
+import { parseHexColor, parseOpacity, colorWithAlpha, parseRadiusCss } from '../utils/colorUtils';
 import { getFontRegistry } from '../utils/fontRegistry';
 import { measurePreviewText, resolvePreviewFont } from '../utils/textMetrics';
 import { normalizeStyleNames } from '../utils/yamlConverter';
+import { LayoutMode, parseLayoutInfo, computeGridCellCss, resolveDimPx } from '../utils/lvglLayout';
 
 interface CanvasWidgetProps {
   widget: Widget;
   isSelected: boolean;
   isTopLayer?: boolean;
   widgetPath?: string;
-  inFlexLayout?: boolean;
+  inLayoutMode?: LayoutMode;
+  defaultTextColor?: string;
   parentBounds?: {
     width: number;
     height: number;
@@ -20,7 +22,15 @@ interface CanvasWidgetProps {
   };
 }
 
-export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, isTopLayer = false, widgetPath, inFlexLayout = false, parentBounds }) => {
+export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
+  widget,
+  isSelected,
+  isTopLayer = false,
+  widgetPath,
+  inLayoutMode = null,
+  defaultTextColor,
+  parentBounds
+}) => {
   const { updateWidget, updateNestedWidget, selectWidget, selectWidgetByPath, selectedWidgetPath, displaySize, previewScale, previewMode, updateTopLayerWidget, snapToGrid, snapSize, config, editMode, currentPageId, setCurrentPage } = useEditorStore();
   const scaleFactor = previewScale / 100;
   const boundsWidth = parentBounds?.width ?? displaySize.width;
@@ -56,20 +66,6 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
   const widgetRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
 
-  const resolveDimPx = (dim: number | string | undefined, parentDim: number, fallback: number): number => {
-    if (typeof dim === 'number' && Number.isFinite(dim)) return dim;
-    if (typeof dim === 'string') {
-      const trimmed = dim.trim();
-      if (trimmed.endsWith('%')) {
-        const pct = parseFloat(trimmed.slice(0, -1));
-        if (Number.isFinite(pct)) return (pct / 100) * parentDim;
-      }
-      const num = parseFloat(trimmed);
-      if (Number.isFinite(num)) return num;
-    }
-    return fallback;
-  };
-
   const normalizeOptions = (opts: unknown): string[] => {
     if (Array.isArray(opts)) return opts.map(String);
     if (typeof opts === 'string') return opts.split('\n').filter((line) => line.length > 0);
@@ -78,7 +74,7 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
 
   useLayoutEffect(() => {
     const el = widgetRef.current;
-    if (!el || inFlexLayout || !widget.align || widget.type === 'line') return;
+    if (!el || inLayoutMode || !widget.align || widget.type === 'line') return;
     const w = el.offsetWidth;
     const h = el.offsetHeight;
     if (w > 0 && h > 0) {
@@ -88,7 +84,7 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
           : { width: w, height: h }
       );
     }
-  }, [widget, boundsWidth, boundsHeight, scaleFactor, inFlexLayout]);
+  }, [widget, boundsWidth, boundsHeight, scaleFactor, inLayoutMode]);
   
   // Only allow interaction if we're in the correct edit mode
   const isInteractive = isTopLayer ? editMode === 'top_layer' : editMode === 'pages';
@@ -99,38 +95,23 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
     return null;
   }
 
-  // Get applied styles from style_definitions
-  const getAppliedStyles = () => {
-    if (!widget.styles || !config.style_definitions) return {};
-
-    const styleNames = normalizeStyleNames(widget.styles);
-    let appliedStyles: any = {};
-    
-    styleNames.forEach(styleName => {
-      const styleDef = config.style_definitions?.find(s => s.id === styleName);
-      if (styleDef) {
-        Object.assign(appliedStyles, styleDef);
-      }
-    });
-    
-    return appliedStyles;
-  };
-
   const getMergedStylesForWidget = (targetWidget: Widget) => {
-    if (!targetWidget.styles || !config.style_definitions) return {} as any;
-
-    const styleNames = normalizeStyleNames(targetWidget.styles);
     const mergedStyles: any = {};
-
-    styleNames.forEach(styleName => {
-      const styleDef = config.style_definitions?.find(s => s.id === styleName);
-      if (styleDef) Object.assign(mergedStyles, styleDef);
-    });
-
+    const themeForType = config.theme?.[targetWidget.type];
+    if (themeForType && typeof themeForType === 'object') {
+      Object.assign(mergedStyles, themeForType);
+    }
+    if (targetWidget.styles && config.style_definitions) {
+      const styleNames = normalizeStyleNames(targetWidget.styles);
+      styleNames.forEach(styleName => {
+        const styleDef = config.style_definitions?.find(s => s.id === styleName);
+        if (styleDef) Object.assign(mergedStyles, styleDef);
+      });
+    }
     return mergedStyles;
   };
 
-  const appliedStyles = getAppliedStyles();
+  const appliedStyles = getMergedStylesForWidget(widget);
 
   // Font registry (rebuilt only when config.fonts changes)
   const fontRegistry = getFontRegistry(config.fonts);
@@ -324,10 +305,11 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
     }
   };
 
-  const renderMeterPreview = () => {
+  const renderMeterPreview = (dialBg: string, dialBorderColor: string, dialBorderWidth: number, dialTextColor: string) => {
     const meter = widget as any;
     const scales = Array.isArray(meter.scales) ? meter.scales : [];
-    const labelColor = parseHexColor(meter.text_color || '#222222');
+    const labelColor = dialTextColor;
+    let hasCenterNeedle = false;
 
     const polar = (angleDeg: number, radius: number) => {
       // LVGL convention: 0 deg = 3 o'clock, increasing clockwise (matches SVG +x right, +y down)
@@ -376,8 +358,8 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
       const majorLength = Number(ticks?.major?.length ?? Math.max(minorLength + 4, 9));
       const minorWidth = Number(ticks?.width ?? 1);
       const majorWidth = Number(ticks?.major?.width ?? Math.max(minorWidth, 2));
-      const minorColor = parseHexColor(ticks?.color || '#9da3aa');
-      const majorColor = parseHexColor(ticks?.major?.color || minorColor);
+      const minorColor = parseHexColor(ticks?.color || '#9da3aa', config.colors);
+      const majorColor = parseHexColor(ticks?.major?.color || minorColor, config.colors);
       const labelGap = Number(ticks?.major?.label_gap ?? 12);
       const parts: React.ReactNode[] = [];
 
@@ -401,7 +383,7 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
           );
 
           if (isMajor && ticks?.major?.label_gap !== undefined) {
-            const labelPoint = polar(angle, 44 - majorLength - labelGap);
+            const labelPoint = polar(angle, Math.max(6, 44 - majorLength - labelGap * 0.6));
             const labelValue = getValueAtTick(scale, index, tickCount);
             const labelText = Number.isInteger(labelValue) ? `${labelValue}` : labelValue.toFixed(1);
             parts.push(
@@ -410,7 +392,7 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
                 x={labelPoint.x}
                 y={labelPoint.y}
                 fill={labelColor}
-                fontSize="8"
+                fontSize="7.5"
                 fontWeight="500"
                 textAnchor="middle"
                 dominantBaseline="middle"
@@ -422,7 +404,59 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
         }
       }
 
+      const pushArcPath = (key: string, startAngle: number, endAngle: number, radius: number, color: string, width: number) => {
+        const span = Math.abs(endAngle - startAngle);
+        if (span >= 359.5) {
+          parts.push(
+            <circle key={key} cx={50} cy={50} r={radius} stroke={color} strokeWidth={width} fill="none" />
+          );
+        } else {
+          const a0 = Math.min(startAngle, endAngle);
+          const a1 = Math.max(startAngle, endAngle);
+          const start = polar(a0, radius);
+          const end = polar(a1, radius);
+          const delta = ((a1 - a0) % 360 + 360) % 360;
+          const largeArc = delta > 180 ? 1 : 0;
+          parts.push(
+            <path
+              key={key}
+              d={`M ${start.x} ${start.y} A ${radius} ${radius} 0 ${largeArc} 1 ${end.x} ${end.y}`}
+              stroke={color}
+              strokeWidth={width}
+              fill="none"
+              strokeLinecap="butt"
+            />
+          );
+        }
+      };
+
       (scale?.indicators || []).forEach((indicator: any, indicatorIndex: number) => {
+        if (indicator?.arc) {
+          const arc = indicator.arc;
+          const startAngle = getAngle(scale, Number(arc.start_value ?? scale?.range_from ?? 0));
+          const endAngle = getAngle(scale, Number(arc.end_value ?? arc.value ?? scale?.range_to ?? 100));
+          const radius = Math.max(18, 41 + Number(arc.r_mod ?? 0) * 0.5);
+          pushArcPath(
+            `arc-indicator-${scaleIndex}-${indicatorIndex}`,
+            startAngle,
+            endAngle,
+            radius,
+            parseHexColor(arc.color || '#2f95e9', config.colors),
+            Number(arc.width) || 4
+          );
+        }
+
+        if (indicator?.tick_style) {
+          const ts = indicator.tick_style;
+          const startAngle = getAngle(scale, Number(ts.start_value ?? scale?.range_from ?? 0));
+          const endAngle = getAngle(scale, Number(ts.end_value ?? scale?.range_to ?? 100));
+          const cStart = parseHexColor(ts.color_start || '#2f95e9', config.colors);
+          const cEnd = parseHexColor(ts.color_end || cStart, config.colors);
+          const midAngle = (startAngle + endAngle) / 2;
+          pushArcPath(`ts-a-${scaleIndex}-${indicatorIndex}`, startAngle, midAngle, 41, cStart, Number(ts.width) || 5);
+          pushArcPath(`ts-b-${scaleIndex}-${indicatorIndex}`, midAngle, endAngle, 41, cEnd, Number(ts.width) || 5);
+        }
+
         if (indicator?.line) {
           const line = indicator.line;
           const angle = getAngle(scale, Number(line.value ?? 0));
@@ -438,6 +472,7 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
             outerR = Math.max(8, dialR + Number(line.r_mod ?? -6) * 0.5);
             innerR = 0;
           }
+          if (innerR <= 4) hasCenterNeedle = true;
           const startPt = polar(angle, innerR);
           const endPt = polar(angle, outerR);
           parts.push(
@@ -447,54 +482,20 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
               y1={startPt.y}
               x2={endPt.x}
               y2={endPt.y}
-              stroke={parseHexColor(line.color || '#000000')}
+              stroke={parseHexColor(line.color || '#000000', config.colors)}
               strokeWidth={Number(line.width) || 2}
-              strokeLinecap="round"
+              strokeLinecap={line.rounded === false ? 'butt' : 'round'}
             />
           );
-        }
-
-        if (indicator?.arc) {
-          const arc = indicator.arc;
-          const startAngle = getAngle(scale, Number(arc.start_value ?? scale?.range_from ?? 0));
-          const endAngle = getAngle(scale, Number(arc.end_value ?? arc.value ?? scale?.range_to ?? 100));
-          const radius = Math.max(18, 39 + Number(arc.r_mod ?? 0) * 0.5);
-          const span = Math.abs(endAngle - startAngle);
-          if (span >= 359.5) {
-            parts.push(
-              <circle
-                key={`arc-indicator-${scaleIndex}-${indicatorIndex}`}
-                cx={50}
-                cy={50}
-                r={radius}
-                stroke={parseHexColor(arc.color || '#2f95e9')}
-                strokeWidth={Number(arc.width) || 4}
-                fill="none"
-              />
-            );
-          } else {
-            const a0 = Math.min(startAngle, endAngle);
-            const a1 = Math.max(startAngle, endAngle);
-            const start = polar(a0, radius);
-            const end = polar(a1, radius);
-            const delta = ((a1 - a0) % 360 + 360) % 360;
-            const largeArc = delta > 180 ? 1 : 0;
-            parts.push(
-              <path
-                key={`arc-indicator-${scaleIndex}-${indicatorIndex}`}
-                d={`M ${start.x} ${start.y} A ${radius} ${radius} 0 ${largeArc} 1 ${end.x} ${end.y}`}
-                stroke={parseHexColor(arc.color || '#2f95e9')}
-                strokeWidth={Number(arc.width) || 4}
-                fill="none"
-                strokeLinecap="round"
-              />
-            );
-          }
         }
       });
 
       return parts;
     };
+
+    const renderedScales = scales.map((scale: any, scaleIndex: number) => (
+      <g key={`scale-${scaleIndex}`}>{renderScale(scale, scaleIndex)}</g>
+    ));
 
     return (
       <div ref={contentRef} style={{
@@ -508,12 +509,21 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
         boxSizing: 'border-box'
       }}>
         <svg viewBox="0 0 100 100" style={{ width: '100%', height: '100%', overflow: 'visible' }}>
-          <circle cx="50" cy="50" r="47" fill="#ffffff" stroke="#d8d8d8" strokeWidth="1" />
-          <circle cx="50" cy="50" r="45" fill="none" stroke="#efefef" strokeWidth="0.8" />
-          {scales.map((scale: any, scaleIndex: number) => (
-            <g key={`scale-${scaleIndex}`}>{renderScale(scale, scaleIndex)}</g>
-          ))}
-          <circle cx="50" cy="50" r="3.5" fill="#2d2d2d" />
+          {dialBg !== 'transparent' && (
+            <circle
+              cx="50"
+              cy="50"
+              r="47"
+              fill={dialBg}
+              stroke={dialBorderWidth > 0 ? dialBorderColor : 'none'}
+              strokeWidth={dialBorderWidth > 0 ? Math.max(1, dialBorderWidth * 0.7) : 0}
+            />
+          )}
+          {dialBg === 'transparent' && dialBorderWidth > 0 && (
+            <circle cx="50" cy="50" r="47" fill="none" stroke={dialBorderColor} strokeWidth={Math.max(1, dialBorderWidth * 0.7)} />
+          )}
+          {renderedScales}
+          {hasCenterNeedle && <circle cx="50" cy="50" r="3" fill="#2d2d2d" />}
         </svg>
       </div>
     );
@@ -776,68 +786,90 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
   }, [isDragging, isResizing, resizeDirection, dragStart, widget.id, widget.x, widget.y, widget.width, widget.height, scaleFactor, parentBounds, updateWidget, updateNestedWidget, updateTopLayerWidget]);
 
   const renderWidget = () => {
-    // Merge widget properties with applied styles (widget's own properties take precedence over shared style)
+    // Merge widget properties with applied styles and lvgl theme defaults
     const effectiveBgColor = widget.bg_color ?? appliedStyles.bg_color;
     const effectiveTextColor = ('text_color' in widget ? widget.text_color : undefined) ?? appliedStyles.text_color;
     const effectiveBorderColor = widget.border_color ?? appliedStyles.border_color;
     const effectiveBorderWidth = widget.border_width ?? appliedStyles.border_width;
+    const effectiveBorderOpa = (widget as any).border_opa ?? appliedStyles.border_opa;
     const effectiveRadius = widget.radius ?? appliedStyles.radius;
     const effectiveTextFont = widget.text_font || appliedStyles.text_font;
     const effectiveBgGradColor = (widget as any).bg_grad_color ?? appliedStyles.bg_grad_color;
     const effectiveBgGradDir = (widget as any).bg_grad_dir ?? appliedStyles.bg_grad_dir;
-    const effectiveBgOpa = (widget as any).bg_opa ?? widget.opacity ?? appliedStyles.bg_opa;
+    const effectiveBgOpa = (widget as any).bg_opa ?? appliedStyles.bg_opa;
+    const effectiveTextOpa = (widget as any).text_opa ?? appliedStyles.text_opa;
+    const effectiveWholeOpa = (widget as any).opa ?? widget.opacity ?? appliedStyles.opa;
     const effectivePadAll = appliedStyles.pad_all ?? 0;
     const fontEntry = effectiveTextFont ? fontRegistry.get(effectiveTextFont) : undefined;
     const usesIconFont = Boolean(fontEntry?.hasIcons);
 
-    // Domyślne wartości motywu LVGL (lv_theme_default), stosowane TYLKO gdy widget/styl nie
-    // ustawia danej właściwości jawnie. To przybliżenie prawdziwego motywu (dokładne wartości
-    // zależą m.in. od zadeklarowanego rozmiaru wyświetlacza w ESPHome) - docelowo zastąpi to
-    // prawdziwy render LVGL (WASM), ale już teraz usuwa najbardziej mylące różnice: w
-    // prawdziwym LVGL zwykły kontener (`obj`) NIE jest niewidzialny (ma jasne, nieprzezroczyste
-    // tło), a domyślny tekst jest ciemny, nie biały - białe litery na niewidzialnym tle (jak
-    // dotychczas) są w praktyce niewidoczne, więc edytor wygląda zupełnie inaczej niż urządzenie.
     const BOX_LIKE_TYPES = new Set(['obj', 'msgbox']);
-    const LIGHT_TEXT_ON_DEFAULT_BG_TYPES = new Set(['button']); // mają domyślnie kolorowe (niebieskie) tło -> biały tekst ma sens
+    const LIGHT_TEXT_ON_DEFAULT_BG_TYPES = new Set(['button']);
     const ROUNDED_BY_DEFAULT_TYPES = new Set(['obj', 'msgbox', 'button', 'bar', 'dropdown', 'textarea', 'spinbox']);
 
-    // Parse colors
-    const bgColorStr = effectiveBgColor
-      ? (typeof effectiveBgColor === 'object' ? colorToRgb(effectiveBgColor) : parseHexColor(effectiveBgColor))
-      : (BOX_LIKE_TYPES.has(widget.type) ? '#ffffff' : 'transparent');
+    // CRITICAL LVGL SEMANTICS:
+    // `bg_opa` ONLY controls the background alpha (rgba), NEVER the opacity of child widgets!
+    // `opa` / `opacity` controls the whole widget CSS opacity.
+    const bgAlpha = effectiveBgOpa !== undefined
+      ? parseOpacity(effectiveBgOpa)
+      : (effectiveBgColor !== undefined || BOX_LIKE_TYPES.has(widget.type) ? 1 : 0);
+    const borderAlpha = effectiveBorderOpa !== undefined ? parseOpacity(effectiveBorderOpa) : 1;
+    const textAlpha = effectiveTextOpa !== undefined ? parseOpacity(effectiveTextOpa) : 1;
+    const wholeWidgetOpacity = effectiveWholeOpa !== undefined ? parseOpacity(effectiveWholeOpa) : 1;
 
-    const textColorStr = effectiveTextColor
-      ? (typeof effectiveTextColor === 'object' ? colorToRgb(effectiveTextColor) : parseHexColor(effectiveTextColor))
-      : (LIGHT_TEXT_ON_DEFAULT_BG_TYPES.has(widget.type) ? '#ffffff' : '#1a1a2e');
+    const rawBgBase = effectiveBgColor !== undefined
+      ? effectiveBgColor
+      : (BOX_LIKE_TYPES.has(widget.type) ? '#ffffff' : undefined);
+    const bgColorStr = rawBgBase !== undefined
+      ? colorWithAlpha(rawBgBase, bgAlpha, config.colors)
+      : 'transparent';
 
-    const borderColorStr = effectiveBorderColor
-      ? (typeof effectiveBorderColor === 'object' ? colorToRgb(effectiveBorderColor) : parseHexColor(effectiveBorderColor))
-      : '#555';
+    const rawTextBase = effectiveTextColor !== undefined
+      ? effectiveTextColor
+      : (defaultTextColor ?? (LIGHT_TEXT_ON_DEFAULT_BG_TYPES.has(widget.type) ? '#ffffff' : '#1a1a2e'));
+    const textColorStr = colorWithAlpha(rawTextBase, textAlpha, config.colors);
 
-    const radiusPx = effectiveRadius ?? (ROUNDED_BY_DEFAULT_TYPES.has(widget.type) ? 8 : 0);
+    const borderColorStr = colorWithAlpha(
+      effectiveBorderColor !== undefined ? effectiveBorderColor : '#555555',
+      borderAlpha,
+      config.colors
+    );
 
-    // Handle gradient
+    const radiusCss = parseRadiusCss(effectiveRadius, ROUNDED_BY_DEFAULT_TYPES.has(widget.type) ? 8 : 0);
+
+    // Handle gradient with bgAlpha applied properly
     let backgroundStyle = bgColorStr;
-    if (effectiveBgGradColor) {
-      const gradColorStr = typeof effectiveBgGradColor === 'object' 
-        ? colorToRgb(effectiveBgGradColor) 
-        : parseHexColor(effectiveBgGradColor);
-      
-      const direction = effectiveBgGradDir === 'HOR' ? 'to right' : 
-                       effectiveBgGradDir === 'VER' ? 'to bottom' : 'to bottom';
+    if (effectiveBgGradColor !== undefined && bgAlpha > 0) {
+      const gradColorStr = colorWithAlpha(effectiveBgGradColor, bgAlpha, config.colors);
+      const direction = effectiveBgGradDir === 'HOR' ? 'to right' : 'to bottom';
       backgroundStyle = `linear-gradient(${direction}, ${bgColorStr}, ${gradColorStr})`;
     }
+
+    // Optional LVGL shadow & outline
+    const shadowW = Number((widget as any).shadow_width ?? appliedStyles.shadow_width ?? 0);
+    const shadowOpa = parseOpacity((widget as any).shadow_opa ?? appliedStyles.shadow_opa ?? 0.35);
+    const shadowColor = colorWithAlpha((widget as any).shadow_color ?? appliedStyles.shadow_color ?? '#000000', shadowOpa, config.colors);
+    const shadowX = Number((widget as any).shadow_ofs_x ?? appliedStyles.shadow_ofs_x ?? 0);
+    const shadowY = Number((widget as any).shadow_ofs_y ?? appliedStyles.shadow_ofs_y ?? 0);
+    const boxShadowCss = shadowW > 0 ? `${shadowX}px ${shadowY}px ${shadowW}px ${shadowColor}` : undefined;
+
+    const outlineW = Number((widget as any).outline_width ?? appliedStyles.outline_width ?? 0);
+    const outlinePad = Number((widget as any).outline_pad ?? appliedStyles.outline_pad ?? 0);
+    const outlineColor = parseHexColor((widget as any).outline_color ?? appliedStyles.outline_color ?? '#61dafb', config.colors);
 
     const commonStyle: React.CSSProperties = {
       width: '100%',
       height: '100%',
       backgroundColor: bgColorStr,
       background: backgroundStyle,
-      borderRadius: `${radiusPx}px`,
+      borderRadius: radiusCss,
       border: effectiveBorderWidth
         ? `${effectiveBorderWidth}px solid ${borderColorStr}`
         : 'none',
-      opacity: effectiveBgOpa !== undefined ? parseOpacity(effectiveBgOpa) : 1,
+      boxShadow: boxShadowCss,
+      outline: outlineW > 0 ? `${outlineW}px solid ${outlineColor}` : undefined,
+      outlineOffset: outlineW > 0 ? `${outlinePad}px` : undefined,
+      opacity: wholeWidgetOpacity,
       display: 'flex',
       alignItems: 'center',
       justifyContent: 'center',
@@ -850,19 +882,18 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
     };
 
     switch (widget.type) {
-      case 'label':
+      case 'label': {
         const labelText = widget.text || '';
         const labelMetrics = measureTextBlock(labelText, effectiveTextFont, { x: 8, y: 2 });
         const { fontSize, fontFamily: labelFontFamily, fontSizePx, lineHeight, letterSpace } = labelMetrics;
         const fontWeight = usesIconFont ? '400' : (fontSizePx >= 20 ? '600' : '400');
-        
-        // Determine text justification based on align property
+
+        // Determine text justification based on align / text_align
         const align = widget.align?.toUpperCase() || '';
         let horizontalAlign = 'flex-start';
         let verticalAlign = 'flex-start';
         let textAlign: 'left' | 'center' | 'right' = 'left';
-        
-        // Horizontal alignment
+
         if (align.includes('RIGHT')) {
           horizontalAlign = 'flex-end';
           textAlign = 'right';
@@ -873,8 +904,7 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
           horizontalAlign = 'flex-start';
           textAlign = 'left';
         }
-        
-        // Vertical alignment
+
         if (align.includes('BOTTOM')) {
           verticalAlign = 'flex-end';
         } else if (align === 'CENTER' || (align.includes('MID') && !align.includes('TOP') && !align.includes('BOTTOM'))) {
@@ -882,23 +912,27 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
         } else if (align.includes('TOP')) {
           verticalAlign = 'flex-start';
         }
-        
-        // Override with explicit text_align if set
-        if (widget.text_align) {
-          textAlign = widget.text_align === 'right' ? 'right' : 
-                     widget.text_align === 'center' ? 'center' : 'left';
-          horizontalAlign = widget.text_align === 'right' ? 'flex-end' : 
-                           widget.text_align === 'center' ? 'center' : 'flex-start';
+
+        const effectiveTextAlign = (widget.text_align ?? appliedStyles.text_align)?.toLowerCase();
+        if (effectiveTextAlign) {
+          textAlign = effectiveTextAlign === 'right' ? 'right' :
+                     effectiveTextAlign === 'center' ? 'center' : 'left';
+          horizontalAlign = effectiveTextAlign === 'right' ? 'flex-end' :
+                           effectiveTextAlign === 'center' ? 'center' : 'flex-start';
         }
-        
-        // Explicit size means LVGL constrains the label; no size = SIZE_CONTENT (text drives size)
+
         const styleApplied = new Set<string>((widget as any)._styleApplied || []);
         const hasExplicitW = Boolean((widget as any)._explicitWidth || (typeof widget.width === 'string' && widget.width !== 'SIZE_CONTENT' && !styleApplied.has('width')));
         const hasExplicitH = Boolean((widget as any)._explicitHeight || (typeof widget.height === 'string' && widget.height !== 'SIZE_CONTENT' && !styleApplied.has('height')));
+        const hasLabelBg = effectiveBgColor !== undefined && bgAlpha > 0;
         return (
           <div ref={contentRef} style={{
-            backgroundColor: 'transparent',
-            border: 'none',
+            backgroundColor: hasLabelBg ? bgColorStr : 'transparent',
+            background: hasLabelBg ? backgroundStyle : 'transparent',
+            borderRadius: (hasLabelBg || effectiveBorderWidth) ? radiusCss : undefined,
+            border: effectiveBorderWidth ? `${effectiveBorderWidth}px solid ${borderColorStr}` : 'none',
+            boxShadow: boxShadowCss,
+            opacity: wholeWidgetOpacity,
             display: 'flex',
             justifyContent: horizontalAlign,
             alignItems: verticalAlign,
@@ -909,8 +943,8 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
             fontFamily: labelFontFamily,
             lineHeight: usesIconFont ? '1' : `${lineHeight}px`,
             letterSpacing: usesIconFont ? '0px' : `${letterSpace}px`,
-            textAlign: textAlign,
-            whiteSpace: hasExplicitW ? 'normal' : 'nowrap',
+            textAlign,
+            whiteSpace: hasExplicitW ? 'pre-wrap' : 'pre',
             wordBreak: hasExplicitW ? 'break-word' : 'normal',
             overflow: hasExplicitW ? 'hidden' : 'visible',
             width: hasExplicitW ? '100%' : 'max-content',
@@ -923,10 +957,27 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
             {labelText}
           </div>
         );
-      
-      case 'button':
-        const buttonText: string = widget.widgets?.[0] && 'text' in widget.widgets[0] ? (widget.widgets[0].text || 'BUTTON') : 'BUTTON';
-        const buttonMetrics = measureTextBlock(buttonText, effectiveTextFont, { x: 28, y: 12 }, false);
+      }
+
+      case 'button': {
+        const btnPadLeft = getSidePadding('left');
+        const btnPadRight = getSidePadding('right');
+        const btnPadTop = getSidePadding('top');
+        const btnPadBottom = getSidePadding('bottom');
+        const btnBorder = Number(effectiveBorderWidth || 0);
+        const btnAutoSize = getAutoWidgetSize();
+        const btnEst = estimateWidgetSize(widget);
+        const btnW = resolveDimPx(btnAutoSize.width, boundsWidth, btnEst.width);
+        const btnH = resolveDimPx(btnAutoSize.height, boundsHeight, btnEst.height);
+        const btnInnerW = Math.max(0, btnW - btnPadLeft - btnPadRight - btnBorder * 2);
+        const btnInnerH = Math.max(0, btnH - btnPadTop - btnPadBottom - btnBorder * 2);
+        const btnLayout = parseLayoutInfo(widget, appliedStyles);
+        const btnChildren = widget.widgets || [];
+        const hasCustomChildren = btnChildren.length > 0;
+        const btnDefaultBg = bgAlpha > 0
+          ? (effectiveBgColor !== undefined ? backgroundStyle : colorWithAlpha('#2f95e9', bgAlpha, config.colors))
+          : 'transparent';
+
         return (
           <div
             ref={contentRef}
@@ -937,29 +988,67 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
             }}
             style={{
               ...commonStyle,
+              position: 'relative',
               cursor: 'pointer',
-              background: effectiveBgColor ? backgroundStyle : '#2f95e9',
+              background: btnDefaultBg,
+              backgroundColor: btnDefaultBg,
               border: effectiveBorderWidth
                 ? `${effectiveBorderWidth}px solid ${borderColorStr}`
-                : '1px solid rgba(0,0,0,0.08)',
-              fontWeight: '500',
-              letterSpacing: `${Math.min(buttonMetrics.letterSpace, 0.3)}px`,
-              fontSize: buttonMetrics.fontSize,
-              fontFamily: buttonMetrics.fontFamily,
-              boxShadow: '0 1px 2px rgba(0,0,0,0.16)',
-              ...getPaddingStyle(),
+                : (bgAlpha > 0 ? '1px solid rgba(0,0,0,0.08)' : 'none'),
+              boxShadow: boxShadowCss ?? (bgAlpha > 0 ? '0 1px 2px rgba(0,0,0,0.16)' : undefined),
+              display: btnLayout.mode === 'grid' ? 'grid' : 'flex',
+              flexDirection: btnLayout.flexDirection,
+              flexWrap: btnLayout.flexWrap,
+              justifyContent: btnLayout.mode ? btnLayout.justifyContent : 'center',
+              alignItems: btnLayout.mode ? btnLayout.alignItems : 'center',
+              alignContent: btnLayout.alignContent,
+              gridTemplateColumns: btnLayout.gridTemplateColumns,
+              gridTemplateRows: btnLayout.gridTemplateRows,
+              rowGap: btnLayout.mode ? `${btnLayout.rowGap}px` : undefined,
+              columnGap: btnLayout.mode ? `${btnLayout.columnGap}px` : undefined,
               userSelect: 'none'
             }}
           >
-            {buttonText}
+            {hasCustomChildren ? (
+              btnChildren.map((childWidget, idx) => {
+                const childPath = widgetPath && !isTopLayer ? `${widgetPath}.${idx}` : undefined;
+                // In LVGL, a single label inside a button with no explicit pos/align is centered
+                const needsCenter = !btnLayout.mode && btnChildren.length === 1 && !childWidget.align && childWidget.x === undefined && childWidget.y === undefined;
+                const effectiveChild = needsCenter ? { ...childWidget, align: 'CENTER' } : childWidget;
+                return (
+                  <CanvasWidget
+                    key={childWidget.id || idx}
+                    widget={effectiveChild}
+                    widgetPath={childPath}
+                    isTopLayer={isTopLayer}
+                    inLayoutMode={btnLayout.mode}
+                    defaultTextColor={textColorStr}
+                    isSelected={!previewMode && Boolean(childPath) && selectedWidgetPath === childPath}
+                    parentBounds={{
+                      width: btnInnerW,
+                      height: btnInnerH,
+                      offsetX: btnPadLeft,
+                      offsetY: btnPadTop,
+                    }}
+                  />
+                );
+              })
+            ) : null}
           </div>
         );
-      
+      }
+
       case 'slider': {
         const sMin = widget.min_value ?? 0;
         const sMax = widget.max_value ?? 100;
         const sVal = widget.value ?? sMin;
         const sliderValue = sMax > sMin ? Math.max(0, Math.min(100, ((sVal - sMin) / (sMax - sMin)) * 100)) : 0;
+        const ind = (widget as any).indicator || {};
+        const kn = (widget as any).knob || {};
+        const trackBg = effectiveBgColor !== undefined ? backgroundStyle : '#cfe8f7';
+        const indColor = ind.bg_color !== undefined ? parseHexColor(ind.bg_color, config.colors) : '#2f95e9';
+        const knobOpa = kn.bg_opa !== undefined ? parseOpacity(kn.bg_opa) : 1;
+        const knobColor = kn.bg_color !== undefined ? parseHexColor(kn.bg_color, config.colors) : indColor;
         return (
           <div
             onClick={(e) => {
@@ -974,13 +1063,13 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
               position: 'relative',
               padding: 0,
               overflow: 'visible',
-              background: '#cfe8f7',
-              border: 'none',
-              borderRadius: '999px',
+              background: trackBg,
+              border: effectiveBorderWidth ? `${effectiveBorderWidth}px solid ${borderColorStr}` : 'none',
+              borderRadius: effectiveRadius !== undefined ? radiusCss : '999px',
               cursor: 'pointer'
             }}
           >
-            <div style={{ position: 'absolute', inset: 2, borderRadius: '999px', overflow: 'hidden' }}>
+            <div style={{ position: 'absolute', inset: 2, borderRadius: 'inherit', overflow: 'hidden' }}>
               <div
                 style={{
                   position: 'absolute',
@@ -988,30 +1077,38 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
                   top: 0,
                   bottom: 0,
                   width: `${sliderValue}%`,
-                  background: '#2f95e9',
+                  background: indColor,
                   borderRadius: 'inherit'
                 }}
               />
             </div>
-            <div
-              style={{
-                position: 'absolute',
-                left: `${sliderValue}%`,
-                top: '50%',
-                transform: 'translate(-50%, -50%)',
-                width: '16px',
-                height: '16px',
-                background: '#2f95e9',
-                borderRadius: '50%',
-                border: '2px solid #ffffff',
-                boxShadow: '0 1px 3px rgba(0,0,0,0.35)'
-              }}
-            />
+            {knobOpa > 0 && (
+              <div
+                style={{
+                  position: 'absolute',
+                  left: `${sliderValue}%`,
+                  top: '50%',
+                  transform: 'translate(-50%, -50%)',
+                  width: '16px',
+                  height: '16px',
+                  background: knobColor,
+                  opacity: knobOpa,
+                  borderRadius: '50%',
+                  border: '2px solid #ffffff',
+                  boxShadow: '0 1px 3px rgba(0,0,0,0.35)'
+                }}
+              />
+            )}
           </div>
         );
       }
-      
-      case 'switch':
+
+      case 'switch': {
+        const ind = (widget as any).indicator || {};
+        const kn = (widget as any).knob || {};
+        const activeColor = ind.bg_color !== undefined ? parseHexColor(ind.bg_color, config.colors) : '#2f95e9';
+        const offColor = effectiveBgColor !== undefined ? bgColorStr : '#d5dbe1';
+        const knobColor = kn.bg_color !== undefined ? parseHexColor(kn.bg_color, config.colors) : '#ffffff';
         return (
           <div
             onClick={(e) => {
@@ -1021,7 +1118,7 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
             style={{
               ...commonStyle,
               position: 'relative',
-              background: widget.checked ? '#2f95e9' : '#d5dbe1',
+              background: widget.checked ? activeColor : offColor,
               transition: 'background-color 0.2s ease',
               borderRadius: '999px',
               cursor: 'pointer',
@@ -1034,7 +1131,7 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
                 height: '78%',
                 aspectRatio: '1 / 1',
                 top: '11%',
-                background: '#ffffff',
+                background: knobColor,
                 borderRadius: '50%',
                 left: widget.checked ? 'auto' : '4px',
                 right: widget.checked ? '4px' : 'auto',
@@ -1043,6 +1140,7 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
             />
           </div>
         );
+      }
       
       case 'checkbox':
         const checkboxText = widget.text || '';
@@ -1090,16 +1188,22 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
         const bMax = widget.max_value ?? 100;
         const bVal = widget.value ?? bMin;
         const barValue = bMax > bMin ? Math.max(0, Math.min(100, ((bVal - bMin) / (bMax - bMin)) * 100)) : 0;
+        const ind = (widget as any).indicator || {};
+        const trackBg = effectiveBgColor !== undefined ? backgroundStyle : '#cfe8f7';
+        const indColor = ind.bg_color !== undefined ? parseHexColor(ind.bg_color, config.colors) : '#2f95e9';
+        const indGrad = ind.bg_grad_color !== undefined
+          ? `linear-gradient(${ind.bg_grad_dir === 'VER' ? 'to bottom' : 'to right'}, ${indColor}, ${parseHexColor(ind.bg_grad_color, config.colors)})`
+          : indColor;
         return (
           <div style={{
             ...commonStyle,
             position: 'relative',
             padding: 0,
-            background: '#cfe8f7',
-            border: 'none',
-            borderRadius: '999px'
+            background: trackBg,
+            border: effectiveBorderWidth ? `${effectiveBorderWidth}px solid ${borderColorStr}` : 'none',
+            borderRadius: effectiveRadius !== undefined ? radiusCss : '999px'
           }}>
-            <div style={{ position: 'absolute', inset: 2, borderRadius: '999px', overflow: 'hidden' }}>
+            <div style={{ position: 'absolute', inset: 2, borderRadius: 'inherit', overflow: 'hidden' }}>
               <div
                 style={{
                   position: 'absolute',
@@ -1107,7 +1211,7 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
                   top: 0,
                   bottom: 0,
                   width: `${barValue}%`,
-                  background: '#2f95e9',
+                  background: indGrad,
                   borderRadius: 'inherit'
                 }}
               />
@@ -1116,9 +1220,9 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
         );
       }
 
-      case 'led':
+      case 'led': {
         const ledColorValue = (widget as any).color || widget.bg_color || { r: 80, g: 255, b: 120 };
-        const ledColor = typeof ledColorValue === 'object' ? colorToRgb(ledColorValue) : parseHexColor(ledColorValue);
+        const ledColor = parseHexColor(ledColorValue, config.colors);
         const ledBrightness = Math.max(0.18, Math.min(1, (((widget as any).brightness ?? 255) / 255)));
         return (
           <div style={{
@@ -1127,11 +1231,12 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
             border: '1px solid rgba(0,0,0,0.08)',
             background: `radial-gradient(circle at 35% 35%, rgba(255,255,255,0.95), ${ledColor} 38%, rgba(0,0,0,0.22) 100%)`,
             boxShadow: `0 0 10px ${ledColor}`,
-            opacity: ledBrightness,
+            opacity: ledBrightness * wholeWidgetOpacity,
             padding: 0
           }} />
         );
-      
+      }
+
       case 'arc': {
         const aMin = widget.min_value ?? 0;
         const aMax = widget.max_value ?? 100;
@@ -1142,48 +1247,76 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
         const endDeg = (widget.end_angle ?? 45) + rot;
         const sweep = ((endDeg - startDeg) % 360 + 360) % 360 || 360;
         const valDeg = startDeg + sweep * ratio;
-        const r = 40;
+        const ind = (widget as any).indicator || {};
+        const kn = (widget as any).knob || {};
+        const arcSizePx = Math.max(40, Math.min(
+          resolveDimPx(getAutoWidgetSize().width, boundsWidth, 100),
+          resolveDimPx(getAutoWidgetSize().height, boundsHeight, 100)
+        ));
+        const rawTrackW = Number(widget.arc_width ?? appliedStyles.arc_width ?? 10);
+        const rawIndW = Number(ind.arc_width ?? rawTrackW);
+        const svgTrackW = Math.max(2, Math.min(28, (rawTrackW / arcSizePx) * 100));
+        const svgIndW = Math.max(2, Math.min(28, (rawIndW / arcSizePx) * 100));
+        const r = Math.max(12, 48 - Math.max(svgTrackW, svgIndW) / 2);
+        const trackAlpha = widget.arc_opa !== undefined ? parseOpacity(widget.arc_opa) : 1;
+        const trackColor = colorWithAlpha(widget.arc_color ?? appliedStyles.arc_color ?? '#d9dee3', trackAlpha, config.colors);
+        const indAlpha = ind.arc_opa !== undefined ? parseOpacity(ind.arc_opa) : 1;
+        const indColor = colorWithAlpha(ind.arc_color ?? ind.bg_color ?? '#2f95e9', indAlpha, config.colors);
+        const trackCap = widget.arc_rounded === false ? 'butt' : 'round';
+        const indCap = ind.arc_rounded === false ? 'butt' : trackCap;
+        const knobOpa = kn.bg_opa !== undefined ? parseOpacity(kn.bg_opa) : (widget.adjustable === false ? 0 : 1);
+        const knobColor = parseHexColor(kn.bg_color ?? ind.arc_color ?? '#2f95e9', config.colors);
+
         const pt = (deg: number) => {
           const rad = (deg * Math.PI) / 180;
           return { x: 50 + r * Math.cos(rad), y: 50 + r * Math.sin(rad) };
         };
         const arcPath = (a0: number, span: number) => {
           if (span <= 0.1) return '';
-          if (span >= 359.5) return `M 10 50 A ${r} ${r} 0 1 1 90 50 A ${r} ${r} 0 1 1 10 50`;
+          if (span >= 359.5) return `M ${50 - r} 50 A ${r} ${r} 0 1 1 ${50 + r} 50 A ${r} ${r} 0 1 1 ${50 - r} 50`;
           const p0 = pt(a0);
           const p1 = pt(a0 + span);
           return `M ${p0.x} ${p0.y} A ${r} ${r} 0 ${span > 180 ? 1 : 0} 1 ${p1.x} ${p1.y}`;
         };
         const knob = pt(valDeg);
+        const arcChildren = (widget as any).widgets as Widget[] | undefined;
         return (
           <div style={{
             ...commonStyle,
-            background: effectiveBgColor ? backgroundStyle : 'transparent',
-            border: 'none',
+            background: effectiveBgColor !== undefined ? backgroundStyle : 'transparent',
+            border: effectiveBorderWidth ? `${effectiveBorderWidth}px solid ${borderColorStr}` : 'none',
             padding: 0,
             position: 'relative',
             overflow: 'visible'
           }}>
             <svg viewBox="0 0 100 100" style={{ width: '100%', height: '100%', overflow: 'visible' }}>
-              <path d={arcPath(startDeg, sweep)} fill="none" stroke="#d9dee3" strokeWidth="8" strokeLinecap="round" />
-              {ratio > 0 && (
-                <path d={arcPath(startDeg, sweep * ratio)} fill="none" stroke="#2f95e9" strokeWidth="8" strokeLinecap="round" />
+              {trackAlpha > 0 && (
+                <path d={arcPath(startDeg, sweep)} fill="none" stroke={trackColor} strokeWidth={svgTrackW} strokeLinecap={trackCap} />
               )}
-              <circle cx={knob.x} cy={knob.y} r="6" fill="#2f95e9" stroke="#ffffff" strokeWidth="1.5" />
+              {ratio > 0 && indAlpha > 0 && (
+                <path d={arcPath(startDeg, sweep * ratio)} fill="none" stroke={indColor} strokeWidth={svgIndW} strokeLinecap={indCap} />
+              )}
+              {knobOpa > 0 && (
+                <circle cx={knob.x} cy={knob.y} r={Math.max(4, svgIndW * 0.65)} fill={knobColor} fillOpacity={knobOpa} stroke="#ffffff" strokeWidth="1.5" />
+              )}
             </svg>
-            <span style={{
-              position: 'absolute',
-              fontSize: '14px',
-              fontWeight: 600,
-              color: effectiveTextColor ? textColorStr : '#888',
-              pointerEvents: 'none'
-            }}>
-              {aVal}
-            </span>
+            {arcChildren && arcChildren.map((childWidget, idx) => {
+              const childPath = widgetPath && !isTopLayer ? `${widgetPath}.${idx}` : undefined;
+              return (
+                <CanvasWidget
+                  key={childWidget.id || idx}
+                  widget={childWidget}
+                  widgetPath={childPath}
+                  isTopLayer={isTopLayer}
+                  isSelected={!previewMode && Boolean(childPath) && selectedWidgetPath === childPath}
+                  parentBounds={{ width: arcSizePx, height: arcSizePx, offsetX: 0, offsetY: 0 }}
+                />
+              );
+            })}
           </div>
         );
       }
-      
+
       case 'spinner':
         return (
           <div style={{
@@ -1203,13 +1336,19 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
           </div>
         );
 
-      case 'meter':
-        return renderMeterPreview();
-      
-      case 'line':
+      case 'meter': {
+        const meterBg = effectiveBgOpa !== undefined
+          ? colorWithAlpha(effectiveBgColor ?? '#ffffff', parseOpacity(effectiveBgOpa), config.colors)
+          : (effectiveBgColor !== undefined ? bgColorStr : '#ffffff');
+        const meterBorderW = effectiveBorderWidth !== undefined ? Number(effectiveBorderWidth) : (meterBg === 'transparent' ? 0 : 1);
+        const meterBorderC = effectiveBorderColor !== undefined ? borderColorStr : '#d8d8d8';
+        return renderMeterPreview(meterBg, meterBorderC, meterBorderW, textColorStr);
+      }
+
+      case 'line': {
         const linePoints = widget.points || [[0, 0], [100, 0]];
-        const lineColor = widget.line_color 
-          ? (typeof widget.line_color === 'object' ? colorToRgb(widget.line_color) : parseHexColor(widget.line_color))
+        const lineColor = widget.line_color !== undefined
+          ? parseHexColor(widget.line_color, config.colors)
           : '#ffffff';
         const lineWidth = widget.line_width || 2;
         const lineDashWidth = (widget as any).line_dash_width;
@@ -1258,6 +1397,7 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
             />
           </svg>
         );
+      }
       
       case 'obj': {
         const objPadLeft = getSidePadding('left');
@@ -1270,37 +1410,20 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
         const objHeight = resolveDimPx(objAutoSize.height, boundsHeight, boundsHeight);
         const contentWidth = Math.max(0, objWidth - objPadLeft - objPadRight - objBorder * 2);
         const contentHeight = Math.max(0, objHeight - objPadTop - objPadBottom - objBorder * 2);
-        const rawLayout = (widget as any).layout;
-        const layoutType = typeof rawLayout === 'string'
-          ? rawLayout.toUpperCase()
-          : (rawLayout && typeof rawLayout === 'object' ? String(rawLayout.type || '').toUpperCase() : '');
-        const rawFlexFlow = String((widget as any).flex_flow || rawLayout?.flex_flow || '').toUpperCase();
-        const isFlexObj = layoutType === 'FLEX' || Boolean(rawFlexFlow);
-        const flexDir: React.CSSProperties['flexDirection'] =
-          rawFlexFlow.startsWith('COLUMN_REVERSE') ? 'column-reverse' :
-          rawFlexFlow.startsWith('COLUMN') ? 'column' :
-          rawFlexFlow.startsWith('ROW_REVERSE') ? 'row-reverse' : 'row';
-        const flexWrap: React.CSSProperties['flexWrap'] = rawFlexFlow.includes('WRAP') ? 'wrap' : 'nowrap';
-        const flexAlignRaw = String((widget as any).flex_align || rawLayout?.flex_align_main || '').toUpperCase();
-        const justifyMap: Record<string, string> = {
-          START: 'flex-start',
-          CENTER: 'center',
-          END: 'flex-end',
-          SPACE_BETWEEN: 'space-between',
-          SPACE_AROUND: 'space-around',
-          SPACE_EVENLY: 'space-evenly',
-        };
-        const rowGap = Number((widget as any).pad_row ?? appliedStyles.pad_row ?? 4);
-        const colGap = Number((widget as any).pad_column ?? appliedStyles.pad_column ?? 4);
+        const objLayout = parseLayoutInfo(widget, appliedStyles);
         return (
           <div ref={contentRef} style={{
             ...commonStyle,
-            flexDirection: isFlexObj ? flexDir : 'column',
-            flexWrap: isFlexObj ? flexWrap : 'nowrap',
-            alignItems: isFlexObj ? 'center' : 'flex-start',
-            justifyContent: isFlexObj ? (justifyMap[flexAlignRaw] || 'flex-start') : 'flex-start',
-            rowGap: isFlexObj ? `${rowGap}px` : undefined,
-            columnGap: isFlexObj ? `${colGap}px` : undefined,
+            display: objLayout.mode === 'grid' ? 'grid' : 'flex',
+            flexDirection: objLayout.mode === 'flex' ? objLayout.flexDirection : 'column',
+            flexWrap: objLayout.mode === 'flex' ? objLayout.flexWrap : 'nowrap',
+            alignItems: objLayout.mode === 'flex' ? objLayout.alignItems : 'flex-start',
+            justifyContent: objLayout.mode ? objLayout.justifyContent : 'flex-start',
+            alignContent: objLayout.alignContent,
+            gridTemplateColumns: objLayout.gridTemplateColumns,
+            gridTemplateRows: objLayout.gridTemplateRows,
+            rowGap: objLayout.mode ? `${objLayout.rowGap}px` : undefined,
+            columnGap: objLayout.mode ? `${objLayout.columnGap}px` : undefined,
             position: 'relative'
           }}>
             {widget.widgets && widget.widgets.length > 0 ? (
@@ -1312,7 +1435,7 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
                     widget={childWidget}
                     widgetPath={childPath}
                     isTopLayer={isTopLayer}
-                    inFlexLayout={isFlexObj}
+                    inLayoutMode={objLayout.mode}
                     isSelected={!previewMode && Boolean(childPath) && selectedWidgetPath === childPath}
                     parentBounds={{
                       width: contentWidth,
@@ -1324,9 +1447,11 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
                 );
               })
             ) : (
-              <div style={{ fontSize: '11px', color: '#666', margin: 'auto' }}>
-                Container (empty)
-              </div>
+              !previewMode && bgAlpha === 0 && !effectiveBorderWidth ? (
+                <div style={{ fontSize: '10px', color: 'rgba(136,136,136,0.55)', margin: 'auto', pointerEvents: 'none' }}>
+                  obj
+                </div>
+              ) : null
             )}
           </div>
         );
@@ -1531,19 +1656,42 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
         );
       }
       
-      case 'buttonmatrix':
+      case 'buttonmatrix': {
         const btnMatrix = widget as any;
         const rows = btnMatrix.rows || [];
-        const matrixFont = resolveFont(effectiveTextFont);
-        const matrixFontPx = Math.min(toPx(matrixFont.fontSize), 14) || 14;
+        const itemsCfg = btnMatrix.items || {};
+        const itemMerged: any = {};
+        if (itemsCfg.styles && config.style_definitions) {
+          normalizeStyleNames(itemsCfg.styles).forEach((sn) => {
+            const def = config.style_definitions?.find((s) => s.id === sn);
+            if (def) Object.assign(itemMerged, def);
+          });
+        }
+        Object.assign(itemMerged, itemsCfg);
+        const itemBgOpa = itemMerged.bg_opa !== undefined ? parseOpacity(itemMerged.bg_opa) : 1;
+        const itemBg = itemMerged.bg_color !== undefined
+          ? colorWithAlpha(itemMerged.bg_color, itemBgOpa, config.colors)
+          : 'rgba(255,255,255,0.08)';
+        const itemText = itemMerged.text_color !== undefined
+          ? parseHexColor(itemMerged.text_color, config.colors)
+          : textColorStr;
+        const itemRadius = parseRadiusCss(itemMerged.radius ?? effectiveRadius, 4);
+        const itemBorderW = itemMerged.border_width !== undefined ? Number(itemMerged.border_width) : 1;
+        const itemBorderC = itemMerged.border_color !== undefined
+          ? parseHexColor(itemMerged.border_color, config.colors)
+          : 'rgba(0,0,0,0.12)';
+        const matrixFont = resolveFont(itemMerged.text_font || effectiveTextFont);
+        const matrixFontPx = Math.min(toPx(matrixFont.fontSize), 16) || 14;
+        const bmRowGap = Number((widget as any).pad_row ?? appliedStyles.pad_row ?? 4);
+        const bmColGap = Number((widget as any).pad_column ?? appliedStyles.pad_column ?? 4);
         return (
           <div style={{
             ...commonStyle,
             flexDirection: 'column',
             padding: `${effectivePadAll}px`,
-            gap: '2px',
+            gap: `${bmRowGap}px`,
             alignItems: 'stretch',
-            backgroundColor: 'transparent',
+            backgroundColor: bgColorStr,
             background: backgroundStyle,
             overflow: 'hidden'
           }}>
@@ -1552,7 +1700,7 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
                 key={rowIdx}
                 style={{
                   display: 'flex',
-                  gap: '2px',
+                  gap: `${bmColGap}px`,
                   flex: 1,
                   width: '100%',
                   minWidth: 0
@@ -1572,16 +1720,15 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
-                      background: 'rgba(255,255,255,0.06)',
-                      backgroundColor: 'transparent',
-                      border: '1px solid rgba(0,0,0,0.08)',
-                      borderRadius: effectiveRadius ? `${effectiveRadius}px` : '4px',
+                      background: itemBg,
+                      border: itemBorderW > 0 ? `${itemBorderW}px solid ${itemBorderC}` : 'none',
+                      borderRadius: itemRadius,
                       padding: '3px 6px',
                       minWidth: 0,
                       fontSize: `${matrixFontPx}px`,
                       fontFamily: matrixFont.fontFamily,
                       fontWeight: '500',
-                      color: textColorStr,
+                      color: itemText,
                       cursor: 'pointer',
                       overflow: 'hidden',
                       textOverflow: 'ellipsis',
@@ -1598,6 +1745,7 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
             ))}
           </div>
         );
+      }
       
       default:
         return (
@@ -1712,21 +1860,32 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
     boxShadow: '0 0 3px rgba(0,0,0,0.5)'
   };
 
+  const gridCellStyle = inLayoutMode === 'grid' ? computeGridCellCss(widget) : undefined;
+  const flexGrowVal = inLayoutMode === 'flex' && typeof (widget as any).flex_grow === 'number'
+    ? (widget as any).flex_grow
+    : undefined;
+  const effectiveOuterW = inLayoutMode === 'grid' && (!autoSize.width || autoSize.width === '100%')
+    ? '100%'
+    : resolvedOuterW;
+  const effectiveOuterH = inLayoutMode === 'grid' && (!autoSize.height || autoSize.height === '100%')
+    ? '100%'
+    : resolvedOuterH;
+
   return (
     <div
       ref={widgetRef}
       onMouseDown={handleMouseDown}
       style={{
-        position: inFlexLayout ? 'relative' : 'absolute',
-        left: inFlexLayout ? undefined : left,
-        top: inFlexLayout ? undefined : top,
-        flexShrink: inFlexLayout ? 0 : undefined,
-        // Line widgets use full canvas size and points for positioning
-        // Labels/text widgets: no explicit size → let CSS set max-content so text isn't clipped
-        width: resolvedOuterW,
-        height: resolvedOuterH,
-        minWidth: (widget.type === 'line' || widget.type === 'label' || autoSize.width) ? undefined : '20px',
-        minHeight: (widget.type === 'line' || widget.type === 'label' || autoSize.height) ? undefined : '20px',
+        position: inLayoutMode ? 'relative' : 'absolute',
+        left: inLayoutMode ? undefined : left,
+        top: inLayoutMode ? undefined : top,
+        flexShrink: inLayoutMode === 'flex' && !flexGrowVal ? 0 : undefined,
+        flexGrow: flexGrowVal,
+        ...(gridCellStyle || {}),
+        width: effectiveOuterW,
+        height: effectiveOuterH,
+        minWidth: (widget.type === 'line' || widget.type === 'label' || autoSize.width || inLayoutMode === 'grid') ? undefined : '20px',
+        minHeight: (widget.type === 'line' || widget.type === 'label' || autoSize.height || inLayoutMode === 'grid') ? undefined : '20px',
         cursor: widget.type === 'line' ? 'default' : (isDragging ? 'grabbing' : 'grab'),
         outline: isSelected ? '2px solid #61dafb' : 'none',
         outlineOffset: '2px',
