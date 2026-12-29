@@ -1,9 +1,9 @@
 {
     "package": "kiosk-setup",
-    "version": "1:1.0.43",
-    "url": "https://raw.githubusercontent.com/kecajtop/Kiosk/main/releases/kiosk-setup_1.0.43_amd64.deb",
-    "sha256": "024d7511d584f539b1bb02decbf0b0fcf93fdb47623f5410e24de1666fbb7914",
-    "size": 23073696,
-    "date": "2026-11-29",
-    "notes": "Automatyczna aktualizacja kiosku takze przy uruchomieniu, nie tylko co noc o 3:30 (kiosk-update.timer dostal drugi wyzwalacz OnBootSec=3min)."
+    "version": "1:1.0.44",
+    "url": "https://raw.githubusercontent.com/kecajtop/Kiosk/main/releases/kiosk-setup_1.0.44_amd64.deb",
+    "sha256": "92c865e1236cff6823b56df38b5e33a40cb8c326d3b635b75edd6ec33e11ba8e",
+    "size": 23080204,
+    "date": "2026-12-29",
+    "notes": "Radio/muzyka: obsluga linkow YouTube (filmy, transmisje na zywo, linki do kanalu - przez yt-dlp, doinstalowywany sam). Nowa integracja Meshtastic (LoRa): wiadomosci ogolne i prywatne dymkiem na ekranie i/lub na glos, konfigurowalne osobno w panelu WWW."
 }

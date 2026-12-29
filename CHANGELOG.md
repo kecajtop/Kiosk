@@ -1,5 +1,27 @@
 # Zmiany
 
+## 1.0.44 (2026-12-29)
+- **Radio i muzyka: obsługa linków YouTube.** W „Odtwórz z adresu” i w ulubionych stacjach
+  można teraz podać zwykły link YouTube — do filmu, do transmisji na żywo (`.../live`) albo
+  sam link do kanału (`youtube.com/@nazwa`, `.../c/nazwa`, `.../channel/ID`) — z kanału kiosk
+  sam weźmie jego aktualną transmisję na żywo (dopisuje `/live`). Kiosk pobiera z takiego
+  linku bezpośredni strumień audio przez **yt-dlp** (doinstalowywany automatycznie przy
+  pierwszym użyciu, bez twardej zależności pakietu — rzadko potrzebny, spory download).
+  Link YouTube w ulubionych nie wygasa (linki ze strumieniem są podpisane i wygasają po
+  kilku godzinach — kiosk rozwiązuje je na nowo przy każdym odtworzeniu).
+  - Znane ograniczenie: transmisja na żywo to dla MPD plik manifestu HLS (`.m3u8`) —
+    zagra go tylko MPD zbudowany z obsługą HLS (wtyczka ffmpeg); jeśli nie, przy próbie
+    grania pojawi się błąd.
+- **Nowa integracja: Meshtastic (LoRa).** Panel WWW → Ustawienia → **Meshtastic**: kiosk
+  łączy się z węzłem Meshtastic po sieci (Wi-Fi/LAN, port API) albo po USB i pokazuje
+  przychodzące wiadomości tekstowe dymkiem na ekranie i/lub czyta je na głos — osobno
+  konfigurowalne dla wiadomości **ogólnych** (kanał/rozgłoszeniowych) i **prywatnych**
+  (do tego węzła): każda kategoria ma własny przełącznik włącz/wyłącz, „pokaż dymkiem”
+  i „czytaj na głos”. Biblioteka `meshtastic` (pip) doinstalowywana automatycznie przy
+  pierwszym włączeniu integracji. Na razie tylko odbiór — kiosk nie wysyła wiadomości.
+- Nowa zależność pakietu: `python3-pip` (potrzebny do doinstalowania yt-dlp/meshtastic
+  przy pierwszym użyciu tych dwu nowych funkcji — nie było to wcześniej gwarantowane).
+
 ## 1.0.43 (2026-11-29)
 - **Automatyczna aktualizacja kiosku także przy uruchomieniu**, nie tylko co noc o 3:30.
   `kiosk-update.timer` dostał drugi wyzwalacz (`OnBootSec=3min`) — kilka minut po każdym

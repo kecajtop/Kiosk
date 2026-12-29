@@ -559,6 +559,11 @@ Dźwięk → Radio internetowe: „Teraz gra”, kafelki ulubionych stacji (stuk
 ponowne zatrzymuje), wyszukiwarka stacji (radio-browser.info). W HA lista „Radio” (`radio/set` nazwa albo `OFF`). Budzik:
 harmonogram → „Radio (budzik)” — głośność narasta przez minutę.
 
+**Linki YouTube** też działają — w „Odtwórz z adresu” albo zapisane do ulubionych: film,
+transmisja na żywo (`.../live`) albo sam link do kanału (`youtube.com/@nazwa`,
+`.../c/nazwa`, `.../channel/ID`) — z kanału kiosk sam gra jego aktualną transmisję na żywo.
+Strumień audio ściąga **yt-dlp** (doinstalowywany sam, przy pierwszym użyciu).
+
 ### Interkom i asystent głosowy
 - **Interkom:** z telefonu „Nagraj” (wiadomość gra na kiosku), „Posłuchaj kiosku
   (10 s)” — nagranie z mikrofonu kiosku. Potrzebny mikrofon w kiosku.
@@ -639,6 +644,23 @@ ogłasza się w sieci jako odtwarzacz **DLNA/UPnP** („kecaj kiosk”, usługa
 kliknij **Skonfiguruj**. Działa `tts.speak`, muzyka, radio, głośność. Nazwa
 i wyjście audio: `/etc/kiosk-setup/dlna.env`. Alternatywa: integracja
 Music Player Daemon (port 6600, hasło = token panelu).
+
+## Meshtastic
+
+Ustawienia → **Meshtastic**: kiosk odbiera wiadomości z sieci Meshtastic (LoRa) i pokazuje
+je dymkiem na ekranie i/lub czyta na głos — osobno konfigurowalne dla wiadomości
+**ogólnych** (kanał, widzi je każdy w zasięgu) i **prywatnych** (do tego węzła): każda
+kategoria ma własny przełącznik włącz/wyłącz, „pokaż dymkiem” i „czytaj na głos”. Na razie
+tylko odbiór — kiosk nie wysyła wiadomości.
+
+Połączenie z węzłem, jedno z dwóch:
+- **Sieć (Wi-Fi/LAN)** — na węźle włącz w aplikacji Meshtastic „Wi-Fi” albo „Network” (API
+  sieciowe nasłuchuje na porcie 4403) i podaj tu jego adres IP.
+- **USB (serial)** — podłącz węzeł kablem; pole portu można zostawić puste (kiosk sam znajdzie
+  urządzenie), albo podać wprost np. `/dev/ttyUSB0` czy `/dev/ttyACM0`.
+
+Biblioteka `meshtastic` (Python, pip) doinstalowywana automatycznie przy pierwszym
+włączeniu integracji — potrzebny dostęp do internetu przy tej pierwszej próbie.
 
 ## MQTT
 

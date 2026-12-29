@@ -69,6 +69,11 @@ CLOCK_SIZES = ("s", "m", "l")
 URL_RE = re.compile(r"^https?://[^\s,'\"]+$")
 RTSP_RE = re.compile(r"^rtsps?://[^\s,'\"]+$")
 AUDIO_RE = re.compile(r"^(https?|rtsp|rtsps)://[^\s'\"]+$")
+YOUTUBE_RE = re.compile(r"^https?://(www\.|m\.|music\.)?(youtube\.com/(watch\?|live/|shorts/|@|c/|channel/|user/)|youtu\.be/)", re.I)
+# Link do KANAŁU (nie konkretnego filmu) - youtube.com/@nazwa, /c/nazwa, /channel/ID, /user/nazwa -
+# sam w sobie nie wskazuje żadnego strumienia do zagrania: trzeba dopisać "/live", żeby yt-dlp
+# wyciągnął AKTUALNĄ transmisję na żywo tego kanału (typowy przypadek: parafia streamująca Mszę).
+YOUTUBE_CHANNEL_RE = re.compile(r"^https?://(www\.|m\.)?youtube\.com/(@[^/?#]+|c/[^/?#]+|channel/[^/?#]+|user/[^/?#]+)/?$", re.I)
 DEV_RE = re.compile(r"^/dev/video[0-9]{1,2}$")
 HOST_RE = re.compile(r"^[A-Za-z0-9.\-:\[\]]{1,253}$")
 PREFIX_RE = re.compile(r"^[A-Za-z0-9_\-]+(/[A-Za-z0-9_\-]+)*$")
@@ -495,11 +500,75 @@ def audio_status():
     return {"available": True, "state": st, "volume": vol, "title": mask(title)}
 
 
+YTDLP_BIN = None   # znaleziony/doinstalowany raz, potem z pamięci (patrz ytdlp_bin())
+YT_CACHE = {}      # youtube_url -> (rozwiązany_url_strumienia, ważny_do_epoch) - linki z
+                   # YouTube są podpisane i wygasają (zwykle po kilku godzinach), więc
+                   # rozwiązujemy od nowa PRZY KAŻDYM ODTWARZANIU (patrz audio_play), a ten
+                   # cache tylko chroni przed powtórnym wywołaniem yt-dlp przy np. szybkim
+                   # kliknięciu play/pauza/play tej samej stacji.
+YT_CACHE_TTL = 3 * 3600
+
+
+def ytdlp_bin():
+    """yt-dlp nie jest twardą zależnością pakietu (duży, rzadko potrzebny, i nie ma pewnego
+    pakietu apt na każdej wersji Ubuntu) - przy PIERWSZYM użyciu linku YouTube sprawdzamy, czy
+    jest w systemie, a jeśli nie - próbujemy go doinstalować przez pip (działa też na
+    systemie tylko do odczytu, bo pip instaluje do /usr, nie potrzebuje apt)."""
+    global YTDLP_BIN
+    if YTDLP_BIN:
+        return YTDLP_BIN
+    b = shutil.which("yt-dlp")
+    if b:
+        YTDLP_BIN = b
+        return b
+    log("yt-dlp nie znaleziony w systemie - próbuję doinstalować (pip)...")
+    code, out = run_cmd(["pip3", "install", "--break-system-packages", "-q", "yt-dlp"], timeout=120)
+    if code != 0:
+        log("Instalacja yt-dlp nieudana: %s" % out)
+        return None
+    b = shutil.which("yt-dlp")
+    if not b:
+        log("yt-dlp zainstalowany przez pip, ale nie ma go w PATH")
+        return None
+    YTDLP_BIN = b
+    return b
+
+
+def resolve_youtube(url):
+    """Zamienia link YouTube (strona/film/stream na żywo) na bezpośredni adres strumienia
+    audio, który MPD potrafi odtworzyć (MPD/mpc nie umie otworzyć samej strony YouTube).
+    Dla transmisji na żywo yt-dlp zwraca adres manifestu HLS (.m3u8) - MPD odtworzy go tylko
+    jeśli jest zbudowany z obsługą HLS (wtyczka ffmpeg); jeśli nie, zgłosi błąd przy graniu,
+    nie tutaj."""
+    now = time.time()
+    hit = YT_CACHE.get(url)
+    if hit and hit[1] > now:
+        return hit[0]
+    b = ytdlp_bin()
+    if not b:
+        raise RuntimeError("yt-dlp nie jest zainstalowany i nie udało się go doinstalować "
+                            "(sudo pip3 install --break-system-packages yt-dlp)")
+    fetch_url = url.rstrip("/") + "/live" if YOUTUBE_CHANNEL_RE.match(url) else url
+    code, out = run_cmd([b, "-f", "bestaudio/best", "--no-playlist", "-g", fetch_url], timeout=25)
+    if code != 0 or not out.strip():
+        raise RuntimeError("nie udało się pobrać strumienia z YouTube: %s"
+                            % (out.strip().splitlines()[-1][:200] if out.strip() else "nieznany błąd"))
+    stream = out.strip().splitlines()[-1].strip()
+    if not AUDIO_RE.match(stream):
+        raise RuntimeError("yt-dlp zwrócił nieoczekiwaną odpowiedź")
+    YT_CACHE[url] = (stream, now + YT_CACHE_TTL)
+    return stream
+
+
 def audio_play(url):
     url = str(url or "").strip()
     if not AUDIO_RE.match(url):
         raise ValueError("url dźwięku musi zaczynać się od http(s):// lub rtsp://")
-    for args in (("clear",), ("add", url), ("play",)):
+    # Link YouTube: trzeba go najpierw "rozwiązać" do prawdziwego adresu strumienia (patrz
+    # resolve_youtube) - MPD gra ten rozwiązany adres, ale na liście ulubionych i w komunikatach
+    # zostaje oryginalny link YouTube (czytelny, nie wygasa).
+    play_url = resolve_youtube(url) if YOUTUBE_RE.match(url) else url
+    for args in (("clear",), ("add", play_url), ("play",)):
         code, out = mpc(*args)
         if code != 0:
             raise RuntimeError(out or "mpc: błąd")
@@ -5269,6 +5338,197 @@ def audio_toggle():
     raise ValueError("brak ulubionych stacji — dodaj je w Radio i muzyka")
 
 
+# ---------------------------------------------------------------- Meshtastic
+
+MESH_FILE = ETC + "/meshtastic.json"
+MESH_BROADCAST_NUM = 0xFFFFFFFF   # meshtastic.BROADCAST_NUM — nie importujemy biblioteki
+                                  # tylko po tę jedną stałą, zanim w ogóle wiadomo, czy jest zainstalowana
+MESH_DEFAULTS = {
+    "enabled": False,
+    "conn_type": "tcp",          # "tcp" (urządzenie w sieci Wi-Fi/LAN) albo "serial" (po USB)
+    "tcp_host": "",
+    "serial_port": "",
+    # Dwie niezależnie konfigurowalne kategorie — każda osobno włącz/wyłącz, pokaż dymkiem
+    # na ekranie i/lub przeczytaj na głos (dymek i głos to te same mechanizmy co /api/bubble,
+    # /api/say — nic nowego nie trzeba było budować do samego wyświetlania).
+    "general": {"enabled": True, "bubble": True, "say": False},
+    "private": {"enabled": True, "bubble": True, "say": True},
+}
+
+
+def read_mesh_conf():
+    d = read_json(MESH_FILE, {})
+    out = dict(MESH_DEFAULTS)
+    out.update({k: d[k] for k in ("enabled", "conn_type", "tcp_host", "serial_port") if k in d})
+    for cat in ("general", "private"):
+        c = dict(MESH_DEFAULTS[cat])
+        if isinstance(d.get(cat), dict):
+            c.update({k: d[cat][k] for k in c if k in d[cat]})
+        out[cat] = c
+    return out
+
+
+def write_mesh_conf(cfg):
+    write_json(MESH_FILE, cfg, 0o600)
+    return cfg
+
+
+def validate_mesh(body, cur):
+    cfg = dict(cur)
+    if "enabled" in body:
+        cfg["enabled"] = bool(body["enabled"])
+    if "conn_type" in body:
+        if body["conn_type"] not in ("tcp", "serial"):
+            raise ValueError("conn_type: tcp albo serial")
+        cfg["conn_type"] = body["conn_type"]
+    if "tcp_host" in body:
+        host = str(body["tcp_host"]).strip()
+        if host and not HOST_RE.match(host):
+            raise ValueError("tcp_host: nieprawidłowy adres")
+        cfg["tcp_host"] = host
+    if "serial_port" in body:
+        port = str(body["serial_port"]).strip()
+        if port and not re.match(r"^/dev/[A-Za-z0-9._\-]{1,40}$", port):
+            raise ValueError("serial_port: ścieżka w /dev/...")
+        cfg["serial_port"] = port
+    for cat in ("general", "private"):
+        if isinstance(body.get(cat), dict):
+            c = dict(cfg[cat])
+            for k in ("enabled", "bubble", "say"):
+                if k in body[cat]:
+                    c[k] = bool(body[cat][k])
+            cfg[cat] = c
+    if cfg["enabled"] and cfg["conn_type"] == "tcp" and not cfg["tcp_host"]:
+        raise ValueError("podaj adres IP/hosta urządzenia Meshtastic (połączenie sieciowe)")
+    return cfg
+
+
+def meshtastic_lib():
+    """Biblioteka `meshtastic` (z PyPubSub jako zależnością) nie jest twardą zależnością pakietu
+    — rzadko potrzebna, a spory download. Doinstalowywana przez pip przy pierwszym włączeniu
+    integracji, tak samo jak yt-dlp dla linków YouTube (patrz ytdlp_bin())."""
+    try:
+        import meshtastic, meshtastic.serial_interface, meshtastic.tcp_interface
+        from pubsub import pub
+        return meshtastic, pub
+    except ImportError:
+        pass
+    log("meshtastic: biblioteka nie znaleziona — próbuję doinstalować (pip)...")
+    code, out = run_cmd(["pip3", "install", "--break-system-packages", "-q", "meshtastic"], timeout=180)
+    if code != 0:
+        log("meshtastic: instalacja nieudana: %s" % out)
+        return None, None
+    try:
+        import meshtastic, meshtastic.serial_interface, meshtastic.tcp_interface
+        from pubsub import pub
+        return meshtastic, pub
+    except ImportError as e:
+        log("meshtastic: nadal brak po instalacji: %s" % e)
+        return None, None
+
+
+class MeshtasticBridge:
+    """Odbiera wiadomości tekstowe z sieci Meshtastic (prywatne — do tego węzła, i ogólne —
+    na kanale/rozgłoszeniowe) i pokazuje je dymkiem na ekranie kiosku i/lub czyta na głos,
+    każdą z dwu kategorii niezależnie (ustawienia w panelu WWW). Węzeł Meshtastic łączy się
+    po sieci (TCP, port 4403 — typowe dla urządzeń z Wi-Fi) albo po USB (serial) — jedno albo
+    drugie na raz, zgodnie z ustawieniami.
+    Sam NIE WYSYŁA wiadomości (tylko odbiór) — to można dodać później, jeśli zajdzie potrzeba."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.iface = None
+        self.connected = False
+        self.last_error = ""
+        self.wanted_key = None   # (enabled, conn_type, tcp_host/serial_port) z ostatniego start()
+        self._subscribed = False
+        threading.Thread(target=self._loop, daemon=True).start()
+
+    def info(self):
+        return {"connected": self.connected, "error": self.last_error}
+
+    def start(self):
+        """Wołane po zapisaniu ustawień z panelu WWW — tylko budzi pętlę połączenia (patrz
+        _loop); samo łączenie dzieje się w tle, żeby nie blokować odpowiedzi HTTP (USB/sieć
+        mogą się nie odzywać przez kilka-kilkanaście sekund)."""
+        self.wanted_key = None   # wymuś ponowną ocenę przy następnym obiegu pętli
+
+    def _disconnect_locked(self):
+        if self.iface is not None:
+            try:
+                self.iface.close()
+            except Exception as e:
+                log("meshtastic: zamykanie połączenia: %s" % e)
+        self.iface = None
+        self.connected = False
+
+    def _loop(self):
+        while True:
+            try:
+                cfg = read_mesh_conf()
+                key = (cfg["enabled"], cfg["conn_type"], cfg["tcp_host"], cfg["serial_port"])
+                if key != self.wanted_key:
+                    with self.lock:
+                        self._disconnect_locked()
+                        self.wanted_key = key
+                        self.last_error = ""
+                        if cfg["enabled"]:
+                            self._connect_locked(cfg)
+            except Exception as e:
+                log("meshtastic: pętla połączenia: %s" % e)
+            time.sleep(3 if self.connected else 15)
+
+    def _connect_locked(self, cfg):
+        meshtastic, pub = meshtastic_lib()
+        if meshtastic is None:
+            self.last_error = "brak biblioteki meshtastic (sudo pip3 install --break-system-packages meshtastic)"
+            log("meshtastic: " + self.last_error)
+            return
+        if not self._subscribed:
+            pub.subscribe(self._on_receive, "meshtastic.receive.text")
+            self._subscribed = True
+        try:
+            if cfg["conn_type"] == "tcp":
+                self.iface = meshtastic.tcp_interface.TCPInterface(hostname=cfg["tcp_host"])
+            else:
+                self.iface = meshtastic.serial_interface.SerialInterface(devPath=cfg["serial_port"] or None)
+            self.connected = True
+            log("meshtastic: połączono (%s)" % (cfg["tcp_host"] if cfg["conn_type"] == "tcp" else cfg["serial_port"] or "auto"))
+        except Exception as e:
+            self.iface = None
+            self.connected = False
+            self.last_error = str(e)
+            log("meshtastic: nie udało się połączyć: %s" % e)
+
+    def _on_receive(self, packet=None, interface=None):
+        try:
+            if interface is not self.iface:
+                return   # echo z poprzedniego/cudzego połączenia — pomiń
+            decoded = (packet or {}).get("decoded", {}) or {}
+            text = decoded.get("text") or ""
+            if not text.strip():
+                return
+            is_general = packet.get("to") == MESH_BROADCAST_NUM
+            node = (getattr(interface, "nodes", None) or {}).get(packet.get("fromId"), {})
+            user = node.get("user", {}) if isinstance(node, dict) else {}
+            sender = user.get("longName") or user.get("shortName") or packet.get("fromId") or "?"
+            cfg = read_mesh_conf()
+            cat = cfg["general"] if is_general else cfg["private"]
+            if not cat.get("enabled"):
+                return
+            title = ("Meshtastic (ogólna): " if is_general else "Meshtastic (prywatna): ") + str(sender)
+            if cat.get("bubble", True):
+                BUBBLE.show({"title": title[:120], "text": text[:600], "level": "info",
+                            "seconds": 25, "say": bool(cat.get("say"))})
+            elif cat.get("say"):
+                say((title + ". " + text)[:1000])
+        except Exception as e:
+            log("meshtastic: błąd obsługi wiadomości: %s" % e)
+
+
+MESH = None
+
+
 # ---------------------------------------------------------------- konta, kioski w sieci, powiadomienia
 
 def hash_pw(pw, salt=None):
@@ -6017,6 +6277,10 @@ class Handler(BaseHTTPRequestHandler):
             pw = cfg.pop("password")
             cfg["has_password"] = bool(pw)
             cfg.update(BRIDGE.info() if BRIDGE else {"connected": False, "error": ""})
+            return self.send(200, cfg)
+        if path == "/api/meshtastic":
+            cfg = read_mesh_conf()
+            cfg.update(MESH.info() if MESH else {"connected": False, "error": ""})
             return self.send(200, cfg)
         self.send(404, {"error": "nie ma takiego adresu"})
 
@@ -6987,6 +7251,13 @@ class Handler(BaseHTTPRequestHandler):
             if BRIDGE:
                 BRIDGE.start()
             return "MQTT " + ("włączone: %s:%s, prefiks %s" % (cfg["host"], cfg["port"], cfg["prefix"]) if cfg["enabled"] else "wyłączone")
+        if path == "/api/meshtastic":
+            cfg = validate_mesh(body, read_mesh_conf())
+            write_mesh_conf(cfg)
+            if MESH:
+                MESH.start()
+            return "Meshtastic " + ("włączony (%s)" % (cfg["tcp_host"] if cfg["conn_type"] == "tcp" else cfg["serial_port"] or "USB auto")
+                                    if cfg["enabled"] else "wyłączony")
         if path == "/api/restart":
             code, out = run_cmd([KIOSK_MODE, "reload"])
             if code != 0:
@@ -7529,8 +7800,9 @@ img.shot{display:block;width:100%;border-radius:var(--r);border:1px solid var(--
 <div id="rdres"></div>
 <div class="hint">Ulubione stacje są też w HA (lista „Radio”) i w harmonogramie (budzik z radiem, głośność narasta przez minutę). Wyszukiwarka: radio-browser.info.</div></div>
 <h3>Odtwórz z adresu</h3>
-<form id="pf" class="field"><label for="purl">Adres pliku albo strumienia (mp3, radio, dzwonek)</label>
-<div class="row"><input type="text" class="mono" id="purl" placeholder="http://192.168.0.1:8123/local/dzwonek.mp3" style="flex:1;min-width:200px"><button type="submit">Odtwórz</button><button type="button" id="astop">Stop</button></div></form>
+<form id="pf" class="field"><label for="purl">Adres pliku, strumienia (mp3, radio, dzwonek) albo link YouTube</label>
+<div class="row"><input type="text" class="mono" id="purl" placeholder="http://192.168.0.1:8123/local/dzwonek.mp3 albo https://youtube.com/watch?v=..." style="flex:1;min-width:200px"><button type="submit">Odtwórz</button><button type="button" id="astop">Stop</button><button type="button" id="pfav">Do ulubionych</button></div>
+<div class="hint">Link YouTube też zadziała — film, transmisja na żywo (.../live) albo sam link do kanału (.../@nazwa, .../c/nazwa) - z kanału kiosk sam weźmie jego aktualną transmisję na żywo. Strumień audio ściąga sam, yt-dlp doinstalowywany automatycznie przy pierwszym użyciu. „Do ulubionych” zapisuje dokładnie ten adres pod podaną nazwą.</div></form>
 </section>
 <section class="card pane" role="tabpanel" id="interkom" aria-labelledby="h-interkom" hidden><h2 id="h-interkom">Wiadomość i interkom</h2>
 <p class="lead">Nagraj wiadomość, która zagra na kiosku, albo posłuchaj, co słychać przy kiosku.</p>
@@ -7673,6 +7945,7 @@ img.shot{display:block;width:100%;border-radius:var(--r);border:1px solid var(--
 <div class="subnav" role="tablist" aria-label="Połączenia">
 <a href="#/siec" role="tab" data-pane="siec">Wi-Fi i sieć</a>
 <a href="#/mqtt" role="tab" data-pane="mqtt">MQTT i Home Assistant</a>
+<a href="#/mesh" role="tab" data-pane="mesh">Meshtastic</a>
 <a href="#/frigate" role="tab" data-pane="frigate">Frigate / go2rtc</a>
 <a href="#/kioski" role="tab" data-pane="kioski">Kioski w sieci</a>
 <a href="#/pomoc" role="tab" data-pane="pomoc">Jak używać (MQTT, HA, API)</a>
@@ -7727,6 +8000,32 @@ img.shot{display:block;width:100%;border-radius:var(--r);border:1px solid var(--
 <h3>Dodatek Kioski w Home Assistant</h3>
 <p class="hint">„Paruj z HA” otwiera parowanie na 5 minut: dodatek Kioski sam znajdzie ten kiosk w sieci i doda go do listy (bez tokenu i SSH). Jedno kliknięcie = jedno sparowanie.</p>
 <div class="row"><button type="button" class="primary" id="hapair">Paruj z HA</button></div>
+</section>
+<section class="card pane" role="tabpanel" id="mesh" aria-labelledby="h-mesh" hidden><h2 id="h-mesh">Meshtastic</h2>
+<p class="lead">Wiadomości z sieci Meshtastic (LoRa) pokazują się dymkiem na ekranie kiosku i/lub są czytane na głos — osobno dla wiadomości <b>ogólnych</b> (kanał, widzi je każdy w zasięgu) i <b>prywatnych</b> (do tego węzła). Kiosk tylko odbiera — nie wysyła.</p>
+<p id="mhst" class="lead"></p>
+<form id="mhf">
+<label class="check"><input type="checkbox" id="mhen"> Włącz Meshtastic</label>
+<div class="field"><span class="lbl">Połączenie z węzłem</span>
+<div class="row">
+<label class="check" style="margin:0"><input type="radio" name="mhconn" id="mhconntcp" value="tcp"> Sieć (Wi-Fi/LAN)</label>
+<label class="check" style="margin:0"><input type="radio" name="mhconn" id="mhconnser" value="serial"> USB (serial)</label>
+</div></div>
+<div class="field" id="mhtcpf"><label for="mhhost">Adres IP węzła</label><input type="text" class="mono" id="mhhost" placeholder="192.168.0.50"></div>
+<div class="field" id="mhserf" hidden><label for="mhport">Port szeregowy</label><input type="text" class="mono" id="mhport" placeholder="/dev/ttyUSB0 (puste = wykryj sam)"></div>
+<div class="grid2">
+<div class="field"><span class="lbl">Wiadomości ogólne (kanał)</span>
+<label class="check"><input type="checkbox" id="mhgen"> Włączone</label>
+<label class="check"><input type="checkbox" id="mhgenb"> Pokaż dymkiem</label>
+<label class="check"><input type="checkbox" id="mhgens"> Czytaj na głos</label></div>
+<div class="field"><span class="lbl">Wiadomości prywatne (DM)</span>
+<label class="check"><input type="checkbox" id="mhpriv"> Włączone</label>
+<label class="check"><input type="checkbox" id="mhprivb"> Pokaż dymkiem</label>
+<label class="check"><input type="checkbox" id="mhprivs"> Czytaj na głos</label></div>
+</div>
+<div class="row"><button type="submit" class="primary">Zapisz Meshtastic</button></div>
+</form>
+<p class="hint">Przy pierwszym włączeniu kiosk sam doinstaluje bibliotekę <code>meshtastic</code> (pip) — może to chwilę potrwać. Połączenie sieciowe: w aplikacji Meshtastic włącz na urządzeniu „Wi-Fi/API” i podaj tu jego adres IP. USB: podłącz węzeł kablem — pole portu możesz zostawić puste.</p>
 </section>
 <section class="card pane" role="tabpanel" id="frigate" aria-labelledby="h-frigate" hidden><h2 id="h-frigate">Frigate / go2rtc</h2>
 <p class="lead">Obraz z mniejszym opóźnieniem i mniejszym obciążeniem kamer: kiosk bierze strumienie z serwera go2rtc albo Frigate (restream rtsp://serwer:8554/nazwa).</p>
@@ -7974,6 +8273,22 @@ async function loadMqtt(){ try{ haUrls(); }catch(e){}
   $('mqst').replaceChildren(m.enabled ? okDot(m.connected, m.connected?'Połączono z '+m.host+':'+m.port:('Brak połączenia z '+m.host+':'+m.port+(m.error?' — '+m.error:''))) : document.createTextNode('MQTT wyłączone.'));
   fillHelp(m.prefix||'kecaj/kiosk', m.host||'192.168.0.1');
 }
+
+async function loadMesh(){
+  const m=await api('api/meshtastic');
+  $('mhen').checked=m.enabled;
+  $('mhconntcp').checked=m.conn_type!=='serial'; $('mhconnser').checked=m.conn_type==='serial';
+  $('mhtcpf').hidden=m.conn_type==='serial'; $('mhserf').hidden=m.conn_type!=='serial';
+  $('mhhost').value=m.tcp_host||''; $('mhport').value=m.serial_port||'';
+  $('mhgen').checked=m.general.enabled; $('mhgenb').checked=m.general.bubble; $('mhgens').checked=m.general.say;
+  $('mhpriv').checked=m.private.enabled; $('mhprivb').checked=m.private.bubble; $('mhprivs').checked=m.private.say;
+  $('mhst').replaceChildren(m.enabled ? okDot(m.connected, m.connected?'Połączono':('Brak połączenia'+(m.error?' — '+m.error:''))) : document.createTextNode('Meshtastic wyłączony.'));
+}
+document.querySelectorAll('input[name=mhconn]').forEach(r=>r.onchange=()=>{ $('mhtcpf').hidden=$('mhconnser').checked; $('mhserf').hidden=$('mhconntcp').checked; });
+$('mhf').addEventListener('submit', e=>{ e.preventDefault(); act(()=>post('api/meshtastic',{
+  enabled:$('mhen').checked, conn_type:$('mhconnser').checked?'serial':'tcp', tcp_host:$('mhhost').value.trim(), serial_port:$('mhport').value.trim(),
+  general:{enabled:$('mhgen').checked, bubble:$('mhgenb').checked, say:$('mhgens').checked},
+  private:{enabled:$('mhpriv').checked, bubble:$('mhprivb').checked, say:$('mhprivs').checked}})).then(()=>setTimeout(loadMesh, 2500)); });
 document.querySelectorAll('input[name=mode]').forEach(r=>r.addEventListener('change', showFields));
 $('pct').addEventListener('input', ()=>{ $('pctv').textContent=$('pct').value; });
 $('clk').addEventListener('change', showClock);
@@ -8026,6 +8341,10 @@ let duckT; $('duck').addEventListener('input', ()=>{ $('duckv').textContent=$('d
 $('chimetest').onclick=()=>act(()=>post('api/audio',{test_chime:true}), 'Gong');
 $('voice').addEventListener('change', ()=>{ voiceHint(); post('api/voices',{default:$('voice').value}).then(()=>toast('Domyślny głos zmieniony','okm')).catch(e=>toast(e.message,'err')); });
 $('pf').addEventListener('submit', e=>{ e.preventDefault(); act(()=>post('api/audio',{url:$('purl').value.trim()})); });
+$('pfav').onclick=()=>{ const url=$('purl').value.trim(); if(!url){ toast('Podaj adres','err'); return; }
+  const n=(prompt('Nazwa dla ulubionych:', '')||'').trim(); if(!n) return;
+  const st=RADIO.stations.filter(x=>x.name!==n).concat([{name:n.slice(0,80), url}]);
+  act(()=>post('api/radio',{stations:st}), 'Dodano do ulubionych: '+n).then(loadRadio); };
 $('saytime').onclick=()=>act(()=>post('api/time',{date:$('tdate').checked, bubble:$('tbubble').checked, weather:$('tweather').checked, voice:$('voice').value}));
 $('sayweather').onclick=()=>act(()=>post('api/weather/say',{bubble:$('tbubble').checked, voice:$('voice').value}));
 function showW(){ const v=$('wsrc').value; document.querySelectorAll('[data-wsrc]').forEach(e=>{ e.hidden=e.dataset.wsrc!==v; }); }
@@ -8780,7 +9099,7 @@ $('vecancel').onclick=()=>{ $('ved').hidden=true; VED_OLD=null; };
 $('vnew').onclick=()=>vedOpen(null).catch(e=>toast(e.message,'err'));
 $('vfromscreen').onclick=()=>{ const n=(prompt('Nazwa widoku dla tego, co jest teraz na ekranie:')||'').trim(); if(n) act(()=>post('api/views',{name:n}), 'Zapisano widok „'+n+'”').then(loadViews); };
 fillHelp('kecaj/kiosk','192.168.0.1');
-loadConfig().catch(e=>toast(e.message,'err')); loadVoices().catch(()=>{}); loadWeather().catch(()=>{}); loadDisplays().catch(()=>{}); loadViews().catch(()=>{}); loadMqtt().catch(()=>{}); loadStatus(); setInterval(loadStatus, 15000);
+loadConfig().catch(e=>toast(e.message,'err')); loadVoices().catch(()=>{}); loadWeather().catch(()=>{}); loadDisplays().catch(()=>{}); loadViews().catch(()=>{}); loadMqtt().catch(()=>{}); loadMesh().catch(()=>{}); loadStatus(); setInterval(loadStatus, 15000);
 </script></body></html>
 """
 
@@ -8814,7 +9133,7 @@ def cli():
 
 
 def main():
-    global BRIDGE, WEATHER, ANNOUNCER, AUTO, MOTION, FACES, UPDWATCH, PKG_VERSION, RO, SCREEN_RTSP, STATS
+    global BRIDGE, WEATHER, ANNOUNCER, AUTO, MOTION, FACES, UPDWATCH, PKG_VERSION, RO, SCREEN_RTSP, STATS, MESH
     if len(sys.argv) > 1:
         sys.exit(cli())
     if not os.path.exists(TOKEN_FILE):
@@ -8857,6 +9176,7 @@ def main():
         write_ticker(read_ticker())
     BRIDGE = MqttBridge()
     BRIDGE.start()
+    MESH = MeshtasticBridge()
     RO = RoSaver()
     threading.Thread(target=net_loop, daemon=True).start()
     threading.Thread(target=nowplaying_loop, daemon=True).start()
