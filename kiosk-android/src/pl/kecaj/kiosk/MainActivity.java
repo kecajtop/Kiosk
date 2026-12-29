@@ -784,8 +784,8 @@ public class MainActivity extends Activity {
             box.addView(back);
         }
 
-        box.addView(title("Ustawienia aplikacji"));
-        box.addView(text("Kiosk " + myVersionName() + (cur != null ? " · aktywny: " + cur.optString("name", "Kiosk") : " · brak połączenia"), MUTED, 13));
+        box.addView(title("Ustawienia"));
+        if (cur != null) box.addView(text(cur.optString("name", "Kiosk"), MUTED, 13));
 
         // Segmentowany pasek 3 zakładek zamiast jednej długiej listy
         LinearLayout tabs = new LinearLayout(this);
@@ -844,22 +844,21 @@ public class MainActivity extends Activity {
                     } });
                     sec.addView(b);
                 }
-                sec.addView(text("Przytrzymaj kiosk, aby usunąć go z listy.", MUTED, 12));
                 box.addView(sec);
             }
 
             LinearLayout connSec = card();
-            connSec.addView(cardLabel("Połącz z kioskiem"));
-            Button scan = button("🔍 Szukaj kiosków w sieci Wi-Fi", false);
+            connSec.addView(cardLabel("Połącz"));
+            Button scan = button("🔍 Szukaj w Wi-Fi", false);
             found = new LinearLayout(this);
             found.setOrientation(LinearLayout.VERTICAL);
             scan.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { scan(); } });
             connSec.addView(scan);
             connSec.addView(found);
 
-            addr = field("Adres, np. 192.168.0.214 albo https://192.168.0.214:8443", InputType.TYPE_TEXT_VARIATION_URI);
-            user = field("Użytkownik (konto domownika; puste = administrator)", InputType.TYPE_CLASS_TEXT);
-            token = field("Token lub hasło", InputType.TYPE_TEXT_VARIATION_PASSWORD);
+            addr = field("Adres IP lub URL", InputType.TYPE_TEXT_VARIATION_URI);
+            user = field("Użytkownik (opcjonalnie)", InputType.TYPE_CLASS_TEXT);
+            token = field("Token / hasło", InputType.TYPE_TEXT_VARIATION_PASSWORD);
             if (cur != null) {
                 addr.setText(cur.optString("url"));
                 user.setText(cur.optString("user").equals("kiosk") ? "" : cur.optString("user"));
@@ -880,7 +879,6 @@ public class MainActivity extends Activity {
                 }
             });
             connSec.addView(showTok);
-            connSec.addView(text("Token administratora: na kiosku sudo kiosk-mode api-token (lub System → Konta).", MUTED, 12));
 
             goBtn = button("Połącz", true);
             goBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { connect(); } });
@@ -890,9 +888,9 @@ public class MainActivity extends Activity {
             box.addView(connSec);
         } else if (setupTab == 1) {
             LinearLayout ctrlSec = card();
-            ctrlSec.addView(cardLabel("Przyciski i odtwarzacz"));
+            ctrlSec.addView(cardLabel("Sterowanie"));
             final CheckBox vk = new CheckBox(this);
-            vk.setText("Przyciski głośności telefonu sterują kioskiem");
+            vk.setText("Głośność przyciskami telefonu");
             vk.setTextColor(TEXT);
             vk.setChecked(volKeys);
             vk.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() { public void onCheckedChanged(android.widget.CompoundButton cb, boolean on) {
@@ -903,7 +901,7 @@ public class MainActivity extends Activity {
             ctrlSec.addView(vk);
 
             final CheckBox pl = new CheckBox(this);
-            pl.setText("Odtwarzacz w powiadomieniu i na ekranie blokady (okładka, ⏮ ⏯ ⏭, głośność w tle)");
+            pl.setText("Odtwarzacz w powiadomieniu");
             pl.setTextColor(TEXT);
             pl.setChecked(prefs.getBoolean("player", true));
             pl.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
@@ -915,12 +913,12 @@ public class MainActivity extends Activity {
             box.addView(ctrlSec);
 
             LinearLayout viewSec = card();
-            viewSec.addView(cardLabel("Widok po otwarciu aplikacji"));
+            viewSec.addView(cardLabel("Ekran startowy"));
             final String[][] views = {
-                {"start", "Pilot — radio, głośność, ekran"},
-                {"kamery", "Kamery — podgląd na żywo"},
-                {"radio", "Audio — radio i muzyka"},
-                {"ustawienia", "Ustawienia — kategorie funkcji"}
+                {"start", "Pilot"},
+                {"kamery", "Kamery"},
+                {"radio", "Audio"},
+                {"ustawienia", "Ustawienia"}
             };
             android.widget.RadioGroup rg = new android.widget.RadioGroup(this);
             String curStart = prefs.getString("start", "start");
@@ -944,24 +942,19 @@ public class MainActivity extends Activity {
             box.addView(viewSec);
         } else {
             LinearLayout appSec = card();
-            appSec.addView(cardLabel("Wersja i aktualizacje"));
-            appSec.addView(text("Kiosk " + myVersionName() + " — aktualizacje z github.com/kecajtop/Kiosk (sprawdzane raz dziennie).", MUTED, 13));
+            appSec.addView(cardLabel("Aplikacja"));
+            appSec.addView(text("Wersja " + myVersionName(), MUTED, 14));
             final CheckBox au = new CheckBox(this);
-            au.setText("Aktualizuj aplikację automatycznie");
+            au.setText("Automatyczne aktualizacje");
             au.setTextColor(TEXT);
             au.setChecked(prefs.getBoolean("autoupd", true));
             au.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
                 public void onCheckedChanged(android.widget.CompoundButton cb, boolean on) { prefs.edit().putBoolean("autoupd", on).apply(); } });
             appSec.addView(au);
-            Button upd = button("Sprawdź aktualizację aplikacji", true);
+            Button upd = button("Sprawdź aktualizację", true);
             upd.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { checkUpdate(true); } });
             appSec.addView(upd);
             box.addView(appSec);
-
-            LinearLayout secInfo = card();
-            secInfo.addView(cardLabel("Bezpieczeństwo"));
-            secInfo.addView(text("Połączenia HTTPS z własnym certyfikatem kiosku są przypinane (SHA-256) wyłącznie dla konkretnego adresu po pierwszym zatwierdzeniu.", MUTED, 13));
-            box.addView(secInfo);
         }
 
         setContentView(scroll(box));

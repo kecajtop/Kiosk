@@ -9271,6 +9271,9 @@ body{touch-action:manipulation;overscroll-behavior-y:contain;-webkit-tap-highlig
 .quick button.on,#pscr.on{color:var(--amber);border-color:var(--amberline);background:var(--amberbg)}
 
 /* Ustawienia posegregowane (telefon / aplikacja Android) */
+body:not([data-hints="on"]) .doc-hint,
+body:not([data-hints="on"]) .mcat-sub,
+body:not([data-hints="on"]) .mlist .mdesc{display:none!important}
 .msearchwrap{position:relative;margin:0 0 12px}
 .msearchwrap input{
   width:100%;padding:12px 38px 12px 38px;border-radius:14px;border:1px solid var(--line);
@@ -9291,9 +9294,9 @@ body{touch-action:manipulation;overscroll-behavior-y:contain;-webkit-tap-highlig
 .mquick button:hover{border-color:var(--amberline);color:var(--amber)}
 .mgrid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:0 0 14px}
 .mcat{
-  display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding:14px;text-align:left;
+  display:flex;flex-direction:column;align-items:flex-start;gap:10px;padding:13px 14px;text-align:left;
   border-radius:16px;background:var(--card);border:1px solid var(--line);color:var(--ink);
-  box-shadow:var(--shadow-sm);cursor:pointer;min-height:112px;transition:border-color .15s,transform .12s;
+  box-shadow:var(--shadow-sm);cursor:pointer;min-height:84px;transition:border-color .15s,transform .12s;
 }
 .mcat:active{transform:scale(.98)}
 .mcat:hover{border-color:var(--amberline)}
@@ -9325,7 +9328,7 @@ body{touch-action:manipulation;overscroll-behavior-y:contain;-webkit-tap-highlig
 .mgroup .mh{display:flex;gap:8px;align-items:center;margin:0 0 8px;font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
 .mgroup .mh svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
 .mlist{border:1px solid var(--line);border-radius:16px;background:var(--card);overflow:hidden;box-shadow:var(--shadow-sm)}
-.mlist a,.mlist button{display:flex;width:100%;justify-content:space-between;align-items:center;gap:10px;min-height:56px;padding:10px 16px;color:var(--ink);text-decoration:none;border:0;border-top:1px solid var(--line);border-radius:0;background:none;font:inherit;font-size:15px;font-weight:600;text-align:left;cursor:pointer;box-shadow:none}
+.mlist a,.mlist button{display:flex;width:100%;justify-content:space-between;align-items:center;gap:10px;min-height:48px;padding:9px 15px;color:var(--ink);text-decoration:none;border:0;border-top:1px solid var(--line);border-radius:0;background:none;font:inherit;font-size:15px;font-weight:600;text-align:left;cursor:pointer;box-shadow:none}
 .mlist>:first-child{border-top:0}
 .mlist a:hover,.mlist button:hover{background:var(--block);transform:none}
 .mlist .mtxt{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
@@ -9344,7 +9347,7 @@ body{touch-action:manipulation;overscroll-behavior-y:contain;-webkit-tap-highlig
 img.shot{display:block;width:100%;border-radius:var(--r);border:1px solid var(--line);background:#000;aspect-ratio:16/9;object-fit:contain}
 
 @media (max-width:860px){
-  nav.groups,header.top .stat,#theme{display:none!important}
+  nav.groups,header.top .stat,#theme,#hintstog{display:none!important}
   .subnav:not([hidden]){display:flex;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;width:100%;margin:4px 0 12px;padding:4px;border-radius:12px}
   .subnav::-webkit-scrollbar{display:none}
   .subnav a{flex:0 0 auto;min-height:36px;padding:0 13px;font-size:13px}
@@ -9387,7 +9390,7 @@ img.shot{display:block;width:100%;border-radius:var(--r);border:1px solid var(--
 @media (max-width:600px){ #host{font-size:13.5px} #host small{font-size:11px} #theme{font-size:11.5px;padding:0 10px;min-height:32px;margin-left:8px} header.top img{max-width:90px} }
 
 </style></head><body><main>
-<header class="top"><img src="logo.png" alt="Logo kiosku"><div class="hostrow"><span id="host"></span><button type="button" id="theme" aria-label="Motyw jasny / ciemny">◐ Motyw</button></div><div class="stat" id="stat"><div>Ładowanie…</div></div></header>
+<header class="top"><img src="logo.png" alt="Logo kiosku"><div class="hostrow"><span id="host"></span><button type="button" id="hintstog" aria-label="Pokaż lub ukryj opisy" style="margin-left:auto">? Opisy</button><button type="button" id="theme" aria-label="Motyw jasny / ciemny" style="margin-left:8px">◐ Motyw</button></div><div class="stat" id="stat"><div>Ładowanie…</div></div></header>
 <div class="app">
 <nav class="groups" aria-label="Sekcje panelu" id="groups">
 <a href="#/start" data-group="start"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-7 9 7v9h-6v-6H9v6H3z"/></svg><span>Pilot</span></a>
@@ -10633,23 +10636,28 @@ function buildMenu(){
   const sw=mk('div','msearchwrap');
   const sic=mk('span','msic'); sic.textContent='🔍';
   const inp=mk('input'); inp.type='search'; inp.id='msearch'; inp.value=MENU_Q;
-  inp.placeholder='Szukaj ustawień (np. Wi-Fi, zegar, MQTT, radio)…';
-  inp.setAttribute('aria-label','Szukaj ustawień');
+  inp.placeholder='Szukaj funkcji…';
+  inp.setAttribute('aria-label','Szukaj funkcji');
   const clr=mk('button','msclr'); clr.type='button'; clr.textContent='×'; clr.hidden=!MENU_Q; clr.setAttribute('aria-label','Wyczyść');
   inp.oninput=()=>{ MENU_Q=inp.value; clr.hidden=!MENU_Q; renderMenuBody(body, cats); };
   clr.onclick=()=>{ MENU_Q=''; inp.value=''; clr.hidden=true; renderMenuBody(body, cats); inp.focus(); };
   sw.append(sic, inp, clr);
   out.push(sw);
 
-  // Szybkie skróty (motyw + ustawienia natywnej aplikacji Android)
+  // Szybkie skróty (motyw, opisy, aplikacja Android)
   const qk=mk('div','mquick');
   const th=mk('button'); th.type='button';
   const syncTh=()=>{ th.textContent='◐ '+$('theme').textContent.replace(/^◐\s*/,''); };
   syncTh();
   th.onclick=()=>{ $('theme').click(); syncTh(); };
   qk.append(th);
+  const ht=mk('button'); ht.type='button';
+  const syncHt=()=>{ ht.textContent=document.body.dataset.hints==='on'?'? Opisy: wł.':'? Opisy: wył.'; };
+  syncHt();
+  ht.onclick=()=>{ $('hintstog').click(); syncHt(); };
+  qk.append(ht);
   if(window.KioskApp){
-    const ab=mk('button'); ab.type='button'; ab.textContent='📱 Aplikacja Kiosk';
+    const ab=mk('button'); ab.type='button'; ab.textContent='📱 Aplikacja';
     ab.onclick=()=>{ try{ window.KioskApp.settings(); }catch(e){} };
     qk.append(ab);
   }
@@ -11111,12 +11119,19 @@ async function loadCockpit(){ const r=await api('api/cockpit');
 $('cpinst').onclick=()=>{ if(confirm('Zainstalować Cockpit (ogólny panel administracyjny, port 9090)?')) act(()=>post('api/cockpit/install',{action:'install'})).then(()=>setTimeout(()=>loadCockpit().catch(()=>{}),8000)); };
 $('cprm').onclick=()=>{ if(confirm('Odinstalować Cockpit?')) act(()=>post('api/cockpit/install',{action:'remove'})).then(()=>setTimeout(()=>loadCockpit().catch(()=>{}),3000)); };
 
-// Czytelność: każda część pod nagłówkiem h3 w osobnej ramce, długie objaśnienia zwinięte.
+// Czytelność: każda część pod nagłówkiem h3 w osobnej ramce, statyczne opisy ukryte domyślnie (przełącznik „? Opisy”).
 (function(){
   const LONG=170;
+  function isStaticDoc(el){
+    if(!el || el.id) return false;
+    if(el.closest('#pomoc')) return false;
+    if(el.querySelector('[id],a,button,input,select')) return false;
+    return true;
+  }
   function wrapDetails(p, label){
     if(p.closest('details.more')) return;
     const d=document.createElement('details'); d.className='more';
+    if(isStaticDoc(p)) d.classList.add('doc-hint');
     const s=document.createElement('summary'); s.textContent=label||'Więcej informacji';
     p.replaceWith(d); d.append(s, p);
   }
@@ -11133,7 +11148,22 @@ $('cprm').onclick=()=>{ if(confirm('Odinstalować Cockpit?')) act(()=>post('api/
       if(el.classList.contains('adm')){ block.classList.add('adm'); if(el.hidden) block.hidden=true; }
     });
     pane.querySelectorAll('.block p.hint, .block p.lead').forEach(wrapLong);
+    pane.querySelectorAll('.hint, .lead').forEach(el=>{ if(isStaticDoc(el)) el.classList.add('doc-hint'); });
   });
+  ['sunhint','rechint'].forEach(id=>{ const e=$(id); if(e) e.classList.add('doc-hint'); });
+
+  // Opisy i podpowiedzi: domyślnie ukryte (czysty interfejs), można włączyć jednym kliknięciem
+  const HKEY='kiosk-hints';
+  let hintsOn=false; try{ hintsOn=localStorage.getItem(HKEY)==='on'; }catch(e){}
+  function applyHints(on){
+    hintsOn=!!on;
+    document.body.dataset.hints=hintsOn?'on':'off';
+    const hb=$('hintstog');
+    if(hb){ hb.textContent=hintsOn?'? Opisy: wł.':'? Opisy'; hb.classList.toggle('on', hintsOn); }
+  }
+  applyHints(hintsOn);
+  if($('hintstog')) $('hintstog').onclick=()=>{ applyHints(!hintsOn); try{ localStorage.setItem(HKEY, hintsOn?'on':'off'); }catch(e){} };
+
   // Motyw: auto (jak w systemie) → jasny → ciemny
   const KEY='kiosk-theme2', order=['dark','light','auto'], names={auto:'Motyw: auto',light:'Motyw: jasny',dark:'Motyw: ciemny'};
   function applyTheme(t){ if(t==='auto') document.documentElement.removeAttribute('data-theme'); else document.documentElement.setAttribute('data-theme', t); $('theme').textContent=names[t]; $('theme').title='Zmień motyw (auto = jak w telefonie/komputerze)'; }

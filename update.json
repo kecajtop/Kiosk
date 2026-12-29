@@ -1,9 +1,9 @@
 {
     "package": "kiosk-setup",
-    "version": "1:1.0.63",
-    "url": "https://raw.githubusercontent.com/kecajtop/Kiosk/main/releases/kiosk-setup_1.0.63_amd64.deb",
-    "sha256": "2d04a3f519847153051c2ce0a5f23e043e51ab5d0472867c54c5efadd203dc70",
-    "size": 23085916,
+    "version": "1:1.0.64",
+    "url": "https://raw.githubusercontent.com/kecajtop/Kiosk/main/releases/kiosk-setup_1.0.64_amd64.deb",
+    "sha256": "7f708d7776677792c12c29461a76e8762edc72d1c7ac98387f3eec4c50e8bd39",
+    "size": 23086262,
     "date": "2026-12-29",
-    "notes": "Interfejs mobilny / Android: posegregowane centrum Ustawien (siatka 6 kolorowych kategorii + wyszukiwarka funkcji zamiast 35-pozycyjnej listy), nowa 4-zakladkowa dolna belka (Pilot, Kamery, Audio, Ustawienia) oraz pasek podzakladek u gory dla szybkiego przelaczania w ramach kategorii."
+    "notes": "Czystszy interfejs bez scian tekstu: ponad 60 dlugich opisow i podpowiedzi domyslnie ukrytych (z przelacznikiem ? Opisy dla chetnych), bardziej zwarte kafelki kategorii i listy w Ustawieniach oraz skrocone etykiety w natywnej aplikacji Android."
 }
