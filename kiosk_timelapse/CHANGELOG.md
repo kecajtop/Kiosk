@@ -1,3 +1,6 @@
+## 1.6.1
+- **Naprawa: wysyłanie na Android TV/Chromecast potrafiło zgłosić „Wysłano”, mimo że telewizor nic nie pokazał.** Wywołanie `media_player.play_media` w Home Assistant jest asynchroniczne — zwraca sukces, gdy tylko polecenie zostanie przekazane do telewizora, a nie gdy ten faktycznie zacznie odtwarzać (co kilka sekund później mogło się nie udać bez żadnego błędu po stronie API). Dodatek teraz przez kilka sekund sprawdza rzeczywisty stan wybranej encji `media_player`, dopiero potem zgłasza sukces; jeśli telewizor nie zareaguje, próbuje dodatkowo fallbacku ADB i w razie dalszego braku potwierdzenia pokazuje czytelne, żółte ostrzeżenie z podpowiedzią (sprawdzić, czy TV jest włączony i w tej samej sieci/VLAN co kiosk/Home Assistant) zamiast fałszywego zielonego „Wysłano”.
+
 ## 1.6.0
 - **Nowoczesny interfejs WWW (Obsidian Glass):** spójny, elegancki wygląd z panelem kiosku i pozostałymi dodatkami — półprzezroczyste zaokrąglone karty, czytelna typografia bezszeryfowa, dopracowana lista filmów z efektem podświetlenia, nowoczesne pigułki prędkości, okno „Na ekran” i pełnoekranowy odtwarzacz z rozmytym paskiem górnym.
 

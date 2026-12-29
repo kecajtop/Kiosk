@@ -54,7 +54,7 @@ ID_RE = re.compile(r"^[a-z0-9]{1,20}$")
 TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 FILE_RE = re.compile(r"^[A-Za-z0-9_.-]{1,120}$")
 CAPTURE_WINDOWS = ("always", "time_range", "night", "day")
-ADDON_VERSION = "1.5.0"          # = version w config.yaml
+ADDON_VERSION = "1.6.1"          # = version w config.yaml
 
 NICE_BIN = shutil.which("nice")
 SUPERVISOR_TOKEN = os.environ.get("SUPERVISOR_TOKEN") or os.environ.get("HASSIO_TOKEN")
@@ -1121,9 +1121,36 @@ def discover_ha_tvs():
     return out, True, ""
 
 
+def _get_player_state(entity_id):
+    """Stan encji media_player z HA, albo None gdy niedostępny (nie przerywa wysyłki)."""
+    try:
+        st = _ha_api("GET", "/states/" + urllib.parse.quote(entity_id), timeout=6)
+        return str(st.get("state") or ""), (st.get("attributes") or {})
+    except Exception:
+        return None, {}
+
+
+def _playback_confirmed(entity_id, mp4_url, prev_state):
+    """Sprawdza, czy telewizor faktycznie zareagował (zmiana stanu/źródła), a nie tylko
+    przyjął polecenie — wywołanie play_media w HA jest asynchroniczne i zwraca sukces,
+    zanim Chromecast/TV zdąży potwierdzić odtwarzanie albo zgłosić błąd ładowania."""
+    state, attrs = _get_player_state(entity_id)
+    if state is None:
+        return None  # brak informacji (np. HA niedostępne) — nie wiemy, nie zgłaszamy błędu
+    if state in ("playing", "buffering", "paused"):
+        return True
+    media_id = str(attrs.get("media_content_id") or "")
+    if media_id and (media_id == mp4_url or media_id.rstrip("/") == mp4_url.rstrip("/")):
+        return True
+    if state not in ("off", "idle", "standby", "unavailable", "unknown", prev_state or ""):
+        return True
+    return False
+
+
 def cast_to_ha_tv(entity_id, mp4_url, thumb_url, title):
     if not re.match(r"^media_player\.[a-z0-9_]{1,120}$", entity_id or ""):
         raise ValueError("nieprawidłowy identyfikator media_player")
+    prev_state, _ = _get_player_state(entity_id)
     # Najpierw spróbuj wybudzić TV (best-effort)
     try:
         _ha_api("POST", "/services/media_player/turn_on", {"entity_id": entity_id}, timeout=6)
@@ -1143,17 +1170,54 @@ def cast_to_ha_tv(entity_id, mp4_url, thumb_url, title):
             },
         },
     }
+    play_media_ok = False
+    first_err = None
     try:
         _ha_api("POST", "/services/media_player/play_media", payload, timeout=15)
-        return "Wysłano na " + entity_id
-    except Exception as first_err:
-        # Fallback dla integracji Android TV Debug Bridge (ADB), gdy play_media nie jest wspierane
-        try:
-            cmd = 'am start -a android.intent.action.VIEW -d "%s" -t "video/mp4"' % mp4_url
-            _ha_api("POST", "/services/androidtv/adb_command", {"entity_id": entity_id, "command": cmd}, timeout=12)
-            return "Uruchomiono przez Android TV ADB na " + entity_id
-        except Exception:
-            raise first_err
+        play_media_ok = True
+    except Exception as e:
+        first_err = e
+
+    # play_media zwraca sukces, gdy tylko HA wyśle polecenie — zanim urządzenie je
+    # wykona (albo odrzuci bezgłośnie). Sprawdzamy faktyczny stan przez kilka sekund,
+    # zamiast od razu zgłaszać "Wysłano" bez pokrycia w rzeczywistości.
+    confirmed = False
+    if play_media_ok:
+        for _ in range(6):
+            time.sleep(1)
+            c = _playback_confirmed(entity_id, mp4_url, prev_state)
+            if c:
+                confirmed = True
+                break
+            if c is None:  # brak łączności z HA — nie czekamy dalej na próżno
+                break
+
+    if confirmed:
+        return "Wysłano na " + entity_id + " — telewizor odtwarza", True
+
+    # Fallback dla integracji Android TV Debug Bridge (ADB), gdy play_media nie jest
+    # wspierane albo zostało przyjęte, ale urządzenie nic nie pokazało.
+    adb_ok = False
+    try:
+        cmd = 'am start -a android.intent.action.VIEW -d "%s" -t "video/mp4"' % mp4_url
+        _ha_api("POST", "/services/androidtv/adb_command", {"entity_id": entity_id, "command": cmd}, timeout=12)
+        adb_ok = True
+    except Exception as adb_err:
+        if not play_media_ok:
+            raise first_err or adb_err
+
+    if adb_ok:
+        for _ in range(3):
+            time.sleep(1)
+            if _playback_confirmed(entity_id, mp4_url, prev_state):
+                return "Uruchomiono przez Android TV ADB na " + entity_id + " — telewizor odtwarza", True
+
+    if play_media_ok or adb_ok:
+        return ("Wysłano na " + entity_id + ", ale telewizor nie potwierdził odtwarzania. "
+                "Sprawdź, czy jest włączony i w tej samej sieci co kiosk/Home Assistant "
+                "(niektóre Android TV mają osobny VLAN dla Wi-Fi/Cast) oraz czy jego integracja "
+                "w Home Assistant naprawdę obsługuje odtwarzanie wideo z adresu URL."), False
+    raise first_err
 
 
 def stop_ha_tv(entity_id):
@@ -1640,8 +1704,8 @@ class Handler(BaseHTTPRequestHandler):
             base = "http://%s:%d" % (effective_public_host(), PORT)
             mp4_url = base + "/cast/%s.mp4" % tok
             thumb_url = base + "/cast-thumb/%s.jpg" % tok
-            msg = cast_to_ha_tv(eid, mp4_url, thumb_url, title)
-            return self.send(200, {"ok": True, "output": msg, "mp4_url": mp4_url})
+            msg, confirmed = cast_to_ha_tv(eid, mp4_url, thumb_url, title)
+            return self.send(200, {"ok": True, "output": msg, "mp4_url": mp4_url, "confirmed": confirmed})
 
         if self.command == "POST" and path == "/api/cast/tv/stop":
             b = self.body_json()

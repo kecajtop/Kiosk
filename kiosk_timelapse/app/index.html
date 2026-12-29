@@ -201,6 +201,7 @@ pre.logbox{background:var(--field);border:1px solid var(--line);border-radius:12
 }
 #toast.ok{border-color:var(--ok);color:#86EFAC;background:#0E2318}
 #toast.bad{border-color:var(--bad);color:#FDA4AF;background:#2A1219}
+#toast.warn{border-color:var(--amber);color:#FDE68A;background:#2A1F0E}
 [hidden]{display:none!important}
 </style></head>
 <body>
@@ -434,7 +435,7 @@ function toast(msg, kind){
   t.className=kind||'';
   t.hidden=false;
   clearTimeout(toastTimer);
-  toastTimer=setTimeout(()=>{ t.hidden=true; }, kind==='bad'?7500:3800);
+  toastTimer=setTimeout(()=>{ t.hidden=true; }, (kind==='bad'||kind==='warn')?7500:3800);
 }
 async function busy(btn, fn){
   if(btn) btn.disabled=true;
@@ -708,7 +709,7 @@ async function loadCastTargets(){
       playB.onclick=()=>busy(playB, async()=>{
         try{
           const res=await api('api/cast/tv','POST',{tid:castState.tlId, file:castState.file, entity_id:tv.entity_id});
-          toast(res.output||('Wysłano na '+tv.name),'ok');
+          toast(res.output||('Wysłano na '+tv.name), res.confirmed===false?'warn':'ok');
         }catch(err){ toast(err.message,'bad'); }
       });
       const stopB=document.createElement('button'); stopB.type='button'; stopB.textContent='■ Stop';
