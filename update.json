@@ -1,9 +1,9 @@
 {
     "package": "kiosk-setup",
-    "version": "1:1.0.70",
-    "url": "https://raw.githubusercontent.com/kecajtop/Kiosk/main/releases/kiosk-setup_1.0.70_amd64.deb",
-    "sha256": "4fb6000e163ae61f32cb605bdf914bca8ad9c79beebd779be653cf435ebf8e6c",
-    "size": 23339596,
+    "version": "1:1.0.71",
+    "url": "https://raw.githubusercontent.com/kecajtop/Kiosk/main/releases/kiosk-setup_1.0.71_amd64.deb",
+    "sha256": "470851fa513e1398c630537492892e96dbede4ad51539a2d6c0583ae46aec78b",
+    "size": 23339066,
     "date": "2026-12-29",
-    "notes": "Odtwarzacz 8-bit: pobieranie plikow muzycznych z zewnetrznych zrodel (HVSC/Mod Archive/Zophar's/VGMRips/Modland) na zadanie, bez dolaczania ich do pakietu. Naprawa: wbudowane utwory demo .mod odtwarzaly sie ulamek sekundy i odtwarzacz przeskakiwal do kolejnego w kolko - dodano odtwarzanie w tempie rzeczywistym."
+    "notes": "Krytyczna naprawa: formularz 'Zapisz Meshtastic' w ogole nie zapisywal ustawien (przycisk przeladowywal strone zamiast wyslac zadanie do serwera) - przywrocono zapis, przelacznik Siec/USB, mape na ekranie i zwalnianie portu 4403."
 }

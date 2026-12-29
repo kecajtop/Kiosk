@@ -11573,11 +11573,22 @@ async function loadMesh(){
   $('mhmapbtn').classList.toggle('on', Boolean(m.map_active));
   if($('mhrelbtn')){
     $('mhrelbtn').hidden = !m.enabled || m.conn_type !== 'tcp';
+    $('mhrelbtn').textContent = (m.paused_s > 0) ? ('🔌 Połącz ponownie teraz ('+Math.ceil(m.paused_s/60)+' min)') : '🔓 Zwolnij port 4403 (5 min)';
+    $('mhrelbtn').dataset.paused = m.paused_s > 0 ? '1' : '';
   }
   try{ $('volkeys').checked=APP.volumeKeys(); }catch(e){}
   $('volkeys').onchange=()=>{ try{ APP.setVolumeKeys($('volkeys').checked); }catch(e){} $('volkeyst').textContent=$('volkeys').checked?'Działa zawsze, gdy aplikacja jest otwarta.':'Przyciski głośności zmieniają głośność telefonu.'; };
   $('volkeyst').textContent=$('volkeys').checked?'Działa zawsze, gdy aplikacja jest otwarta.':'';
 }
+const toggleMeshMap=()=>act(()=>post('api/meshtastic/map',{toggle:true})).then(()=>{ loadStatus(); loadMesh().catch(()=>{}); });
+$('pmeshmap').onclick=toggleMeshMap;
+$('mhmapbtn').onclick=toggleMeshMap;
+if($('mhrelbtn')) $('mhrelbtn').onclick=()=>{ const resume=$('mhrelbtn').dataset.paused==='1'; act(()=>post('api/meshtastic/release',{minutes:resume?0:5})).then(()=>setTimeout(()=>loadMesh().catch(()=>{}),1200)); };
+document.querySelectorAll('input[name=mhconn]').forEach(r=>r.onchange=()=>{ $('mhtcpf').hidden=$('mhconnser').checked; $('mhserf').hidden=$('mhconntcp').checked; });
+$('mhf').addEventListener('submit', e=>{ e.preventDefault(); act(()=>post('api/meshtastic',{
+  enabled:$('mhen').checked, conn_type:$('mhconnser').checked?'serial':'tcp', tcp_host:$('mhhost').value.trim(), serial_port:$('mhport').value.trim(),
+  general:{enabled:$('mhgen').checked, bubble:$('mhgenb').checked, say:$('mhgens').checked},
+  private:{enabled:$('mhpriv').checked, bubble:$('mhprivb').checked, say:$('mhprivs').checked}, map_minutes:Number($('mhmapmin').value)||0})).then(()=>setTimeout(loadMesh, 2500)); });
 // ---- Pilot (także dla kont domowników)
 let SCR='unknown';
 $('pvd').onclick=()=>volStep(-5); $('pvu').onclick=()=>volStep(5);
