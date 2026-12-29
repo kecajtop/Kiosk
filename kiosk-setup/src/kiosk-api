@@ -3421,6 +3421,15 @@ class MqttBridge:
             ("binary_sensor", "meshtastic", dict(st, name="Meshtastic", icon="mdi:access-point-network",
                                                  device_class="connectivity", entity_category="diagnostic",
                                                  value_template="{{ 'ON' if value_json.meshtastic.connected else 'OFF' }}")),
+            ("sensor", "meshtastic_online", dict(st, name="Meshtastic online", icon="mdi:access-point-check",
+                                                 state_class="measurement",
+                                                 value_template="{{ value_json.meshtastic.online | default(0) }}")),
+            ("sensor", "meshtastic_total", dict(st, name="Meshtastic stacje", icon="mdi:lan",
+                                                state_class="measurement",
+                                                value_template="{{ value_json.meshtastic.total | default(0) }}")),
+            ("switch", "meshtastic_map", dict(st, name="Mapa Meshtastic", icon="mdi:map-marker-radius",
+                                              command_topic=p + "/meshtastic/map/set",
+                                              value_template="{{ 'ON' if value_json.meshtastic.map_active else 'OFF' }}")),
             ("event", "meshtastic_message", {"name": "Wiadomość Meshtastic", "icon": "mdi:message-text-lock",
                                              "state_topic": p + "/meshtastic/event",
                                              "event_types": ["ogolna", "prywatna"]}),
@@ -3554,6 +3563,11 @@ def handle_command(cmd, payload):
         return set_default_voice(str(payload))
     if cmd == "play/set":
         return audio_play(v.get("url") if isinstance(v, dict) else payload)
+    if cmd == "meshtastic/map/set":
+        s = str(payload).strip().upper()
+        if s in ("TOGGLE", ""):
+            return set_mesh_map(None)
+        return set_mesh_map(s in ("ON", "1", "TRUE", "YES"))
     if cmd == "radio_next/set":
         return radio_step(1)
     if cmd == "radio_prev/set":
@@ -4760,11 +4774,12 @@ def in_window(start, end, now=None):
 
 
 class Overrides:
-    """Co zamiast zwykłej treści: alarm > zegar nocny > wygaszacz ze zdjęciami."""
+    """Co zamiast zwykłej treści: alarm > mapa Meshtastic > zegar nocny > wygaszacz ze zdjęciami."""
 
     def __init__(self):
         self.lock = threading.Lock()
         self.alert = None          # słownik wartości kiosk.conf albo None
+        self.mesh_map = False
         self.night_clock = False
         self.photos = False
         self.written = None
@@ -4772,6 +4787,8 @@ class Overrides:
     def current(self):
         if self.alert:
             return "alert"
+        if self.mesh_map:
+            return "mesh_map"
         if self.night_clock:
             return "night"
         if self.photos:
@@ -4782,6 +4799,8 @@ class Overrides:
         with self.lock:
             if self.alert:
                 vals = self.alert
+            elif self.mesh_map:
+                vals = {"KIOSK_MODE": "web", "KIOSK_URL": "http://127.0.0.1:%d/mesh-map?kiosk=1" % PORT}
             elif self.night_clock:
                 vals = {"KIOSK_MODE": "clock"}
             elif self.photos:
@@ -5876,6 +5895,9 @@ def audio_toggle():
 # ---------------------------------------------------------------- Meshtastic
 
 MESH_FILE = ETC + "/meshtastic.json"
+MESH_RUN = "/run/kiosk-mesh.json"
+MESH_ONLINE_S = 7200              # 2 godziny — ten sam próg „online” co w aplikacji Meshtastic
+MAP_TILE_DIR = "/var/cache/kiosk-maptiles"
 MESH_BROADCAST_NUM = 0xFFFFFFFF   # meshtastic.BROADCAST_NUM — nie importujemy biblioteki
                                   # tylko po tę jedną stałą, zanim w ogóle wiadomo, czy jest zainstalowana
 MESH_DEFAULTS = {
@@ -5962,13 +5984,67 @@ def meshtastic_lib():
         return None, None
 
 
+def _haversine_km(lat1, lon1, lat2, lon2):
+    r = 6371.0
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp, dl = math.radians(lat2 - lat1), math.radians(lon2 - lon1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return round(2 * r * math.asin(min(1.0, math.sqrt(a))), 2)
+
+
+def fetch_osm_tile(z, x, y):
+    """Pobiera i keszuje kafelek OpenStreetMap w /var/cache/kiosk-maptiles (wspólny cache z pokazem zdjęć)."""
+    if not (0 <= z <= 18 and 0 <= x < (1 << z) and 0 <= y < (1 << z)):
+        raise ValueError("nieprawidłowe współrzędne kafelka")
+    os.makedirs(MAP_TILE_DIR, exist_ok=True)
+    path = os.path.join(MAP_TILE_DIR, "osm_%d_%d_%d.png" % (z, x, y))
+    now = time.time()
+    try:
+        st = os.stat(path)
+        if st.st_size > 100 and now - st.st_mtime < 30 * 86400:
+            with open(path, "rb") as f:
+                return f.read()
+    except OSError:
+        pass
+    req = urllib.request.Request(
+        "https://tile.openstreetmap.org/%d/%d/%d.png" % (z, x, y),
+        headers={"User-Agent": "kecaj-kiosk-meshtastic/1.0 (https://github.com/kecajtop/Kiosk)"},
+    )
+    with urllib.request.urlopen(req, timeout=10) as r:
+        data = r.read(512 * 1024)
+    if len(data) < 100:
+        raise RuntimeError("pusty kafelek mapy")
+    try:
+        tmp = path + ".tmp"
+        with open(tmp, "wb") as f:
+            f.write(data)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, path)
+    except OSError:
+        pass
+    return data
+
+
+def set_mesh_map(on=None):
+    """Włącza, wyłącza albo przełącza (on=None) widok mapy stacji Meshtastic na ekranie kiosku."""
+    target = (not OVR.mesh_map) if on is None else bool(on)
+    if target:
+        try:
+            power("screen", "on")
+        except Exception as e:
+            log("mapa meshtastic: wybudzenie ekranu: %s" % e)
+    OVR.mesh_map = target
+    OVR.update()
+    if MESH:
+        MESH.write_runtime()
+    after_change()
+    return "Mapa Meshtastic na ekranie" if target else "Powrót do zwykłego widoku kiosku"
+
+
 class MeshtasticBridge:
-    """Odbiera wiadomości tekstowe z sieci Meshtastic (prywatne — do tego węzła, i ogólne —
-    na kanale/rozgłoszeniowe) i pokazuje je dymkiem na ekranie kiosku i/lub czyta na głos,
-    każdą z dwu kategorii niezależnie (ustawienia w panelu WWW). Węzeł Meshtastic łączy się
-    po sieci (TCP, port 4403 — typowe dla urządzeń z Wi-Fi) albo po USB (serial) — jedno albo
-    drugie na raz, zgodnie z ustawieniami.
-    Sam NIE WYSYŁA wiadomości (tylko odbiór) — to można dodać później, jeśli zajdzie potrzeba."""
+    """Odbiera wiadomości tekstowe i telemetrię węzłów z sieci Meshtastic (LoRa) oraz wystawia
+    statystyki online/total i współrzędne stacji do nakładki na ekranie (kiosk-status) i mapy
+    węzłów (/mesh-map). Łączy się po sieci (TCP, port 4403) albo po USB (serial)."""
 
     def __init__(self):
         self.lock = threading.Lock()
@@ -5978,10 +6054,221 @@ class MeshtasticBridge:
         self.last_error = ""
         self.wanted_key = None   # (enabled, conn_type, tcp_host/serial_port) z ostatniego start()
         self._subscribed = False
+        self._last_nodes = []
+        self._last_stats = {"online": 0, "total": 0, "with_pos": 0, "direct": 0,
+                            "my_short": "", "my_long": "", "my_id": "", "my_battery": None,
+                            "ch_util": None, "air_util_tx": None}
+        self.recent_msgs = collections.deque(maxlen=25)
         threading.Thread(target=self._loop, daemon=True).start()
 
+    def _collect_nodes_locked(self):
+        if self.iface is None or not self.connected:
+            return self._last_nodes, self._last_stats
+        raw_nodes = getattr(self.iface, "nodes", None) or {}
+        if not isinstance(raw_nodes, dict):
+            return self._last_nodes, self._last_stats
+        my_info = getattr(self.iface, "myInfo", None)
+        my_num = getattr(my_info, "my_node_num", None) if my_info is not None else None
+        now = time.time()
+        parsed = []
+        my_lat = my_lon = None
+        my_short = my_long = my_id = ""
+        my_battery = ch_util = air_util = None
+
+        for nid, nd in list(raw_nodes.items()):
+            if not isinstance(nd, dict):
+                continue
+            num = nd.get("num")
+            is_local = (my_num is not None and num == my_num)
+            user = nd.get("user") if isinstance(nd.get("user"), dict) else {}
+            pos = nd.get("position") if isinstance(nd.get("position"), dict) else {}
+            dm = nd.get("deviceMetrics") if isinstance(nd.get("deviceMetrics"), dict) else {}
+            em = nd.get("environmentMetrics") if isinstance(nd.get("environmentMetrics"), dict) else {}
+
+            short_name = str(user.get("shortName") or "").strip()
+            long_name = str(user.get("longName") or "").strip()
+            node_id = str(user.get("id") or nid or "")
+            if not short_name:
+                short_name = node_id[-4:].upper() if len(node_id) >= 4 else "?"
+            if not long_name:
+                long_name = short_name
+
+            lat = pos.get("latitude")
+            lon = pos.get("longitude")
+            if lat is None and pos.get("latitudeI") is not None:
+                try:
+                    lat = float(pos["latitudeI"]) / 1e7
+                except (TypeError, ValueError):
+                    lat = None
+            if lon is None and pos.get("longitudeI") is not None:
+                try:
+                    lon = float(pos["longitudeI"]) / 1e7
+                except (TypeError, ValueError):
+                    lon = None
+            try:
+                lat = float(lat) if lat is not None else None
+                lon = float(lon) if lon is not None else None
+                if lat is not None and lon is not None:
+                    if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0) or (abs(lat) < 0.0001 and abs(lon) < 0.0001):
+                        lat = lon = None
+            except (TypeError, ValueError):
+                lat = lon = None
+
+            lh_raw = nd.get("lastHeard")
+            try:
+                last_heard = int(lh_raw) if lh_raw else 0
+            except (TypeError, ValueError):
+                last_heard = 0
+            age_s = max(0, int(now - last_heard)) if last_heard > 0 else None
+            online = True if is_local else (age_s is not None and age_s <= MESH_ONLINE_S)
+
+            hops = nd.get("hopsAway")
+            try:
+                hops = int(hops) if hops is not None else (0 if is_local else None)
+            except (TypeError, ValueError):
+                hops = None
+
+            snr = nd.get("snr")
+            try:
+                snr = round(float(snr), 1) if snr is not None else None
+            except (TypeError, ValueError):
+                snr = None
+
+            bat = dm.get("batteryLevel")
+            try:
+                bat = int(bat) if bat is not None else None
+            except (TypeError, ValueError):
+                bat = None
+            volt = dm.get("voltage")
+            try:
+                volt = round(float(volt), 2) if volt is not None else None
+            except (TypeError, ValueError):
+                volt = None
+            cu = dm.get("channelUtilization")
+            try:
+                cu = round(float(cu), 1) if cu is not None else None
+            except (TypeError, ValueError):
+                cu = None
+            au = dm.get("airUtilTx")
+            try:
+                au = round(float(au), 1) if au is not None else None
+            except (TypeError, ValueError):
+                au = None
+
+            if is_local:
+                my_lat, my_lon = lat, lon
+                my_short, my_long, my_id = short_name, long_name, node_id
+                my_battery, ch_util, air_util = bat, cu, au
+
+            parsed.append({
+                "id": node_id,
+                "num": num,
+                "short_name": short_name[:6],
+                "long_name": long_name[:60],
+                "hw_model": str(user.get("hwModel") or ""),
+                "role": str(user.get("role") or "CLIENT"),
+                "is_local": is_local,
+                "online": online,
+                "last_heard": last_heard,
+                "age_s": age_s,
+                "snr": snr,
+                "hops_away": hops,
+                "lat": round(lat, 6) if lat is not None else None,
+                "lon": round(lon, 6) if lon is not None else None,
+                "alt": pos.get("altitude"),
+                "dist_km": None,
+                "battery": bat,
+                "voltage": volt,
+                "ch_util": cu,
+                "air_util_tx": au,
+                "uptime_s": dm.get("uptimeSeconds"),
+                "temp": round(float(em["temperature"]), 1) if em.get("temperature") is not None else None,
+                "humidity": round(float(em["relativeHumidity"]), 1) if em.get("relativeHumidity") is not None else None,
+                "pressure": round(float(em["barometricPressure"]), 1) if em.get("barometricPressure") is not None else None,
+            })
+
+        if my_lat is not None and my_lon is not None:
+            for n in parsed:
+                if not n["is_local"] and n["lat"] is not None and n["lon"] is not None:
+                    n["dist_km"] = _haversine_km(my_lat, my_lon, n["lat"], n["lon"])
+
+        parsed.sort(key=lambda n: (
+            0 if n["is_local"] else 1,
+            0 if n["online"] else 1,
+            -(n["last_heard"] or 0),
+            n["short_name"],
+        ))
+        stats = {
+            "online": sum(1 for n in parsed if n["online"]),
+            "total": len(parsed),
+            "with_pos": sum(1 for n in parsed if n["lat"] is not None and n["lon"] is not None),
+            "direct": sum(1 for n in parsed if not n["is_local"] and n["online"] and n["hops_away"] == 0),
+            "my_short": my_short,
+            "my_long": my_long,
+            "my_id": my_id,
+            "my_battery": my_battery,
+            "ch_util": ch_util,
+            "air_util_tx": air_util,
+        }
+        self._last_nodes = parsed
+        self._last_stats = stats
+        return parsed, stats
+
+    def nodes_snapshot(self):
+        cfg = read_mesh_conf()
+        with self.lock:
+            nodes, stats = self._collect_nodes_locked()
+            msgs = list(self.recent_msgs)[::-1][:15]
+            conn, err = self.connected, self.last_error
+        return {
+            "ts": time.time(),
+            "enabled": bool(cfg["enabled"]),
+            "connected": conn,
+            "error": err,
+            "map_active": bool(OVR.mesh_map),
+            "stats": dict(stats),
+            "nodes": list(nodes),
+            "messages": msgs,
+        }
+
+    def write_runtime(self):
+        try:
+            snap = self.nodes_snapshot()
+            st = snap["stats"]
+            payload = {
+                "ts": snap["ts"],
+                "enabled": snap["enabled"],
+                "connected": snap["connected"],
+                "error": snap["error"],
+                "map_active": snap["map_active"],
+                "online": st["online"],
+                "total": st["total"],
+                "with_pos": st["with_pos"],
+                "direct": st["direct"],
+                "my_short": st["my_short"],
+                "my_battery": st["my_battery"],
+                "ch_util": st["ch_util"],
+            }
+            write_json(MESH_RUN, payload, 0o644)
+        except Exception as e:
+            log("meshtastic runtime: %s" % e)
+
     def info(self):
-        return {"connected": self.connected, "error": self.last_error}
+        with self.lock:
+            _, st = self._collect_nodes_locked()
+            conn, err = self.connected, self.last_error
+        return {
+            "connected": conn,
+            "error": err,
+            "map_active": bool(OVR.mesh_map),
+            "online": st["online"],
+            "total": st["total"],
+            "with_pos": st["with_pos"],
+            "direct": st["direct"],
+            "my_short": st["my_short"],
+            "my_battery": st["my_battery"],
+            "ch_util": st["ch_util"],
+        }
 
     def start(self):
         """Wołane po zapisaniu ustawień z panelu WWW — tylko budzi pętlę połączenia (patrz
@@ -6006,7 +6293,13 @@ class MeshtasticBridge:
             log("meshtastic: utracono połączenie — ponowię za chwilę")
             self._disconnect_locked()
             self.last_error = "utracono połączenie"
+        self.write_runtime()
         self.wake.set()
+
+    def _on_node_updated(self, node=None, interface=None):
+        if interface is not None and interface is not self.iface:
+            return
+        self.write_runtime()
 
     def _loop(self):
         while True:
@@ -6019,11 +6312,17 @@ class MeshtasticBridge:
                         self._disconnect_locked()
                         self.wanted_key = key
                         self.last_error = ""
+                        if not cfg["enabled"]:
+                            self._last_nodes = []
+                            self._last_stats = {"online": 0, "total": 0, "with_pos": 0, "direct": 0,
+                                                "my_short": "", "my_long": "", "my_id": "",
+                                                "my_battery": None, "ch_util": None, "air_util_tx": None}
                         if cfg["enabled"]:
                             self._connect_locked(cfg)
+                self.write_runtime()
             except Exception as e:
                 log("meshtastic: pętla połączenia: %s" % e)
-            self.wake.wait(3 if self.connected else 15)
+            self.wake.wait(6 if self.connected else 15)
             self.wake.clear()
 
     def _connect_locked(self, cfg):
@@ -6035,6 +6334,7 @@ class MeshtasticBridge:
         if not self._subscribed:
             pub.subscribe(self._on_receive, "meshtastic.receive.text")
             pub.subscribe(self._on_lost, "meshtastic.connection.lost")
+            pub.subscribe(self._on_node_updated, "meshtastic.node.updated")
             self._subscribed = True
         try:
             if cfg["conn_type"] == "tcp":
@@ -6061,6 +6361,15 @@ class MeshtasticBridge:
             node = (getattr(interface, "nodes", None) or {}).get(packet.get("fromId"), {})
             user = node.get("user", {}) if isinstance(node, dict) else {}
             sender = user.get("longName") or user.get("shortName") or packet.get("fromId") or "?"
+            with self.lock:
+                self.recent_msgs.append({
+                    "ts": time.time(),
+                    "time": time.strftime("%H:%M"),
+                    "from_id": str(packet.get("fromId") or ""),
+                    "sender": str(sender)[:48],
+                    "text": text[:280],
+                    "general": bool(is_general),
+                })
             cfg = read_mesh_conf()
             cat = cfg["general"] if is_general else cfg["private"]
             if not cat.get("enabled"):
@@ -6103,10 +6412,11 @@ def check_user(name, pw):
     return u.get("role", "user") if hmac.compare_digest(h, u.get("hash", "")) else None
 
 
-USER_GET = ("/", "/logo.png", "/api/status", "/api/views", "/api/me", "/api/voices", "/api/radio", "/api/radio/search",
-            "/api/listen", "/api/screenshot", "/api/screen/live", "/api/nowplaying/art")
+USER_GET = ("/", "/logo.png", "/mesh-map", "/api/status", "/api/views", "/api/me", "/api/voices", "/api/radio", "/api/radio/search",
+            "/api/listen", "/api/screenshot", "/api/screen/live", "/api/nowplaying/art",
+            "/api/meshtastic", "/api/meshtastic/nodes")
 USER_POST = ("/api/view", "/api/bubble", "/api/say", "/api/audio", "/api/screen", "/api/radio/play", "/api/alert/stop",
-             "/api/radio/step", "/api/audio/toggle",
+             "/api/radio/step", "/api/audio/toggle", "/api/meshtastic/map",
              "/api/time", "/api/weather/say", "/api/message", "/api/brightness")
 
 
@@ -6602,7 +6912,7 @@ class Handler(BaseHTTPRequestHandler):
         return self.role is not None
 
     def allowed(self, method, path):
-        if self.role == "admin" or (method == "GET" and path.startswith("/font/")):
+        if self.role == "admin" or (method == "GET" and (path.startswith("/font/") or path.startswith("/api/meshtastic/tile/"))):
             return True
         if method == "GET":
             return path in USER_GET
@@ -6691,10 +7001,33 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/ping":   # bez logowania: wykrywanie kiosków w sieci (bez danych)
             return self.send(200, {"kecaj": True, "name": kiosk_name(), "hostname": os.uname().nodename, "version": PKG_VERSION,
                                    "pair": pair_is_open()})
-        if not self.authorized():
-            return self.deny()
-        if not self.allowed("GET", path):
-            return self.send(403, {"error": "brak uprawnień (konto domownika)"})
+        is_local = self.client_address[0] in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+        local_mesh_get = is_local and (path in ("/mesh-map", "/api/meshtastic/nodes") or path.startswith("/api/meshtastic/tile/"))
+        if not local_mesh_get:
+            if not self.authorized():
+                return self.deny()
+            if not self.allowed("GET", path):
+                return self.send(403, {"error": "brak uprawnień (konto domownika)"})
+        if path == "/mesh-map":
+            return self.send(200, MESH_MAP_PAGE.replace("<title>Mapa Meshtastic</title>",
+                                                        "<title>Meshtastic — %s</title>" % html.escape(kiosk_name()), 1),
+                             "text/html; charset=utf-8")
+        if path == "/api/meshtastic/nodes":
+            return self.send(200, MESH.nodes_snapshot() if MESH else {"enabled": False, "connected": False, "error": "",
+                                                                      "map_active": bool(OVR.mesh_map), "stats": {}, "nodes": [], "messages": []})
+        mtile = re.match(r"^/api/meshtastic/tile/(\d+)/(\d+)/(\d+)\.png$", path)
+        if mtile:
+            try:
+                data = fetch_osm_tile(int(mtile.group(1)), int(mtile.group(2)), int(mtile.group(3)))
+                self.send_response(200)
+                self.send_header("Content-Type", "image/png")
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "public, max-age=86400")
+                self.end_headers()
+                self.wfile.write(data)
+                return
+            except Exception as e:
+                return self.send(502, {"error": str(e)})
         if path == "/api/me":
             return self.send(200, {"role": self.role, "light": LIGHT})
         m = re.match(r"^/font/plex-mono-(400|500|600)\.ttf$", path)
@@ -6854,6 +7187,10 @@ class Handler(BaseHTTPRequestHandler):
             cfg["has_password"] = bool(pw)
             cfg.update(BRIDGE.info() if BRIDGE else {"connected": False, "error": ""})
             return self.send(200, cfg)
+        if path == "/api/meshtastic/map":
+            if body.get("toggle"):
+                return set_mesh_map(None)
+            return set_mesh_map(bool(body.get("on", not OVR.mesh_map)))
         if path == "/api/meshtastic":
             cfg = read_mesh_conf()
             cfg.update(MESH.info() if MESH else {"connected": False, "error": ""})
@@ -6909,12 +7246,15 @@ class Handler(BaseHTTPRequestHandler):
         return self.send(200, {"ok": True, "views": sorted(views)})
 
     def do_POST(self):
-        if self.path.split("?")[0] == "/api/pair/claim":
+        req_path = self.path.split("?")[0]
+        if req_path == "/api/pair/claim":
             return self.pair()
-        if not self.authorized():
-            return self.deny()
-        if not self.allowed("POST", self.path.split("?")[0]):
-            return self.send(403, {"error": "brak uprawnień (konto domownika)"})
+        is_local = self.client_address[0] in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+        if not (is_local and req_path == "/api/meshtastic/map"):
+            if not self.authorized():
+                return self.deny()
+            if not self.allowed("POST", req_path):
+                return self.send(403, {"error": "brak uprawnień (konto domownika)"})
         # Tylko ta sama strona dla żądań z przeglądarki (ochrona CSRF); klienci API nie wysyłają Origin.
         origin = self.headers.get("Origin")
         if origin and origin.split("://", 1)[-1] != self.headers.get("Host", ""):
@@ -7953,6 +8293,10 @@ class Handler(BaseHTTPRequestHandler):
             if BRIDGE:
                 BRIDGE.start()
             return "MQTT " + ("włączone: %s:%s, prefiks %s" % (cfg["host"], cfg["port"], cfg["prefix"]) if cfg["enabled"] else "wyłączone")
+        if path == "/api/meshtastic/map":
+            if body.get("toggle"):
+                return set_mesh_map(None)
+            return set_mesh_map(bool(body.get("on", not OVR.mesh_map)))
         if path == "/api/meshtastic":
             cfg = validate_mesh(body, read_mesh_conf())
             write_mesh_conf(cfg)
@@ -8254,6 +8598,8 @@ img.shot{display:block;width:100%;border-radius:var(--r);border:1px solid var(--
 <div id="qviews" class="chips"></div>
 <div class="quick" style="margin-top:10px">
 <button type="button" id="pscr">⏻ Ekran</button>
+<button type="button" id="pmeshmap" hidden>📡 Mapa Meshtastic</button>
+<a class="btn" id="pmeshopen" href="mesh-map" target="_blank" rel="noopener" hidden>Mapa tutaj ↗</a>
 </div>
 <details class="more adm"><summary>Więcej</summary>
 <div class="quick" style="margin-top:10px">
@@ -8705,8 +9051,13 @@ img.shot{display:block;width:100%;border-radius:var(--r);border:1px solid var(--
 <div class="row"><button type="button" class="primary" id="hapair">Paruj z HA</button></div>
 </section>
 <section class="card pane" role="tabpanel" id="mesh" aria-labelledby="h-mesh" hidden><h2 id="h-mesh">Meshtastic</h2>
-<p class="lead">Wiadomości z sieci Meshtastic (LoRa) pokazują się dymkiem na ekranie kiosku i/lub są czytane na głos — osobno dla wiadomości <b>ogólnych</b> (kanał, widzi je każdy w zasięgu) i <b>prywatnych</b> (do tego węzła). Kiosk tylko odbiera — nie wysyła.</p>
+<p class="lead">Wiadomości z sieci Meshtastic (LoRa) pokazują się dymkiem na ekranie kiosku i/lub są czytane na głos — osobno dla wiadomości <b>ogólnych</b> (kanał, widzi je każdy w zasięgu) i <b>prywatnych</b> (do tego węzła). Kiosk wyświetla też statystyki stacji online na ekranie i pozwala przełączyć ekran na mapę węzłów.</p>
 <p id="mhst" class="lead"></p>
+<div id="mhstats" class="row" style="margin:0 22px 12px;gap:8px;flex-wrap:wrap" hidden></div>
+<div class="row" style="margin:0 22px 14px">
+<button type="button" id="mhmapbtn" class="primary">🗺️ Pokaż mapę na ekranie</button>
+<a class="btn" href="mesh-map" target="_blank" rel="noopener">Otwórz mapę w przeglądarce ↗</a>
+</div>
 <form id="mhf">
 <label class="check"><input type="checkbox" id="mhen"> Włącz Meshtastic</label>
 <div class="field"><span class="lbl">Połączenie z węzłem</span>
@@ -8913,7 +9264,19 @@ async function loadStatus(){
       cell('Czas pracy', fmtUp(s.uptime_s)),
       ...(s.ro ? [cell('Dysk', 'tylko odczyt')] : []),
       ...(netChip(s.net) ? [cell('Połączenia', netChip(s.net))] : []),
+      ...(s.meshtastic && (s.meshtastic.connected || s.meshtastic.total > 0 || s.meshtastic.error) ? [cell('Meshtastic', okDot(s.meshtastic.connected, (s.meshtastic.connected ? ((s.meshtastic.online||0)+'/'+(s.meshtastic.total||0)+' online'+(s.meshtastic.with_pos?' · '+s.meshtastic.with_pos+' GPS':'')) : 'rozłączono')+(s.meshtastic.map_active?' · MAPA':'')))] : []),
       ...(s.now_playing && s.now_playing.state==='playing' ? [cell('Gra', [s.now_playing.artist, s.now_playing.title||s.now_playing.station].filter(Boolean).join(' — ').slice(0,60)+' ('+s.now_playing.source+')')] : []));
+    const ms=s.meshtastic||{}; const hasMesh=Boolean(ms.connected || ms.total > 0 || ms.map_active || ms.error);
+    $('pmeshmap').hidden=!hasMesh; $('pmeshopen').hidden=!hasMesh;
+    if(hasMesh){
+      const on=Boolean(ms.map_active);
+      $('pmeshmap').classList.toggle('on', on);
+      $('pmeshmap').textContent = on ? ('← Wróć z mapy ('+(ms.online||0)+'/'+(ms.total||0)+')') : ('🗺️ Mapa Meshtastic ('+(ms.online||0)+'/'+(ms.total||0)+' online)');
+    }
+    if($('mhmapbtn')){
+      $('mhmapbtn').textContent = ms.map_active ? '← Wróć z mapy na ekranie' : '🗺️ Pokaż mapę na ekranie';
+      $('mhmapbtn').classList.toggle('on', Boolean(ms.map_active));
+    }
     if(!volTouched && a.volume!=null){ $('vol').value=a.volume; $('volv').textContent=a.volume; }
     document.querySelectorAll('.view').forEach(v=>v.classList.toggle('on', v.dataset.name===s.view));
   }catch(e){ $('stat').replaceChildren(cell('Błąd', e.message)); }
@@ -9004,8 +9367,31 @@ async function loadMesh(){
   $('mhhost').value=m.tcp_host||''; $('mhport').value=m.serial_port||'';
   $('mhgen').checked=m.general.enabled; $('mhgenb').checked=m.general.bubble; $('mhgens').checked=m.general.say;
   $('mhpriv').checked=m.private.enabled; $('mhprivb').checked=m.private.bubble; $('mhprivs').checked=m.private.say;
-  $('mhst').replaceChildren(m.enabled ? okDot(m.connected, m.connected?'Połączono':('Brak połączenia'+(m.error?' — '+m.error:''))) : document.createTextNode('Meshtastic wyłączony.'));
+  $('mhst').replaceChildren(m.enabled ? okDot(m.connected, m.connected?'Połączono'+(m.my_short?' ('+m.my_short+')':''):('Brak połączenia'+(m.error?' — '+m.error:''))) : document.createTextNode('Meshtastic wyłączony.'));
+  const stBox=$('mhstats');
+  if(m.enabled){
+    stBox.hidden=false;
+    const pills=[
+      ['🟢 Online', String(m.online||0)],
+      ['📡 Stacje', String(m.total||0)],
+      ['📍 Z GPS', String(m.with_pos||0)],
+      ['⚡ Bezp.', String(m.direct||0)],
+    ];
+    if(m.my_battery!=null) pills.push(['🔋 Bateria', m.my_battery>100?'Zasilacz':(m.my_battery+'%')]);
+    if(m.ch_util!=null) pills.push(['📶 Kanał', m.ch_util+'%']);
+    stBox.replaceChildren(...pills.map(([k,v])=>{
+      const s=document.createElement('span');
+      s.style.cssText='display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:999px;background:var(--bg);border:1px solid var(--line);font-size:13px';
+      s.innerHTML='<span style="color:var(--muted)"></span><strong></strong>';
+      s.firstChild.textContent=k+':'; s.lastChild.textContent=v; return s;
+    }));
+  } else { stBox.hidden=true; }
+  $('mhmapbtn').textContent = m.map_active ? '← Wróć z mapy na ekranie' : '🗺️ Pokaż mapę na ekranie';
+  $('mhmapbtn').classList.toggle('on', Boolean(m.map_active));
 }
+const toggleMeshMap=()=>act(()=>post('api/meshtastic/map',{toggle:true})).then(()=>{ loadStatus(); loadMesh().catch(()=>{}); });
+$('pmeshmap').onclick=toggleMeshMap;
+$('mhmapbtn').onclick=toggleMeshMap;
 document.querySelectorAll('input[name=mhconn]').forEach(r=>r.onchange=()=>{ $('mhtcpf').hidden=$('mhconnser').checked; $('mhserf').hidden=$('mhconntcp').checked; });
 $('mhf').addEventListener('submit', e=>{ e.preventDefault(); act(()=>post('api/meshtastic',{
   enabled:$('mhen').checked, conn_type:$('mhconnser').checked?'serial':'tcp', tcp_host:$('mhhost').value.trim(), serial_port:$('mhport').value.trim(),
@@ -9850,6 +10236,505 @@ $('vnew').onclick=()=>vedOpen(null).catch(e=>toast(e.message,'err'));
 $('vfromscreen').onclick=()=>{ const n=(prompt('Nazwa widoku dla tego, co jest teraz na ekranie:')||'').trim(); if(n) act(()=>post('api/views',{name:n}), 'Zapisano widok „'+n+'”').then(loadViews); };
 fillHelp('kecaj/kiosk','192.168.0.1');
 loadVoices().catch(()=>{}); loadViews().catch(()=>{}); loadStatus(); setInterval(loadStatus, 15000);
+</script></body></html>
+"""
+
+
+MESH_MAP_PAGE = r"""<!doctype html>
+<html lang="pl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Mapa Meshtastic</title>
+<style>
+:root{
+  --bg:#090e13;--panel:#101720;--card:#141e29;--line:#223040;--ink:#eef4fa;--muted:#8fa3b8;
+  --mesh:#67ea94;--mesh-dim:rgba(103,234,148,.16);--cyan:#38bdf8;--amber:#f2a900;--bad:#ff6b6b;
+}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+html,body{width:100%;height:100%;overflow:hidden;background:var(--bg);color:var(--ink);
+  font:14px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;user-select:none}
+.wrap{display:flex;flex-direction:column;width:100%;height:100%}
+header{flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding:8px 14px;background:var(--panel);border-bottom:1px solid var(--line);z-index:20;flex-wrap:wrap}
+.brand{display:flex;align-items:center;gap:9px;min-width:0}
+.brand svg{width:24px;height:24px;flex-shrink:0}
+.brand h1{font-size:15px;font-weight:700;letter-spacing:.02em;white-space:nowrap}
+.brand .sub{font-size:12px;color:var(--muted);display:flex;align-items:center;gap:6px}
+.dot{width:8px;height:8px;border-radius:50%;display:inline-block;flex-shrink:0}
+.dot.on{background:var(--mesh);box-shadow:0 0 8px var(--mesh)}
+.dot.off{background:var(--bad)}
+.stats{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.pill{display:inline-flex;align-items:center;gap:5px;padding:4px 9px;border-radius:999px;
+  background:var(--card);border:1px solid var(--line);font-size:12px;color:var(--ink);white-space:nowrap}
+.pill svg{width:14px;height:14px;flex-shrink:0}
+.pill b{font-variant-numeric:tabular-nums}
+.pill.online{border-color:rgba(103,234,148,.45);background:rgba(103,234,148,.09);color:var(--mesh)}
+.actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.btn{display:inline-flex;align-items:center;gap:6px;padding:7px 12px;border-radius:8px;
+  background:var(--card);border:1px solid var(--line);color:var(--ink);font:600 13px/1 inherit;
+  cursor:pointer;text-decoration:none;transition:background .15s,border-color .15s}
+.btn svg{width:15px;height:15px;flex-shrink:0}
+.btn:hover{border-color:#3a5068;background:#192534}
+.btn.on{border-color:var(--mesh);background:var(--mesh-dim);color:var(--mesh)}
+.btn.back{background:#192736;border-color:#355270;color:#fff}
+.btn.back:hover{background:#22364c}
+.main{flex:1 1 auto;min-height:0;display:flex;position:relative;overflow:hidden}
+.stage{flex:1 1 auto;position:relative;overflow:hidden;background:#0b1117;touch-action:none;cursor:grab}
+.stage.drag{cursor:grabbing}
+.tiles{position:absolute;inset:0;overflow:hidden;pointer-events:none}
+.tiles.dark img{filter:invert(92%) hue-rotate(180deg) brightness(86%) contrast(94%) saturate(65%)}
+.tiles img{position:absolute;width:256px;height:256px;image-rendering:auto;opacity:0;transition:opacity .18s}
+.tiles img.ok{opacity:1}
+canvas.grid{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+svg.links{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:4}
+.markers{position:absolute;inset:0;pointer-events:none;z-index:6}
+.mk{position:absolute;transform:translate(-50%,-100%);pointer-events:auto;cursor:pointer;
+  display:flex;flex-direction:column;align-items:center}
+.mk-pin{display:inline-flex;align-items:center;gap:4px;padding:4px 8px;border-radius:999px;
+  background:rgba(16,23,32,.94);border:2px solid var(--muted);color:var(--ink);
+  font:700 12px/1.1 ui-monospace,Consolas,monospace;box-shadow:0 4px 14px rgba(0,0,0,.55);
+  white-space:nowrap;transition:transform .12s}
+.mk:hover .mk-pin,.mk.sel .mk-pin{transform:scale(1.1)}
+.mk.online .mk-pin{border-color:var(--mesh);box-shadow:0 0 0 3px rgba(103,234,148,.2),0 4px 14px rgba(0,0,0,.6)}
+.mk.local .mk-pin{border-color:var(--cyan);background:#0c2233;
+  box-shadow:0 0 0 4px rgba(56,189,248,.28),0 4px 16px rgba(0,0,0,.65)}
+.mk.offline .mk-pin{opacity:.72;border-color:#4b5c6e;color:#9eb0c2}
+.mk-pin svg{width:13px;height:13px;flex-shrink:0}
+.mk-tip{width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;
+  border-top:6px solid var(--muted);margin-top:-1px}
+.mk.online .mk-tip{border-top-color:var(--mesh)}
+.mk.local .mk-tip{border-top-color:var(--cyan)}
+.mk-bat{width:6px;height:6px;border-radius:50%;flex-shrink:0}
+.zoomctl{position:absolute;left:12px;bottom:14px;display:flex;flex-direction:column;gap:6px;z-index:10}
+.zoomctl button{width:38px;height:38px;border-radius:9px;background:rgba(16,23,32,.92);
+  border:1px solid var(--line);color:var(--ink);font:700 18px/1 inherit;cursor:pointer;
+  display:flex;align-items:center;justify-content:center;box-shadow:0 4px 12px rgba(0,0,0,.4)}
+.zoomctl button:hover{border-color:var(--mesh);color:var(--mesh)}
+.attrib{position:absolute;left:60px;bottom:14px;font-size:10px;color:rgba(160,180,200,.72);
+  background:rgba(9,14,19,.68);padding:2px 6px;border-radius:4px;z-index:9;pointer-events:none}
+.detail{position:absolute;left:12px;top:12px;width:min(320px,calc(100% - 24px));
+  background:rgba(16,23,32,.96);border:1px solid #2c4054;border-radius:12px;padding:12px 14px;
+  box-shadow:0 12px 32px rgba(0,0,0,.6);z-index:14}
+.detail[hidden]{display:none}
+.dhdr{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;margin-bottom:8px}
+.dname{font-size:15px;font-weight:700}
+.did{font:11px ui-monospace,Consolas,monospace;color:var(--muted)}
+.dclose{background:none;border:0;color:var(--muted);font-size:18px;cursor:pointer;padding:0 4px;line-height:1}
+.dgrid{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:8px}
+.dcell{background:rgba(9,14,19,.6);border:1px solid var(--line);border-radius:8px;padding:6px 8px}
+.dcell small{display:block;font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.dcell strong{font-size:13px;font-variant-numeric:tabular-nums}
+.side{width:300px;flex:0 0 300px;background:var(--panel);border-left:1px solid var(--line);
+  display:flex;flex-direction:column;min-height:0;z-index:12}
+.side.collapsed{display:none}
+.side-top{padding:10px;border-bottom:1px solid var(--line);display:flex;gap:6px}
+.side-top input{flex:1;min-width:0;padding:7px 10px;border-radius:8px;background:var(--bg);
+  border:1px solid var(--line);color:var(--ink);font-size:13px;outline:none}
+.side-top input:focus{border-color:var(--mesh)}
+.nlist{flex:1 1 auto;overflow:auto;padding:6px}
+.nrow{display:flex;align-items:center;gap:8px;padding:8px;border-radius:9px;cursor:pointer;
+  border:1px solid transparent;margin-bottom:4px;background:rgba(20,30,41,.55)}
+.nrow:hover{background:#182433;border-color:var(--line)}
+.nrow.sel{border-color:var(--mesh);background:rgba(103,234,148,.09)}
+.nbadge{min-width:44px;padding:4px 6px;border-radius:7px;text-align:center;
+  font:700 11px/1.1 ui-monospace,Consolas,monospace;background:var(--bg);border:1.5px solid #445668;color:var(--ink);flex-shrink:0}
+.nrow.online .nbadge{border-color:var(--mesh);color:var(--mesh)}
+.nrow.local .nbadge{border-color:var(--cyan);color:var(--cyan)}
+.nmeta{flex:1;min-width:0}
+.nmeta .nl{font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nmeta .ns{font-size:11px;color:var(--muted);display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.nicons{display:flex;flex-direction:column;align-items:flex-end;gap:3px;font-size:11px;color:var(--muted);flex-shrink:0}
+.msgs{flex:0 0 auto;max-height:140px;overflow:auto;border-top:1px solid var(--line);padding:8px 10px;background:#0c1219}
+.msgs h3{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin-bottom:5px}
+.mrow{font-size:12px;margin-bottom:4px;color:#d6e2ee;word-break:break-word}
+.mrow b{color:var(--mesh);font-weight:600}
+.mrow small{color:var(--muted);margin-right:4px}
+.empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+  pointer-events:none;z-index:8;text-align:center;padding:24px}
+.empty-card{background:rgba(16,23,32,.9);border:1px solid var(--line);border-radius:12px;padding:16px 22px;max-width:380px}
+@media (max-width:780px){
+  .side{position:absolute;right:0;top:0;bottom:0;width:min(300px,86vw);box-shadow:-8px 0 24px rgba(0,0,0,.6)}
+  .brand h1{font-size:14px}
+}
+</style></head><body>
+<div class="wrap">
+  <header>
+    <div class="brand">
+      <svg viewBox="0 0 24 24" fill="none" stroke="#67ea94" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="18" r="2.5"/><circle cx="19" cy="18" r="2.5"/>
+        <path d="M10.8 7.2 6.2 15.8M13.2 7.2l4.6 8.6M7.5 18h9"/>
+      </svg>
+      <div>
+        <h1>Meshtastic · Mapa stacji</h1>
+        <div class="sub"><span id="cdot" class="dot off"></span><span id="csub">Łączenie…</span></div>
+      </div>
+    </div>
+    <div class="stats" id="stats"></div>
+    <div class="actions">
+      <button type="button" class="btn" id="bonly" title="Pokaż tylko stacje online (ostatnie 2h)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M4.9 4.9a10 10 0 0 0 0 14.2M19.1 4.9a10 10 0 0 1 0 14.2"/></svg>
+        Tylko online
+      </button>
+      <button type="button" class="btn" id="btheme" title="Przełącz ciemną / jasną mapę">◐ Mapa</button>
+      <button type="button" class="btn" id="bfit" title="Dopasuj widok do wszystkich stacji">⊕ Centruj</button>
+      <button type="button" class="btn on" id="bside" title="Pokaż/ukryj listę stacji">☰ Lista</button>
+      <button type="button" class="btn back" id="bback">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+        Wróć do widoku
+      </button>
+    </div>
+  </header>
+  <div class="main">
+    <div class="stage" id="stage">
+      <canvas class="grid" id="grid"></canvas>
+      <div class="tiles dark" id="tiles"></div>
+      <svg class="links" id="links"></svg>
+      <div class="markers" id="markers"></div>
+      <div class="empty" id="empty" hidden><div class="empty-card" id="emptymsg"></div></div>
+      <div class="detail" id="detail" hidden></div>
+      <div class="zoomctl">
+        <button type="button" id="zin" aria-label="Przybliż">+</button>
+        <button type="button" id="zout" aria-label="Oddal">−</button>
+      </div>
+      <div class="attrib">© OpenStreetMap · Meshtastic LoRa</div>
+    </div>
+    <aside class="side" id="side">
+      <div class="side-top"><input type="search" id="q" placeholder="Szukaj stacji (nazwa, ID)…"></div>
+      <div class="nlist" id="nlist"></div>
+      <div class="msgs" id="msgs" hidden><h3>Ostatnie wiadomości</h3><div id="mlist"></div></div>
+    </aside>
+  </div>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+const IS_KIOSK = new URLSearchParams(location.search).get('kiosk') === '1';
+const TILE_SIZE = 256;
+let DATA = null;
+let onlyOnline = false;
+let darkMap = true;
+let selectedId = null;
+let hasFitted = false;
+let view = { lat: 52.069, lon: 19.480, z: 6 }; // środek Polski jako punkt startowy przed GPS
+const tileCache = new Map();
+
+function lon2x(lon, z){ return ((lon + 180) / 360) * Math.pow(2, z) * TILE_SIZE; }
+function lat2y(lat, z){
+  const r = Math.max(-85.05, Math.min(85.05, lat)) * Math.PI / 180;
+  return (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * Math.pow(2, z) * TILE_SIZE;
+}
+function x2lon(x, z){ return (x / (Math.pow(2, z) * TILE_SIZE)) * 360 - 180; }
+function y2lat(y, z){
+  const n = Math.PI - 2 * Math.PI * y / (Math.pow(2, z) * TILE_SIZE);
+  return 180 / Math.PI * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n)));
+}
+function esc(s){ const d=document.createElement('div'); d.textContent=s??''; return d.innerHTML; }
+function fmtAge(s){
+  if(s==null) return 'nigdy';
+  if(s<60) return s+' s temu';
+  if(s<3600) return Math.floor(s/60)+' min temu';
+  if(s<86400) return Math.floor(s/3600)+' h temu';
+  return Math.floor(s/86400)+' d temu';
+}
+function fmtBat(b){ if(b==null) return '—'; return b>100 ? '⚡ Zasilacz' : (b+'%'); }
+function batColor(b){ if(b==null) return '#64748b'; if(b>100) return '#38bdf8'; if(b>=50) return '#67ea94'; if(b>=20) return '#f2a900'; return '#ff6b6b'; }
+function roleIcon(role, isLocal){
+  if(isLocal) return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 11l9-7 9 7v9h-6v-6H9v6H3z"/></svg>';
+  const r = String(role||'').toUpperCase();
+  if(r.includes('ROUTER')||r.includes('REPEATER')) return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20v-7M8.5 10.5a5 5 0 0 1 7 0M5.5 7.5a9.5 9.5 0 0 1 13 0"/><circle cx="12" cy="13" r="1.5" fill="currentColor"/></svg>';
+  if(r.includes('TRACKER')) return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 21s7-6.2 7-11a7 7 0 1 0-14 0c0 4.8 7 11 7 11z"/><circle cx="12" cy="10" r="2.2"/></svg>';
+  if(r.includes('SENSOR')) return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 14.8V5a2 2 0 0 0-4 0v9.8a4 4 0 1 0 4 0z"/></svg>';
+  return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="7" y="4" width="10" height="16" rx="2"/><path d="M12 4V2"/></svg>';
+}
+function snrBars(snr){
+  if(snr==null) return '—';
+  const lvl = snr>=5?4:(snr>=0?3:(snr>=-7?2:1));
+  const col = lvl>=3?'#67ea94':(lvl===2?'#f2a900':'#ff6b6b');
+  let h='<span style="display:inline-flex;align-items:flex-end;gap:2px;height:12px;margin-right:5px">';
+  for(let i=1;i<=4;i++) h+='<i style="width:3px;height:'+(i*3)+'px;border-radius:1px;background:'+(i<=lvl?col:'#2b3b4c')+'"></i>';
+  return h+'</span>'+snr+' dB';
+}
+function worldToScreen(lat, lon){
+  const st = $('stage');
+  const cx = lon2x(view.lon, view.z), cy = lat2y(view.lat, view.z);
+  return { x: lon2x(lon, view.z) - cx + st.clientWidth / 2, y: lat2y(lat, view.z) - cy + st.clientHeight / 2 };
+}
+
+function drawGrid(){
+  const c = $('grid'), st = $('stage');
+  if(c.width !== st.clientWidth || c.height !== st.clientHeight){ c.width = st.clientWidth; c.height = st.clientHeight; }
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = darkMap ? '#0b1117' : '#e6eef5';
+  ctx.fillRect(0, 0, c.width, c.height);
+  ctx.strokeStyle = darkMap ? 'rgba(42,60,78,0.28)' : 'rgba(120,145,170,0.22)';
+  ctx.lineWidth = 1;
+  const step = 64;
+  const ox = -(lon2x(view.lon, view.z) % step), oy = -(lat2y(view.lat, view.z) % step);
+  ctx.beginPath();
+  for(let x = ox; x < c.width; x += step){ ctx.moveTo(x, 0); ctx.lineTo(x, c.height); }
+  for(let y = oy; y < c.height; y += step){ ctx.moveTo(0, y); ctx.lineTo(c.width, y); }
+  ctx.stroke();
+}
+
+function renderTiles(){
+  const box = $('tiles'), st = $('stage');
+  const w = st.clientWidth, h = st.clientHeight;
+  const z = Math.round(view.z);
+  const scale = Math.pow(2, view.z - z);
+  const tilePx = TILE_SIZE * scale;
+  const cx = lon2x(view.lon, z) * scale, cy = lat2y(view.lat, z) * scale;
+  const maxT = Math.pow(2, z);
+  const x0 = Math.floor((cx - w/2) / tilePx) - 1, x1 = Math.floor((cx + w/2) / tilePx) + 1;
+  const y0 = Math.floor((cy - h/2) / tilePx) - 1, y1 = Math.floor((cy + h/2) / tilePx) + 1;
+  const needed = new Set();
+  for(let ty = y0; ty <= y1; ty++){
+    if(ty < 0 || ty >= maxT) continue;
+    for(let tx = x0; tx <= x1; tx++){
+      const wx = ((tx % maxT) + maxT) % maxT;
+      const key = z+'/'+wx+'/'+ty;
+      needed.add(key);
+      let img = tileCache.get(key);
+      if(!img){
+        img = new Image();
+        img.decoding = 'async';
+        img.onload = () => img.classList.add('ok');
+        img.src = 'api/meshtastic/tile/' + key + '.png';
+        tileCache.set(key, img);
+        box.appendChild(img);
+      }
+      img.style.width = Math.ceil(tilePx + 0.5) + 'px';
+      img.style.height = Math.ceil(tilePx + 0.5) + 'px';
+      img.style.left = Math.round(tx * tilePx - cx + w/2) + 'px';
+      img.style.top = Math.round(ty * tilePx - cy + h/2) + 'px';
+    }
+  }
+  for(const [k, img] of tileCache.entries()){
+    if(!needed.has(k)){ img.remove(); tileCache.delete(k); }
+  }
+}
+
+function visibleNodes(){
+  if(!DATA || !Array.isArray(DATA.nodes)) return [];
+  const q = ($('q').value || '').trim().toLowerCase();
+  return DATA.nodes.filter(n => {
+    if(onlyOnline && !n.online) return false;
+    if(q && !(n.short_name.toLowerCase().includes(q) || n.long_name.toLowerCase().includes(q) || n.id.toLowerCase().includes(q))) return false;
+    return true;
+  });
+}
+
+function renderMapOverlay(){
+  const nodes = visibleNodes();
+  const positioned = nodes.filter(n => n.lat != null && n.lon != null);
+  const local = (DATA && DATA.nodes || []).find(n => n.is_local && n.lat != null && n.lon != null);
+  const mkBox = $('markers'), svg = $('links');
+  mkBox.replaceChildren();
+  let svgHtml = '';
+
+  if(local){
+    const lp = worldToScreen(local.lat, local.lon);
+    positioned.forEach(n => {
+      if(n.is_local || !n.online || n.hops_away !== 0) return;
+      const np = worldToScreen(n.lat, n.lon);
+      const col = n.snr != null && n.snr < -5 ? '#f2a900' : '#67ea94';
+      svgHtml += `<line x1="${lp.x.toFixed(1)}" y1="${lp.y.toFixed(1)}" x2="${np.x.toFixed(1)}" y2="${np.y.toFixed(1)}" stroke="${col}" stroke-opacity="0.55" stroke-width="2" stroke-dasharray="5,5"/>`;
+      if(n.dist_km != null || n.snr != null){
+        const mx = (lp.x + np.x)/2, my = (lp.y + np.y)/2;
+        const lbl = [n.dist_km!=null?(n.dist_km+' km'):'', n.snr!=null?(n.snr+' dB'):''].filter(Boolean).join(' · ');
+        svgHtml += `<rect x="${(mx-38).toFixed(1)}" y="${(my-9).toFixed(1)}" width="76" height="17" rx="8" fill="rgba(9,14,19,0.82)" stroke="rgba(103,234,148,0.35)"/>`;
+        svgHtml += `<text x="${mx.toFixed(1)}" y="${(my+3).toFixed(1)}" fill="#d8f5e3" font-size="10" font-family="ui-monospace,monospace" text-anchor="middle">${esc(lbl)}</text>`;
+      }
+    });
+  }
+  svg.innerHTML = svgHtml;
+
+  positioned.forEach(n => {
+    const p = worldToScreen(n.lat, n.lon);
+    const el = document.createElement('div');
+    el.className = 'mk ' + (n.is_local ? 'local' : (n.online ? 'online' : 'offline')) + (selectedId === n.id ? ' sel' : '');
+    el.style.left = Math.round(p.x) + 'px';
+    el.style.top = Math.round(p.y) + 'px';
+    const bdot = n.battery != null ? `<span class="mk-bat" style="background:${batColor(n.battery)}"></span>` : '';
+    el.innerHTML = `<div class="mk-pin">${roleIcon(n.role, n.is_local)}<span>${esc(n.short_name)}</span>${bdot}</div><div class="mk-tip"></div>`;
+    el.onclick = e => { e.stopPropagation(); selectNode(n.id, false); };
+    mkBox.appendChild(el);
+  });
+
+  const empty = $('empty');
+  if(!DATA || !DATA.enabled){
+    empty.hidden = false;
+    $('emptymsg').innerHTML = '<b>Meshtastic jest wyłączony</b><br><span style="color:var(--muted)">Włącz integrację w Panelu WWW → Połączenia → Meshtastic.</span>';
+  } else if(!positioned.length){
+    empty.hidden = false;
+    $('emptymsg').innerHTML = '<b>Brak stacji z pozycją GPS</b><br><span style="color:var(--muted)">Odebrano '+(DATA.stats.total||0)+' stacji ('+(DATA.stats.online||0)+' online), ale żadna nie wysłała jeszcze współrzędnych GPS.</span>';
+  } else {
+    empty.hidden = true;
+  }
+}
+
+function renderAll(){ drawGrid(); renderTiles(); renderMapOverlay(); }
+
+function fitAll(){
+  const pts = visibleNodes().filter(n => n.lat != null && n.lon != null);
+  if(!pts.length) return;
+  if(pts.length === 1){ view.lat = pts[0].lat; view.lon = pts[0].lon; view.z = 13; renderAll(); return; }
+  let minLat=90, maxLat=-90, minLon=180, maxLon=-180;
+  pts.forEach(p => { minLat=Math.min(minLat,p.lat); maxLat=Math.max(maxLat,p.lat); minLon=Math.min(minLon,p.lon); maxLon=Math.max(maxLon,p.lon); });
+  view.lat = (minLat + maxLat) / 2;
+  view.lon = (minLon + maxLon) / 2;
+  const st = $('stage');
+  const w = Math.max(200, st.clientWidth - 110), h = Math.max(200, st.clientHeight - 110);
+  let bestZ = 14;
+  for(let z = 16; z >= 3; z--){
+    const dx = Math.abs(lon2x(maxLon, z) - lon2x(minLon, z));
+    const dy = Math.abs(lat2y(minLat, z) - lat2y(maxLat, z));
+    if(dx <= w && dy <= h){ bestZ = z; break; }
+  }
+  view.z = Math.max(3, Math.min(15, bestZ));
+  renderAll();
+}
+
+function selectNode(id, center){
+  selectedId = id;
+  const n = (DATA && DATA.nodes || []).find(x => x.id === id);
+  const box = $('detail');
+  if(!n){ box.hidden = true; renderMapOverlay(); renderSidebar(); return; }
+  if(center && n.lat != null && n.lon != null){
+    view.lat = n.lat; view.lon = n.lon; if(view.z < 12) view.z = 13; renderAll();
+  } else {
+    renderMapOverlay();
+  }
+  const env = [n.temp!=null?(n.temp+'°C'):'', n.humidity!=null?(n.humidity+'% RH'):'', n.pressure!=null?(n.pressure+' hPa'):''].filter(Boolean).join(' · ');
+  box.hidden = false;
+  box.innerHTML = `
+    <div class="dhdr">
+      <div>
+        <div class="dname">${esc(n.long_name)} <span style="color:${n.is_local?'var(--cyan)':'var(--mesh)'};font-family:monospace">[${esc(n.short_name)}]</span></div>
+        <div class="did">${esc(n.id)} · ${esc(n.role)}${n.hw_model?' · '+esc(n.hw_model):''}</div>
+      </div>
+      <button type="button" class="dclose" id="dclose">×</button>
+    </div>
+    <div class="dgrid">
+      <div class="dcell"><small>Status</small><strong style="color:${n.online?'var(--mesh)':'var(--muted)'}">${n.is_local?'Węzeł lokalny':(n.online?'Online':'Offline')} · ${esc(fmtAge(n.age_s))}</strong></div>
+      <div class="dcell"><small>Sygnał / Skoki</small><strong>${n.is_local?'Lokalny':(snrBars(n.snr)+' · '+(n.hops_away===0?'Bezp.':(n.hops_away!=null?n.hops_away+' hop':'—')))}</strong></div>
+      <div class="dcell"><small>Zasilanie</small><strong style="color:${batColor(n.battery)}">${esc(fmtBat(n.battery))}${n.voltage!=null?' ('+n.voltage+' V)':''}</strong></div>
+      <div class="dcell"><small>Odległość / Wys.</small><strong>${n.dist_km!=null?(n.dist_km+' km'):'—'}${n.alt!=null?' · '+n.alt+' m':''}</strong></div>
+      ${n.ch_util!=null?`<div class="dcell"><small>Kanał / AirTX</small><strong>${n.ch_util}% / ${n.air_util_tx??'—'}%</strong></div>`:''}
+      ${n.lat!=null?`<div class="dcell"><small>GPS</small><strong style="font-size:11px;font-family:monospace">${n.lat.toFixed(4)}, ${n.lon.toFixed(4)}</strong></div>`:''}
+      ${env?`<div class="dcell" style="grid-column:1/-1"><small>Czujniki</small><strong>${esc(env)}</strong></div>`:''}
+    </div>`;
+  $('dclose').onclick = () => selectNode(null, false);
+  renderSidebar();
+}
+
+function renderHeader(){
+  if(!DATA) return;
+  const s = DATA.stats || {};
+  $('cdot').className = 'dot ' + (DATA.connected ? 'on' : 'off');
+  $('csub').textContent = !DATA.enabled ? 'Integracja wyłączona' : (DATA.connected ? ('Połączono' + (s.my_short ? ' · ' + s.my_short : '')) : ('Brak połączenia' + (DATA.error ? ' — ' + DATA.error : '')));
+  const pills = [
+    `<span class="pill online"><span class="dot on"></span><b>${s.online||0}</b> online</span>`,
+    `<span class="pill"><svg viewBox="0 0 24 24" fill="none" stroke="#8fa3b8" stroke-width="2"><circle cx="12" cy="5" r="2"/><circle cx="5" cy="18" r="2"/><circle cx="19" cy="18" r="2"/><path d="M12 7v4M10.5 12.5 6.5 16.5M13.5 12.5l4 4"/></svg><b>${s.total||0}</b> stacji</span>`,
+    `<span class="pill"><svg viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2"><path d="M12 21s7-6.2 7-11a7 7 0 1 0-14 0c0 4.8 7 11 7 11z"/><circle cx="12" cy="10" r="2"/></svg><b>${s.with_pos||0}</b> GPS</span>`,
+    `<span class="pill"><svg viewBox="0 0 24 24" fill="none" stroke="#f2a900" stroke-width="2"><path d="M13 2 3 14h9l-1 8 10-12h-9z"/></svg><b>${s.direct||0}</b> bezp.</span>`,
+  ];
+  if(s.my_battery != null) pills.push(`<span class="pill" style="color:${batColor(s.my_battery)}"><b>${esc(fmtBat(s.my_battery))}</b></span>`);
+  if(s.ch_util != null) pills.push(`<span class="pill">ChUtil <b>${s.ch_util}%</b></span>`);
+  $('stats').innerHTML = pills.join('');
+}
+
+function renderSidebar(){
+  const list = $('nlist');
+  const nodes = visibleNodes();
+  if(!nodes.length){
+    list.innerHTML = '<div style="padding:18px;text-align:center;color:var(--muted);font-size:13px">Brak pasujących stacji</div>';
+  } else {
+    list.replaceChildren(...nodes.map(n => {
+      const r = document.createElement('div');
+      r.className = 'nrow ' + (n.is_local?'local':(n.online?'online':'offline')) + (selectedId===n.id?' sel':'');
+      const gpsTag = n.lat != null ? (n.dist_km!=null ? (n.dist_km+' km') : '📍 GPS') : 'bez GPS';
+      const hopTag = n.is_local ? 'lokalny' : (n.hops_away===0?'bezp.':(n.hops_away!=null?n.hops_away+' hop':''));
+      r.innerHTML = `
+        <div class="nbadge">${esc(n.short_name)}</div>
+        <div class="nmeta">
+          <div class="nl">${esc(n.long_name)}</div>
+          <div class="ns"><span>${esc(n.is_local?'Twój węzeł':fmtAge(n.age_s))}</span>${hopTag?'<span>· '+esc(hopTag)+'</span>':''}<span>· ${esc(gpsTag)}</span></div>
+        </div>
+        <div class="nicons">
+          <span style="color:${batColor(n.battery)}">${esc(fmtBat(n.battery))}</span>
+          <span>${n.snr!=null?(n.snr+' dB'):''}</span>
+        </div>`;
+      r.onclick = () => selectNode(n.id, true);
+      return r;
+    }));
+  }
+  const msgs = (DATA && DATA.messages) || [];
+  $('msgs').hidden = !msgs.length;
+  if(msgs.length){
+    $('mlist').innerHTML = msgs.slice(0, 6).map(m => `<div class="mrow"><small>${esc(m.time)}</small><b>${esc(m.sender)}:</b> ${esc(m.text)}</div>`).join('');
+  }
+}
+
+async function poll(){
+  try{
+    const r = await fetch('api/meshtastic/nodes', {cache:'no-store'});
+    if(!r.ok) return;
+    DATA = await r.json();
+    renderHeader();
+    renderSidebar();
+    if(!hasFitted && DATA.nodes && DATA.nodes.some(n => n.lat != null)){
+      hasFitted = true;
+      fitAll();
+    } else {
+      renderMapOverlay();
+    }
+    if(selectedId) selectNode(selectedId, false);
+  }catch(e){}
+}
+
+// Pan & Zoom
+const st = $('stage');
+let drag = null, pinch = null;
+st.addEventListener('pointerdown', e => {
+  if(e.target.closest('.mk,.detail,.zoomctl')) return;
+  st.setPointerCapture(e.pointerId);
+  drag = { id: e.pointerId, x: e.clientX, y: e.clientY, cx: lon2x(view.lon, view.z), cy: lat2y(view.lat, view.z) };
+  st.classList.add('drag');
+});
+st.addEventListener('pointermove', e => {
+  if(!drag || e.pointerId !== drag.id) return;
+  view.lon = x2lon(drag.cx - (e.clientX - drag.x), view.z);
+  view.lat = Math.max(-85, Math.min(85, y2lat(drag.cy - (e.clientY - drag.y), view.z)));
+  renderAll();
+});
+const endDrag = e => { if(drag && e.pointerId === drag.id){ drag = null; st.classList.remove('drag'); } };
+st.addEventListener('pointerup', endDrag);
+st.addEventListener('pointercancel', endDrag);
+st.addEventListener('wheel', e => {
+  e.preventDefault();
+  const dz = e.deltaY < 0 ? 1 : -1;
+  view.z = Math.max(3, Math.min(17, Math.round(view.z + dz)));
+  renderAll();
+}, {passive:false});
+st.addEventListener('click', e => { if(!e.target.closest('.mk,.detail')) selectNode(null, false); });
+
+$('zin').onclick = () => { view.z = Math.min(17, Math.round(view.z + 1)); renderAll(); };
+$('zout').onclick = () => { view.z = Math.max(3, Math.round(view.z - 1)); renderAll(); };
+$('bfit').onclick = fitAll;
+$('bonly').onclick = () => { onlyOnline = !onlyOnline; $('bonly').classList.toggle('on', onlyOnline); renderMapOverlay(); renderSidebar(); };
+$('btheme').onclick = () => { darkMap = !darkMap; $('tiles').classList.toggle('dark', darkMap); $('btheme').classList.toggle('on', !darkMap); renderAll(); };
+$('bside').onclick = () => { const c = $('side').classList.toggle('collapsed'); $('bside').classList.toggle('on', !c); renderAll(); };
+$('q').oninput = () => { renderMapOverlay(); renderSidebar(); };
+$('bback').onclick = async () => {
+  if(IS_KIOSK){
+    try{ await fetch('api/meshtastic/map', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({on:false})}); }catch(e){}
+  } else {
+    location.href = './#/start';
+  }
+};
+if(!IS_KIOSK) $('bback').lastChild.textContent = ' Panel kiosku';
+window.addEventListener('resize', renderAll);
+renderAll();
+poll();
+setInterval(poll, 5000);
 </script></body></html>
 """
 

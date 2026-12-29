@@ -14,17 +14,22 @@ import json
 import os
 import subprocess
 import tempfile
+import threading
 import time
 import tkinter as tk
+import urllib.request
 
 BG, CARD, INK, MUTED, LINE = "#0E1216", "#151B21", "#F3F5F7", "#A3AEB9", "#26303A"
 AMBER, OK, BAD, DIM = "#F2A900", "#4ADE80", "#FF7A6B", "#4A5561"
+MESH_MINT, CYAN = "#67EA94", "#38BDF8"
 FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
 FONT_BOLD = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 NET = "/run/kiosk-netstatus.json"
+MESH = "/run/kiosk-mesh.json"
 UPD = "/run/kiosk-update.json"
 NOWP = "/run/kiosk-nowplaying.json"          # co gra (zapisuje kiosk-api co 3 s)
 NOWP_ART = "/run/kiosk-nowplaying-art"       # okładka z Home Assistant (jeśli jest)
+API_PORT = int(os.environ.get("KIOSK_API_PORT", "8088"))
 
 # Ikony 24×24 (ścieżki SVG, rysowane obrysem).
 ICONS = {
@@ -87,6 +92,96 @@ def render_icons(items, px, out):
         mvg += icon_mvg(name, item, pad + i * (px + gap), pad, scale, stroke)
     subprocess.run(["convert", "-size", "%dx%d" % (w, h), "xc:none", "-draw", "\n".join(mvg), "-background", BG,
                     "-flatten", "PNG24:" + out], check=True, timeout=20)
+
+
+def render_mesh_pill(m, px, out):
+    """Pigułka Meshtastic na ekranie: ikona sieci LoRa, liczba stacji online/wszystkich,
+    opcjonalnie ikona GPS i klikalna ikona mapy / powrotu."""
+    conn = bool(m.get("connected"))
+    map_on = bool(m.get("map_active"))
+    online = int(m.get("online") or 0)
+    total = int(m.get("total") or 0)
+    with_pos = int(m.get("with_pos") or 0)
+    accent = MESH_MINT if (conn and online > 0) else (AMBER if conn else BAD)
+    border_col = MESH_MINT if map_on else LINE
+    pad = max(7, px // 3)
+    h = pad * 2 + px
+    pt = max(11, int(px * 0.62))
+    scale = px / 24.0
+    stroke = 1.9 if px >= 22 else 2.2
+
+    # 1. Mała ikona Meshtastic (trójkąt połączonych węzłów LoRa)
+    mesh_icon = os.path.join(os.path.dirname(out), "m-ic.png")
+    mvg1 = ["push graphic-context", "scale %.3f,%.3f" % (scale, scale),
+            "fill none", "stroke '%s'" % accent, "stroke-width %.2f" % stroke,
+            "stroke-linecap round", "stroke-linejoin round",
+            "path 'M10.8 7.2 6.2 15.8'", "path 'M13.2 7.2 17.8 15.8'", "path 'M7.5 18h9'",
+            "circle 12,5 12,7.3", "circle 5,18 5,20.3", "circle 19,18 19,20.3"]
+    if not conn:
+        mvg1 += ["stroke '%s'" % BG, "stroke-width %.2f" % (stroke * 2.5), "line 3,3 21,21",
+                 "stroke '%s'" % BAD, "stroke-width %.2f" % stroke, "line 3,3 21,21"]
+    mvg1.append("pop graphic-context")
+    subprocess.run(["convert", "-size", "%dx%d" % (px, px), "xc:" + BG, "-draw", "\n".join(mvg1),
+                    "PNG24:" + mesh_icon], check=True, timeout=15)
+
+    # 2. Ikona akcji (mapa albo strzałka powrotu)
+    act_icon = os.path.join(os.path.dirname(out), "m-act.png")
+    act_col = MESH_MINT if map_on else CYAN
+    mvg2 = ["push graphic-context", "scale %.3f,%.3f" % (scale, scale),
+            "fill none", "stroke '%s'" % act_col, "stroke-width %.2f" % stroke,
+            "stroke-linecap round", "stroke-linejoin round"]
+    if map_on:
+        mvg2 += ["path 'M19 12H5'", "path 'M12 19l-7-7 7-7'"]
+    else:
+        mvg2 += ["path 'M3 6.5 9 4l6 2.5L21 4v13.5L15 20l-6-2.5L3 20z'", "path 'M9 4v13.5'", "path 'M15 6.5V20'"]
+    mvg2.append("pop graphic-context")
+    subprocess.run(["convert", "-size", "%dx%d" % (px, px), "xc:" + BG, "-draw", "\n".join(mvg2),
+                    "PNG24:" + act_icon], check=True, timeout=15)
+
+    parts = ["(", mesh_icon, ")"]
+    if conn:
+        stat_txt = "%d/%d" % (online, total) if total > 0 else "0"
+        parts += ["(", "-background", BG, "-fill", accent, "-font", FONT_BOLD, "-pointsize", str(pt),
+                  "label:" + esc(" " + stat_txt), ")"]
+        if with_pos > 0:
+            pin_icon = os.path.join(os.path.dirname(out), "m-pin.png")
+            ps = (px * 0.78) / 24.0
+            poff = (px - px * 0.78) / 2.0
+            mvg_p = ["push graphic-context", "translate %.1f,%.1f" % (poff, poff), "scale %.3f,%.3f" % (ps, ps),
+                     "fill none", "stroke '%s'" % CYAN, "stroke-width 2.1", "stroke-linecap round", "stroke-linejoin round",
+                     "path 'M12 21s6.5-5.8 6.5-10.5a6.5 6.5 0 1 0-13 0C5.5 15.2 12 21 12 21z'",
+                     "circle 12,10.5 12,12.5", "pop graphic-context"]
+            subprocess.run(["convert", "-size", "%dx%d" % (px, px), "xc:" + BG, "-draw", "\n".join(mvg_p),
+                            "PNG24:" + pin_icon], check=True, timeout=15)
+            parts += ["(", "-size", "%dx1" % max(4, px // 4), "xc:" + BG, ")",
+                      "(", pin_icon, ")",
+                      "(", "-background", BG, "-fill", MUTED, "-font", FONT, "-pointsize", str(max(10, int(pt * 0.85))),
+                      "label:" + esc(str(with_pos)), ")"]
+    else:
+        parts += ["(", "-background", BG, "-fill", BAD, "-font", FONT_BOLD, "-pointsize", str(pt),
+                  "label:" + esc(" offline"), ")"]
+
+    # Pionowy separator + ikona mapy/powrotu + krótki podpis
+    parts += [
+        "(", "-size", "%dx%d" % (max(8, px // 2), px), "xc:" + BG,
+        "-stroke", LINE, "-strokewidth", "1", "-draw", "line %d,3 %d,%d" % (max(4, px // 4), max(4, px // 4), px - 3), ")",
+        "(", act_icon, ")",
+        "(", "-background", BG, "-fill", act_col, "-font", FONT_BOLD, "-pointsize", str(max(10, int(pt * 0.86))),
+        "label:" + esc(" Powrót" if map_on else " Mapa"), ")",
+    ]
+
+    raw = os.path.join(os.path.dirname(out), "m-raw.png")
+    subprocess.run(["convert", "-respect-parentheses"] + parts +
+                   ["-background", BG, "-gravity", "center", "+append", "+repage",
+                    "-bordercolor", BG, "-border", "%dx%d" % (pad, pad), "PNG24:" + raw], check=True, timeout=20)
+    # Zaokrąglona ramka dopasowana do wymiarów złożonego paska
+    wh = subprocess.check_output(["identify", "-format", "%w %h", raw], text=True, timeout=10).split()
+    rw, rh = int(wh[0]), max(h, int(wh[1]))
+    rad = min(rh // 2, max(10, px // 2))
+    mvg_b = "fill none stroke '%s' stroke-width %.1f roundrectangle 0.8,0.8 %.1f,%.1f %d,%d" % (
+        border_col, 1.8 if map_on else 1.0, rw - 1.8, rh - 1.8, rad, rad)
+    subprocess.run(["convert", raw, "-gravity", "center", "-background", BG, "-extent", "%dx%d" % (rw, rh),
+                    "-draw", mvg_b, "PNG24:" + out], check=True, timeout=15)
 
 
 def render_card(u, width, out):
@@ -215,13 +310,60 @@ def main():
     np_lbl = tk.Label(np_win, borderwidth=0, highlightthickness=0, bg=CARD)
     np_lbl.pack()
     np_win.withdraw()
+    mesh_win = tk.Toplevel(root, cursor="hand2")
+    mesh_win.overrideredirect(True)
+    mesh_win.configure(bg=BG)
+    mesh_lbl = tk.Label(mesh_win, borderwidth=0, highlightthickness=0, bg=BG, cursor="hand2")
+    mesh_lbl.pack()
+    mesh_win.withdraw()
     state = {"icons": None, "card": None, "img_i": None, "img_c": None, "net_t": 0, "icons_on": False, "card_on": False,
-             "np": None, "img_n": None, "np_on": False}
+             "icons_w": 0, "np": None, "img_n": None, "np_on": False,
+             "mesh": None, "img_m": None, "mesh_on": False, "mesh_w": 0, "mesh_h": 0, "mesh_map": False, "mesh_click_t": 0}
+
+    def on_mesh_click(_ev=None):
+        now = time.time()
+        if now - state["mesh_click_t"] < 1.2:
+            return
+        state["mesh_click_t"] = now
+        def _send():
+            try:
+                req = urllib.request.Request(
+                    "http://127.0.0.1:%d/api/meshtastic/map" % API_PORT,
+                    data=b'{"toggle":true}',
+                    headers={"Content-Type": "application/json"},
+                )
+                with urllib.request.urlopen(req, timeout=8) as r:
+                    r.read()
+            except Exception as e:
+                print("meshtastic mapa: %s" % e, flush=True)
+        threading.Thread(target=_send, daemon=True).start()
+
+    mesh_lbl.bind("<Button-1>", on_mesh_click)
 
     def place(win, w, h, corner):
         x = ox + (margin if corner in ("tl", "bl") else sw - w - margin)
         y = oy + (margin if corner in ("tl", "tr") else sh - h - margin)
         win.geometry("%dx%d+%d+%d" % (w, h, x, y))
+
+    def place_mesh():
+        if not state["mesh_on"]:
+            return
+        mw, mh = state["mesh_w"], state["mesh_h"]
+        if state["mesh_map"]:
+            # Gdy na ekranie jest pełna mapa, pigułka Powrót ląduje na dole po środku (nie zasłania paska mapy ani zoomu)
+            x = ox + (sw - mw) // 2
+            y = oy + sh - mh - margin
+            mesh_win.geometry("%dx%d+%d+%d" % (mw, mh, x, y))
+            return
+        corner = a.corner if a.corner != "off" else "tl"
+        gap_x = max(8, px // 2)
+        iw = state["icons_w"] if state["icons_on"] else 0
+        if corner in ("tl", "bl"):
+            x = ox + margin + (iw + gap_x if iw else 0)
+        else:
+            x = ox + sw - margin - mw - (iw + gap_x if iw else 0)
+        y = oy + (margin if corner in ("tl", "tr") else sh - mh - margin)
+        mesh_win.geometry("%dx%d+%d+%d" % (mw, mh, x, y))
 
     def update_icons():
         net = read_json(NET)
@@ -240,6 +382,8 @@ def main():
         if not items or a.corner == "off":
             root.withdraw()
             state["icons_on"] = False
+            state["icons_w"] = 0
+            place_mesh()
             return
         try:
             path = os.path.join(tmp, "i.png")
@@ -247,11 +391,40 @@ def main():
             img = tk.PhotoImage(file=path)
             state["img_i"] = img
             icons.configure(image=img)
+            state["icons_w"] = img.width()
             place(root, img.width(), img.height(), a.corner)
             root.deiconify()
             state["icons_on"] = True
+            place_mesh()
         except Exception as e:
             print("ikony: %s" % e, flush=True)
+
+    def update_mesh():
+        m = read_json(MESH)
+        show = isinstance(m, dict) and bool(m.get("enabled")) and (time.time() - float(m.get("ts") or 0) < 180)
+        if not show:
+            if state["mesh_on"]:
+                mesh_win.withdraw()
+                state["mesh_on"] = False
+                state["mesh"] = None
+            return
+        key = json.dumps({k: m.get(k) for k in ("connected", "map_active", "online", "total", "with_pos")}, sort_keys=True)
+        if key == state["mesh"]:
+            return
+        state["mesh"] = key
+        try:
+            path = os.path.join(tmp, "m.png")
+            render_mesh_pill(m, px, path)
+            img = tk.PhotoImage(file=path)
+            state["img_m"] = img
+            mesh_lbl.configure(image=img)
+            state["mesh_w"], state["mesh_h"] = img.width(), img.height()
+            state["mesh_map"] = bool(m.get("map_active"))
+            state["mesh_on"] = True
+            place_mesh()
+            mesh_win.deiconify()
+        except Exception as e:
+            print("meshtastic pasek: %s" % e, flush=True)
 
     def update_card():
         u = read_json(UPD)
@@ -312,12 +485,15 @@ def main():
         if now - state["net_t"] >= 5:
             state["net_t"] = now
             update_icons()
+        update_mesh()
         update_card()
         update_nowplaying()
         if state["np_on"]:
             np_win.lift()
         if state["icons_on"]:
             root.lift()
+        if state["mesh_on"]:
+            mesh_win.lift()
         if state["card_on"]:
             card.lift()
         root.after(1000, tick)

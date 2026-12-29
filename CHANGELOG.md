@@ -1,5 +1,11 @@
 # Zmiany
 
+## 1.0.53 (2026-12-29)
+- **Meshtastic: statystyki stacji online na ekranie i interaktywna mapa węzłów (jak w aplikacji Meshtastic).**
+  - **Na ekranie kiosku (`kiosk-status`):** gdy Meshtastic jest włączony, obok ikon stanu wyświetla się kompaktowa pigułka z małymi ikonkami (ikona sieci LoRa, licznik stacji `online/wszystkie`, ikona pinu GPS z liczbą stacji z pozycją oraz klikalny przycisk **Mapa** / **Powrót**). Jedno dotknięcie/kliknięcie przełącza ekran na mapę i z powrotem.
+  - **Widok mapy stacji (`/mesh-map`):** pełnoekranowa, ciemna/jasna mapa OpenStreetMap (z lokalnym cache kafelków `/var/cache/kiosk-maptiles` i siatką awaryjną offline), znaczniki węzłów z nazwą skróconą, ikoną roli (Router/Repeater, Tracker, Czujnik, Klient, Węzeł lokalny), wskaźnikiem baterii, liniami bezpośredniego połączenia RF (0 hop) z odległością i SNR, wysuwaną kartą szczegółów stacji (telemetria, napięcie, ChUtil, wysokość, temperatura/wilgotność), wyszukiwaną listą wszystkich stacji, podglądem ostatnich wiadomości oraz przyciskiem **„← Wróć do widoku”**.
+  - **Panel WWW i Home Assistant (MQTT):** statystyki `online/total` oraz przycisk przełączania mapy na ekranie w Pilocie i zakładce Meshtastic, a w HA nowe encje: czujniki **„Meshtastic online”** i **„Meshtastic stacje”** oraz przełącznik **„Mapa Meshtastic”** (`<prefiks>/meshtastic/map/set`).
+
 ## 1.0.52 (2026-12-29)
 - **YouTube (kanały, transmisje na żywo i filmy): niezawodne odtwarzanie bez błędów `This video is not available` i bez zrywania HLS w MPD.**
   - **Bezpośredni resolver InnerTube (ANDROID / IOS):** kiosk nie polega już w pierwszej kolejności na domyślnych klientach `yt-dlp` (`android_vr` / `tv`), które na systemie bez środowiska JS zwracały „This video is not available” nawet dla aktywnych transmisji (szczególnie na kanałach parafialnych oznaczonych jako „dla dzieci”). Linki do kanałów (w tym `/c/...`, `/user/...`, `/@uchwyt`, `/channel/ID` — również z `/live`, `/streams` czy `?si=...`) rozwiązywane są bezpośrednio przez HTTP + `/live` + awaryjnie `/streams`, a dopiero w razie niepowodzenia używany jest fallback `yt-dlp` z `player_client=android,ios,mweb,web`.
