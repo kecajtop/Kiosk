@@ -418,7 +418,12 @@ public class MainActivity extends Activity {
             s.setDomStorageEnabled(true);
             s.setMediaPlaybackRequiresUserGesture(false);
             s.setSupportMultipleWindows(false);
-            s.setUserAgentString(s.getUserAgentString() + " KioskApp/1.8");
+            // Bez tego WebView ignoruje <meta name="viewport"> panelu i renderuje go tak, jakby
+            // to była strona desktopowa (węższa, pomniejszona) — panel jest zaprojektowany pod
+            // wąski ekran telefonu w pionie, więc ma to wyglądać 1:1 z szerokością ekranu.
+            s.setUseWideViewPort(true);
+            s.setLoadWithOverviewMode(true);
+            s.setUserAgentString(s.getUserAgentString() + " KioskApp/1.9");
             // Zoom (pinch) ekranu kiosku/podglądu: domyślnie WebView ma to wyłączone,
             // trzeba włączyć wprost; kontrolki na ekranie zbędne (gest wystarcza).
             s.setSupportZoom(true);
