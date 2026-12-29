@@ -1,5 +1,13 @@
 # Zmiany
 
+## 1.0.50 (2026-12-29)
+- **Jaśniejszy błąd dla linku do kanału YouTube bez aktywnej transmisji.** Gdy kanał
+  (`.../c/nazwa`, `.../@nazwa` itd.) nie nadaje akurat na żywo, `/live` czasem przekierowuje
+  na ostatnią (zakończoną/usuniętą/prywatną) transmisję zamiast wprost powiedzieć „nie ma teraz
+  na żywo” — kiosk pokazywał wtedy surowy błąd yt-dlp w stylu „This video is not available”.
+  Teraz w tym konkretnym przypadku komunikat mówi wprost: „ten kanał nie transmituje teraz na
+  żywo (spróbuj ponownie w czasie transmisji)”.
+
 ## 1.0.49 (2026-12-29)
 - **YouTube z Home Assistant bez zapisywania w ulubionych.** Nowa encja tekstowa
   „Odtwórz z adresu” (`<prefiks>/play/set`, auto-wykrycie MQTT) — wklej z karty encji

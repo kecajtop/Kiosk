@@ -1,9 +1,9 @@
 {
     "package": "kiosk-setup-light",
-    "version": "1:1.0.49",
-    "url": "https://raw.githubusercontent.com/kecajtop/Kiosk/main/releases/kiosk-setup-light_1.0.49_amd64.deb",
-    "sha256": "403821ae21218bf3a45e5e57098c58b96ac28f96edaaaeabbadbf8b34d721c55",
-    "size": 463826,
+    "version": "1:1.0.50",
+    "url": "https://raw.githubusercontent.com/kecajtop/Kiosk/main/releases/kiosk-setup-light_1.0.50_amd64.deb",
+    "sha256": "84169fbd20d6c92bfe3edb41fa501ceb7930df8b826a4fca90826980111c0027",
+    "size": 464258,
     "date": "2026-12-29",
-    "notes": "Nowa encja tekstowa w HA 'Odtworz z adresu' (play/set) - wklej dowolny adres, w tym link YouTube, bez zapisywania w ulubionych."
+    "notes": "Jasniejszy blad dla linku do kanalu YouTube bez aktywnej transmisji na zywo (zamiast surowego bledu yt-dlp)."
 }

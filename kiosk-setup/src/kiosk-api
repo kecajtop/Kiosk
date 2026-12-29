@@ -562,6 +562,12 @@ def resolve_youtube(url):
     if r.returncode != 0 or not stdout_lines:
         err_src = (r.stderr or r.stdout or "").strip()
         err_line = mask(err_src.splitlines()[-1][:200]) if err_src else "nieznany błąd"
+        # Kanał bez aktywnej transmisji: "/live" potrafi przekierować na ostatnią (zakończoną,
+        # usuniętą albo prywatną) transmisję zamiast zgłosić wprost "nie ma teraz na żywo" -
+        # stąd często właśnie "This video is not available", a nie coś bardziej opisowego.
+        if is_live and YOUTUBE_CHANNEL_RE.match(url) and "not available" in err_line.lower():
+            raise RuntimeError("ten kanał nie transmituje teraz na żywo (spróbuj ponownie w czasie "
+                                "transmisji) — szczegóły: %s" % err_line)
         raise RuntimeError("nie udało się pobrać strumienia z YouTube: %s" % err_line)
     stream = next((ln for ln in reversed(stdout_lines) if AUDIO_RE.match(ln)), "")
     if not stream:
