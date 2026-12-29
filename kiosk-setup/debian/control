@@ -1,5 +1,5 @@
 Package: kiosk-setup
-Version: 1:1.0.55
+Version: 1:1.0.56
 Section: admin
 Priority: optional
 Architecture: amd64

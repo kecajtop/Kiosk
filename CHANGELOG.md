@@ -1,5 +1,12 @@
 # Zmiany
 
+## 1.0.56 (2026-12-29)
+- **YouTube (live + VOD): całkowite usunięcie problemów z firewallem kiosku, `ffmpeg` na Ubuntu, Pythonem 3.8 i buforowaniem MPD:**
+  - **Automatyczne przepuszczanie YouTube i radia przez zaporę (`kiosk-firewall allow-host`):** domyślnie włączony firewall kiosku blokował połączenia wychodzące do `youtube.com` i serwerów CDN `*.googlevideo.com` (w tym przekierowania). Nowa komenda `kiosk-firewall allow-host` (z pamięcią w RAM `/run/kiosk-fw-extra` przetrwającą godzinne `refresh`) automatycznie dopuszcza hosty YouTube/CDN i radia w momencie odtwarzania.
+  - **Python pobiera segmenty HLS i podaje je przez `pipe:0` do `ffmpeg`:** usunięto problematyczną opcję `-rw_timeout` i bezpośrednie pobieranie HLS/HTTPS przez `ffmpeg` (źródło błędów i długiego buforowania w różnych wersjach `ffmpeg` na Ubuntu 20.04/22.04/24.04). Teraz `kiosk-api` sam pobiera playlistę `.m3u8` i strumieniuje segmenty `.ts` (ostatnie 2 segmenty = start w <1 s) z automatycznym odświeżaniem wygasającego manifestu dla transmisji 24/7.
+  - **Zgodność z Pythonem 3.8 i stabilność MPD:** zastąpiono `.removesuffix(".mp3")` funkcją zgodną z Pythonem 3.8 (Ubuntu 20.04), dodano flagi czystego strumienia MP3 (`-write_xing 0 -id3v2_version 0 -flush_packets 1`), usunięto 30-sekundowy limit bezczynności gniazda (który zrywał VOD po zapełnieniu bufora MPD), wyeliminowano wyścig podwójnego połączenia MPD, dodano `mpc clearerror` i rzetelne raportowanie błędów po 12 s zamiast fałszywego komunikatu „Odtwarzam”.
+  - **Szersze wsparcie linków i fallback:** rozpoznawane są też skrócone adresy kanałów (`youtube.com/NazwaKanalu`), `youtube-nocookie.com/embed/...`, klient `ANDROID_VR` jako 3. opcja InnerTube, preflight `Range` dla VOD oraz awaryjny potok `yt-dlp -o - | ffmpeg`.
+
 ## 1.0.55 (2026-12-29)
 - **Wyświetlanie timelapse'ów i filmów MP4 na ekranie kiosku:**
   - Dodano `--autoplay-policy=no-user-gesture-required` w `kiosk-layout` dla bezproblemowego automatycznego startu pełnoekranowego odtwarzacza timelapse'ów z dodatku **Timelapse RTSP 1.5.0**.

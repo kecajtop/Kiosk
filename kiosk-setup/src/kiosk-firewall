@@ -6,6 +6,7 @@
 #   sudo kiosk-firewall off      - zdejmij blokadę (internet bez ograniczeń)
 #   sudo kiosk-firewall refresh  - odśwież listę dozwolonych adresów (co godzinę z crona)
 #   sudo kiosk-firewall allow-github - dopuść serwery GitHuba (aktualizacja z gita; do odświeżenia listy)
+#   sudo kiosk-firewall allow-host HOST... - dopuść wskazane hosty (np. YouTube/radio przy włączonej zaporze)
 # Ograniczenie SSH/VNC/panelu do wybranych adresów: ADMIN_IPS w
 # /etc/kiosk-setup/firewall.conf (np. ADMIN_IPS='192.168.0.50,10.8.0.0/24').
 [ "$EUID" -eq 0 ] || { echo "Uruchom jako root: sudo kiosk-firewall ${1:-status}" >&2; exit 1; }
@@ -44,8 +45,10 @@ refresh() {
     case "$(host_of "$UPDATE_URL")" in
         github.com|*.github.com|*.githubusercontent.com) gh="$GITHUB_DOMAINS" ;;
     esac
+    local extra=""
+    [ -r /run/kiosk-fw-extra ] && extra=$(tr '\n' ' ' < /run/kiosk-fw-extra)
     # shellcheck disable=SC2086
-    fill_set kiosk_allowed "$(host_of "$KIOSK_URL")" "$(host_of "$UPDATE_URL")" $UBUNTU_DOMAINS $gh
+    fill_set kiosk_allowed "$(host_of "$KIOSK_URL")" "$(host_of "$UPDATE_URL")" $UBUNTU_DOMAINS $gh $extra
     set -f
     for u in $(printf '%s' "$KIOSK_RTSP_URLS" | tr ',' ' '); do cams+=("$(host_of "$u")"); done
     set +f
@@ -145,5 +148,21 @@ case "${1:-status}" in
                 for ip in $(getent ahostsv4 "$h" | awk '{print $1}' | sort -u); do ipset add kiosk_allowed "$ip" -exist; done
             done
         fi ;;
-    *)       sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+    allow-host)
+        shift
+        if active; then
+            for h in "$@"; do
+                [[ "$h" =~ ^[A-Za-z0-9._-]+$ ]] || continue
+                if is_ip "$h"; then
+                    ipset add kiosk_allowed "$h" -exist
+                else
+                    for ip in $(getent ahostsv4 "$h" | awk '{print $1}' | sort -u); do ipset add kiosk_allowed "$ip" -exist; done
+                fi
+                if ! grep -qxF "$h" /run/kiosk-fw-extra 2>/dev/null; then
+                    echo "$h" >> /run/kiosk-fw-extra
+                    tail -n 64 /run/kiosk-fw-extra > /run/kiosk-fw-extra.tmp 2>/dev/null && mv -f /run/kiosk-fw-extra.tmp /run/kiosk-fw-extra
+                fi
+            done
+        fi ;;
+    *)       sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

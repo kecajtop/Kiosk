@@ -1,9 +1,9 @@
 {
     "package": "kiosk-setup",
-    "version": "1:1.0.55",
-    "url": "https://raw.githubusercontent.com/kecajtop/Kiosk/main/releases/kiosk-setup_1.0.55_amd64.deb",
-    "sha256": "38f29c346ecd07c80d0359b8965dd8cb2bff2fb78f45d47649ae36117dc7c27d",
-    "size": 23099992,
+    "version": "1:1.0.56",
+    "url": "https://raw.githubusercontent.com/kecajtop/Kiosk/main/releases/kiosk-setup_1.0.56_amd64.deb",
+    "sha256": "42dce3836a41edfc4f49174c658f496fbce144fb52096d13f5a99cb84a400d95",
+    "size": 23102400,
     "date": "2026-12-29",
-    "notes": "Odtwarzanie timelapse'ow i filmow MP4 na ekranie kiosku: autoplay w Chromium + pelnoekranowy tryb wideo mpv w /api/alert (wspolpracuje z Timelapse RTSP 1.5.0)."
+    "notes": "YouTube (live + VOD): automatyczne przepuszczanie przez kiosk-firewall (allow-host), pobieranie segmentow HLS w Pythonie bez -rw_timeout w ffmpeg, zgodnosc z Pythonem 3.8, czysty strumien MP3 dla MPD bez zrywania po 30 s i potok awaryjny yt-dlp -> ffmpeg."
 }
