@@ -1,5 +1,17 @@
 # Zmiany
 
+## 1.0.51 (2026-12-29)
+- **Link do kanału YouTube: pewniejsze trafienie w aktualną transmisję.** Stare „zwyczajowe”
+  adresy kanału (`.../c/nazwa`, `.../user/nazwa`) bywały zawodne przy dopisywaniu `/live` —
+  yt-dlp potrafił trafić na nieaktualny/usunięty film zamiast bieżącej transmisji (stąd np.
+  „This video is not available” mimo że kanał realnie nadaje). Kiosk rozwiązuje teraz taki
+  adres najpierw do kanonicznego (`.../channel/ID` albo `.../@uchwyt`), pod którym `/live`
+  działa pewnie — tak jak robią to dedykowane serwisy do transmisji Mszy.
+- **Radio: „Do ulubionych” bez okienka `prompt()`.** Nazwa dla ulubionych to teraz zwykłe pole
+  tekstowe obok przycisku, nie wyskakujące okienko przeglądarki — które w niektórych
+  wbudowanych przeglądarkach (WebView) potrafiło się nie pokazać, przez co przycisk wyglądał
+  na niedziałający.
+
 ## 1.0.50 (2026-12-29)
 - **Jaśniejszy błąd dla linku do kanału YouTube bez aktywnej transmisji.** Gdy kanał
   (`.../c/nazwa`, `.../@nazwa` itd.) nie nadaje akurat na żywo, `/live` czasem przekierowuje

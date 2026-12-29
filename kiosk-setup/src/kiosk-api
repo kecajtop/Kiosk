@@ -74,6 +74,12 @@ YOUTUBE_RE = re.compile(r"^https?://(www\.|m\.|music\.)?(youtube\.com/(watch\?|l
 # sam w sobie nie wskazuje żadnego strumienia do zagrania: trzeba dopisać "/live", żeby yt-dlp
 # wyciągnął AKTUALNĄ transmisję na żywo tego kanału (typowy przypadek: parafia streamująca Mszę).
 YOUTUBE_CHANNEL_RE = re.compile(r"^https?://(www\.|m\.)?youtube\.com/(@[^/?#]+|c/[^/?#]+|channel/[^/?#]+|user/[^/?#]+)/?$", re.I)
+# "/c/nazwa" i "/user/nazwa" to stare, "zwyczajowe" adresy (alias) - w odróżnieniu od "/@uchwyt"
+# i "/channel/ID" (kanoniczne) potrafią zawodzić przy doklejaniu "/live" (yt-dlp czasem trafia
+# na niewłaściwy/nieaktualny film zamiast bieżącej transmisji) - dlatego najpierw rozwiązujemy
+# je do kanonicznego adresu kanału (patrz canonical_channel_url).
+YOUTUBE_CHANNEL_LEGACY_RE = re.compile(r"^https?://(www\.|m\.)?youtube\.com/(c|user)/[^/?#]+/?$", re.I)
+YOUTUBE_CHANNEL_CANON_RE = re.compile(r"^https?://(www\.|m\.)?youtube\.com/(@[^/?#]+|channel/[^/?#]+)/?$", re.I)
 DEV_RE = re.compile(r"^/dev/video[0-9]{1,2}$")
 HOST_RE = re.compile(r"^[A-Za-z0-9.\-:\[\]]{1,253}$")
 PREFIX_RE = re.compile(r"^[A-Za-z0-9_\-]+(/[A-Za-z0-9_\-]+)*$")
@@ -511,6 +517,8 @@ YT_CACHE = {}      # youtube_url -> (rozwiązany_url_strumienia, ważny_do_epoch
                    # kliknięciu play/pauza/play tej samej stacji.
 YT_CACHE_TTL = 3 * 3600
 YT_LIVE_CACHE_TTL = 60
+YT_CHANNEL_CANON = {}       # stary adres (/c/..., /user/...) -> (kanoniczny adres, ważny_do_epoch)
+YT_CHANNEL_CANON_TTL = 24 * 3600
 
 
 def ytdlp_bin():
@@ -539,6 +547,31 @@ def ytdlp_bin():
         return b
 
 
+def canonical_channel_url(url, ytdlp_bin_path):
+    """Stare adresy "zwyczajowe" (/c/nazwa, /user/nazwa) to tylko alias - dopisanie "/live"
+    wprost do nich bywa niepewne (yt-dlp potrafi trafić na nieaktualny/usunięty film zamiast
+    bieżącej transmisji). Rozwiązuje taki adres do kanonicznego (/channel/ID albo /@uchwyt),
+    pod którym "/live" działa pewnie - zwraca None, gdy się nie uda (apelujący wtedy po prostu
+    próbuje po staremu, z oryginalnym adresem)."""
+    now = time.time()
+    with YT_LOCK:
+        hit = YT_CHANNEL_CANON.get(url)
+        if hit and hit[1] > now:
+            return hit[0]
+    try:
+        r = subprocess.run([ytdlp_bin_path, "--skip-download", "--playlist-items", "1",
+                            "--print", "channel_url", url], capture_output=True, text=True, timeout=20)
+    except subprocess.TimeoutExpired:
+        return None
+    canon = next((ln.strip() for ln in reversed((r.stdout or "").splitlines())
+                  if YOUTUBE_CHANNEL_CANON_RE.match(ln.strip())), None)
+    if r.returncode != 0 or not canon:
+        return None
+    with YT_LOCK:
+        YT_CHANNEL_CANON[url] = (canon, now + YT_CHANNEL_CANON_TTL)
+    return canon
+
+
 def resolve_youtube(url):
     """Zamienia link YouTube (strona/film/stream na żywo) na bezpośredni adres strumienia
     audio, który MPD potrafi odtworzyć (MPD/mpc nie umie otworzyć samej strony YouTube).
@@ -555,7 +588,14 @@ def resolve_youtube(url):
     if not b:
         raise RuntimeError("yt-dlp nie jest zainstalowany i nie udało się go doinstalować "
                             "(sudo pip3 install --break-system-packages yt-dlp)")
-    fetch_url = url.rstrip("/") + "/live" if YOUTUBE_CHANNEL_RE.match(url) else url
+    fetch_url = url
+    if YOUTUBE_CHANNEL_RE.match(url):
+        base = url.rstrip("/")
+        if YOUTUBE_CHANNEL_LEGACY_RE.match(url):
+            canon = canonical_channel_url(url, b)
+            if canon:
+                base = canon.rstrip("/")
+        fetch_url = base + "/live"
     r = subprocess.run([b, "-f", "bestaudio/best", "--no-playlist", "--no-warnings", "-g", fetch_url],
                        capture_output=True, text=True, timeout=25)
     stdout_lines = [ln.strip() for ln in (r.stdout or "").splitlines() if ln.strip()]
@@ -8039,8 +8079,9 @@ img.shot{display:block;width:100%;border-radius:var(--r);border:1px solid var(--
 <div class="hint">Ulubione stacje są też w HA (lista „Radio”) i w harmonogramie (budzik z radiem, głośność narasta przez minutę). Wyszukiwarka: radio-browser.info.</div></div>
 <h3>Odtwórz z adresu</h3>
 <form id="pf" class="field"><label for="purl">Adres pliku, strumienia (mp3, radio, dzwonek) albo link YouTube</label>
-<div class="row"><input type="text" class="mono" id="purl" placeholder="http://192.168.0.1:8123/local/dzwonek.mp3 albo https://youtube.com/watch?v=..." style="flex:1;min-width:200px"><button type="submit">Odtwórz</button><button type="button" id="astop">Stop</button><button type="button" id="pfav" class="adm">Do ulubionych</button></div>
-<div class="hint">Link YouTube też zadziała — film, transmisja na żywo (.../live) albo sam link do kanału (.../@nazwa, .../c/nazwa) - z kanału kiosk sam weźmie jego aktualną transmisję na żywo. Strumień audio ściąga sam, yt-dlp doinstalowywany automatycznie przy pierwszym użyciu. „Do ulubionych” zapisuje dokładnie ten adres pod podaną nazwą.</div></form>
+<div class="row"><input type="text" class="mono" id="purl" placeholder="http://192.168.0.1:8123/local/dzwonek.mp3 albo https://youtube.com/watch?v=..." style="flex:1;min-width:200px"><button type="submit">Odtwórz</button><button type="button" id="astop">Stop</button></div>
+<div class="row" style="margin-top:6px"><input type="text" class="mono" id="pfavname" placeholder="nazwa dla ulubionych (np. Msza)" style="flex:1;min-width:160px" maxlength="80"><button type="button" id="pfav" class="adm">Do ulubionych</button></div>
+<div class="hint">Link YouTube też zadziała — film, transmisja na żywo (.../live) albo sam link do kanału (.../@nazwa, .../c/nazwa) - z kanału kiosk sam weźmie jego aktualną transmisję na żywo. Strumień audio ściąga sam, yt-dlp doinstalowywany automatycznie przy pierwszym użyciu. „Do ulubionych” zapisuje adres z pola wyżej pod podaną tu nazwą.</div></form>
 </section>
 <section class="card pane" role="tabpanel" id="interkom" aria-labelledby="h-interkom" hidden><h2 id="h-interkom">Wiadomość i interkom</h2>
 <p class="lead">Nagraj wiadomość, która zagra na kiosku, albo posłuchaj, co słychać przy kiosku.</p>
@@ -8599,10 +8640,10 @@ $('chimetest').onclick=()=>act(()=>post('api/audio',{test_chime:true}), 'Gong');
 $('voice').addEventListener('change', ()=>{ voiceHint(); if(ME==='admin') post('api/voices',{default:$('voice').value}).then(()=>toast('Domyślny głos zmieniony','okm')).catch(e=>toast(e.message,'err')); });
 $('pf').addEventListener('submit', e=>{ e.preventDefault(); act(()=>post('api/audio',{url:$('purl').value.trim()})); });
 $('pfav').onclick=async()=>{ const url=$('purl').value.trim(); if(!url){ toast('Podaj adres','err'); return; }
-  const n=(prompt('Nazwa dla ulubionych:', '')||'').trim(); if(!n) return;
+  const n=$('pfavname').value.trim(); if(!n){ toast('Podaj nazwę dla ulubionych','err'); $('pfavname').focus(); return; }
   if(!RADIO._loaded) await loadRadio().catch(()=>{});
   const st=(RADIO.stations||[]).filter(x=>x.name!==n).concat([{name:n.slice(0,80), url}]);
-  act(()=>post('api/radio',{stations:st}), 'Dodano do ulubionych: '+n).then(loadRadio); };
+  act(()=>post('api/radio',{stations:st}), 'Dodano do ulubionych: '+n).then(()=>{ $('pfavname').value=''; loadRadio(); }); };
 $('saytime').onclick=()=>act(()=>post('api/time',{date:$('tdate').checked, bubble:$('tbubble').checked, weather:$('tweather').checked, voice:$('voice').value}));
 $('sayweather').onclick=()=>act(()=>post('api/weather/say',{bubble:$('tbubble').checked, voice:$('voice').value}));
 function showW(){ const v=$('wsrc').value; document.querySelectorAll('[data-wsrc]').forEach(e=>{ e.hidden=e.dataset.wsrc!==v; }); }

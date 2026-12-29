@@ -1,9 +1,9 @@
 {
     "package": "kiosk-setup",
-    "version": "1:1.0.50",
-    "url": "https://raw.githubusercontent.com/kecajtop/Kiosk/main/releases/kiosk-setup_1.0.50_amd64.deb",
-    "sha256": "cefb626470fb8b4320615880e4243aeb75b2fcd57ab913dc011350d10ce8f2c8",
-    "size": 23081968,
+    "version": "1:1.0.51",
+    "url": "https://raw.githubusercontent.com/kecajtop/Kiosk/main/releases/kiosk-setup_1.0.51_amd64.deb",
+    "sha256": "6392fe3602486dca004ff0aebf7109f3741bf0cf16e9a7d65e8342ce76e1bcbd",
+    "size": 23082712,
     "date": "2026-12-29",
-    "notes": "Jasniejszy blad dla linku do kanalu YouTube bez aktywnej transmisji na zywo (zamiast surowego bledu yt-dlp)."
+    "notes": "Kanal YouTube: pewniejsze trafienie w aktualna transmisje (kanoniczny adres zamiast /c/ lub /user/). Do ulubionych: pole tekstowe zamiast okienka prompt()."
 }
