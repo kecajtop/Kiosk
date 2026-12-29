@@ -1,3 +1,14 @@
+## 1.14.0
+Pełna biblioteka **22 oficjalnych przykładów ESPHome LVGL** z dokumentacji `esphome.io` (do testowania jednym kliknięciem zarówno w **Emulatorze ekranu**, jak i w **Edytorze wizualnym**):
+
+- **Nowy moduł `esphomeExamples.ts` z pogrupowanym menu (`<optgroup>`) w pasku głównym i w Emulatorze:**
+  - **Cookbook ESPHome (`esphome.io/cookbook/lvgl/`):** Zegar analogowy (`meter` + `unscii_8` + `script`), Prognoza pogody (`GRID` + ikony MDI 100 px), Barometr pogodowy (`meter` + 3 kolorowe łuki `arc`), Sterowanie oświetleniem (`switch` + `slider` + sceny), Termostat / Klimat (półokrągły `arc` + `spinbox`), Odtwarzacz multimedialny (ikony MDI + głośność), Panel wielostronicowy z `top_layer` (nawigacja `buttonmatrix` + 3 strony + pasek statusu) oraz Sterowanie roletą / bramą.
+  - **Układy (`esphome.io/components/lvgl/layouts/`):** Minimalny „Hello World!”, układ `FLEX` (`ROW`, `ROW_WRAP`, `flex_grow`), Dashboard `GRID [CONTENT, FR(1)]` + `FLEX WRAP` oraz skrótowy układ `GRID` (`layout: 3x2`).
+  - **Wszystkie widgety (`esphome.io/components/lvgl/widgets/`):** `arc` (`NORMAL`, `REVERSE`, `SYMMETRICAL` + półokrągły), `bar` + `slider` (poziome i pionowe), `button` + `style_definitions` + globalny `theme:`, `buttonmatrix` (klawiatura PIN + `control` + `recolor`), `switch` + `checkbox`, `meter` (prędkościomierz z gradientowym `tick_style`), `dropdown` + `roller` + `spinbox` + `textarea`, `spinner` (`2s`, `60deg`) + `qrcode` + `led` + `line`, `tabview` (zakładki) oraz `tileview` + `msgbox` (kafelki i okno dialogowe).
+- **Usprawnienia parsera i układów odkryte podczas testów przykładów `esphome.io`:**
+  - Obsługa skrótowego zapisu siatki **`layout: NxM`** (np. `layout: 3x2` → `3` wiersze × `2` kolumny `FR(1)`, domyślne centrowanie komórek) w `lvglLayout.ts`.
+  - Zachowywanie właściwości `layout` i `pad_*` wewnątrz zakładek `tabview` oraz kafelków `tileview`, a także obsługa aliasu `body` i obiektowych przycisków w `msgbox` w `yamlConverter.ts`.
+
 ## 1.13.0
 Wierne odwzorowanie kart **`GRID`** z ikonami **MDI 100 px** (np. oficjalny przykład `weather_forecast` z dokumentacji ESPHome):
 

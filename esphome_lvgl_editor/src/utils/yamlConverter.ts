@@ -986,9 +986,17 @@ const parseWidget = (
               break;
             case 'msgbox':
               if (widgetData.title !== undefined) baseWidget.title = widgetData.title;
-              if (widgetData.text !== undefined) baseWidget.text = widgetData.text;
+              if (widgetData.text !== undefined) {
+                baseWidget.text = widgetData.text;
+              } else if (widgetData.body !== undefined) {
+                baseWidget.text = typeof widgetData.body === 'string' ? widgetData.body : (widgetData.body?.text ?? '');
+              }
               if (widgetData.close_button !== undefined) baseWidget.close_button = widgetData.close_button;
-              if (widgetData.buttons) baseWidget.buttons = widgetData.buttons;
+              if (widgetData.buttons) {
+                baseWidget.buttons = Array.isArray(widgetData.buttons)
+                  ? widgetData.buttons.map((b: any) => (typeof b === 'string' ? b : (b?.text ?? 'OK')))
+                  : widgetData.buttons;
+              }
               break;
             case 'buttonmatrix':
               if (widgetData.rows) baseWidget.rows = fixColorsDeep(widgetData.rows);
@@ -1018,6 +1026,10 @@ const parseWidget = (
                 baseWidget.tabs = widgetData.tabs.map((tab: any) => ({
                   ...(tab.id !== undefined ? { id: tab.id } : {}),
                   ...(tab.name !== undefined ? { name: tab.name } : {}),
+                  ...(tab.layout !== undefined ? { layout: tab.layout } : {}),
+                  ...(tab.pad_all !== undefined ? { pad_all: tab.pad_all } : {}),
+                  ...(tab.pad_row !== undefined ? { pad_row: tab.pad_row } : {}),
+                  ...(tab.pad_column !== undefined ? { pad_column: tab.pad_column } : {}),
                   widgets: Array.isArray(tab.widgets)
                     ? tab.widgets.map((cw: any, idx: number) => parseWidget(cw, idx, styles, fonts, colorMap))
                     : [],
@@ -1030,6 +1042,10 @@ const parseWidget = (
                   ...(tile.id !== undefined ? { id: tile.id } : {}),
                   row: tile.row ?? 0,
                   column: tile.column ?? 0,
+                  ...(tile.layout !== undefined ? { layout: tile.layout } : {}),
+                  ...(tile.pad_all !== undefined ? { pad_all: tile.pad_all } : {}),
+                  ...(tile.pad_row !== undefined ? { pad_row: tile.pad_row } : {}),
+                  ...(tile.pad_column !== undefined ? { pad_column: tile.pad_column } : {}),
                   widgets: Array.isArray(tile.widgets)
                     ? tile.widgets.map((cw: any, idx: number) => parseWidget(cw, idx, styles, fonts, colorMap))
                     : [],

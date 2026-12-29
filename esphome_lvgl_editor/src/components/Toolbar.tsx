@@ -3,6 +3,7 @@ import { Save, Upload, Download, Monitor, Code, Eye, FileJson, Clipboard, Undo, 
 import { useEditorStore } from '../store/editorStore';
 import { configToPagesYaml, parseFullESPHomeFile, reconstructFullESPHomeYaml } from '../utils/yamlConverter';
 import { DISPLAY_PRESETS } from '../config/widgetConfigs';
+import { EXAMPLE_GROUPS, OFFICIAL_ESPHOME_EXAMPLES } from '../data/esphomeExamples';
 import { EsphomeFileBrowser } from './EsphomeFileBrowser';
 import { ValidationStatus } from './ValidationStatus';
 import { VersionHistory } from './VersionHistory';
@@ -118,6 +119,25 @@ export const Toolbar: React.FC<ToolbarProps> = ({
     setOpenEsphomeOriginalContent(null);
     saveVersion(`Imported ${result.isFullFile ? 'full ESPHome file' : 'LVGL YAML'}`);
     if (result.issues.length > 0) setShowIssuesModal(true);
+  };
+
+  const handleLoadExample = (exampleId: string) => {
+    const ex = OFFICIAL_ESPHOME_EXAMPLES.find((e) => e.id === exampleId);
+    if (!ex) return;
+    try {
+      const result = parseFullESPHomeFile(ex.yaml);
+      loadConfig(result.lvglConfig);
+      setDisplaySize({ width: ex.width, height: ex.height });
+      setDisplayPreset('Custom');
+      setRawEsphomeYaml(null);
+      setLastImportIssues(result.issues);
+      setOpenEsphomePath(null);
+      setOpenEsphomeOriginalContent(null);
+      saveVersion(`Przykład ESPHome: ${ex.label}`);
+    } catch (error) {
+      const errorMsg = error instanceof Error ? error.message : String(error);
+      alert('Błąd ładowania przykładu:\n\n' + errorMsg);
+    }
   };
 
   const handlePasteCode = () => {
@@ -257,6 +277,27 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           <Clipboard size={14} />
           Paste
         </button>
+
+        <select
+          className="tb-select"
+          value=""
+          onChange={(e) => {
+            if (e.target.value) handleLoadExample(e.target.value);
+          }}
+          title="Załaduj oficjalny przykład z esphome.io (Cookbook, Układy, Widgety)"
+          style={{ maxWidth: '185px' }}
+        >
+          <option value="">Przykłady ESPHome ({OFFICIAL_ESPHOME_EXAMPLES.length})…</option>
+          {EXAMPLE_GROUPS.map((group) => (
+            <optgroup key={group} label={group}>
+              {OFFICIAL_ESPHOME_EXAMPLES.filter((ex) => ex.group === group).map((ex) => (
+                <option key={ex.id} value={ex.id}>
+                  {ex.label} ({ex.width}×{ex.height})
+                </option>
+              ))}
+            </optgroup>
+          ))}
+        </select>
 
         <EsphomeFileBrowser />
         <ValidationStatus />

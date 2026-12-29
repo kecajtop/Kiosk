@@ -89,15 +89,21 @@ export const parseLayoutInfo = (source: any, fallbackStyles?: Record<string, any
   const rowGap = Number(source?.pad_row ?? layoutObj?.pad_row ?? fallbackStyles?.pad_row ?? defaultGap);
   const columnGap = Number(source?.pad_column ?? layoutObj?.pad_column ?? fallbackStyles?.pad_column ?? defaultGap);
 
+  const gridShorthand = typeof rawLayout === 'string' ? /^(\d+)\s*[xX]\s*(\d+)$/.exec(rawLayout.trim()) : null;
   const gridCols = layoutObj?.grid_columns ?? layoutObj?.grid_cols ?? source?.grid_columns ?? source?.grid_cols;
   const gridRows = layoutObj?.grid_rows ?? source?.grid_rows;
-  const isGrid = layoutType === 'GRID' || (Array.isArray(gridCols) && gridCols.length > 0) || (Array.isArray(gridRows) && gridRows.length > 0);
+  const isGrid = layoutType === 'GRID' || Boolean(gridShorthand) || (Array.isArray(gridCols) && gridCols.length > 0) || (Array.isArray(gridRows) && gridRows.length > 0);
 
   if (isGrid) {
-    const colsArr = Array.isArray(gridCols) ? gridCols : [];
-    const rowsArr = Array.isArray(gridRows) ? gridRows : [];
-    const defCellX = String(layoutObj?.grid_cell_x_align ?? source?.grid_cell_x_align ?? 'START').toUpperCase();
-    const defCellY = String(layoutObj?.grid_cell_y_align ?? source?.grid_cell_y_align ?? 'START').toUpperCase();
+    const colsArr = Array.isArray(gridCols) && gridCols.length > 0
+      ? gridCols
+      : (gridShorthand ? Array.from({ length: Math.max(1, parseInt(gridShorthand[2], 10)) }, () => 'FR(1)') : []);
+    const rowsArr = Array.isArray(gridRows) && gridRows.length > 0
+      ? gridRows
+      : (gridShorthand ? Array.from({ length: Math.max(1, parseInt(gridShorthand[1], 10)) }, () => 'FR(1)') : []);
+    const fallbackCellAlign = gridShorthand ? 'CENTER' : 'START';
+    const defCellX = String(layoutObj?.grid_cell_x_align ?? source?.grid_cell_x_align ?? fallbackCellAlign).toUpperCase();
+    const defCellY = String(layoutObj?.grid_cell_y_align ?? source?.grid_cell_y_align ?? fallbackCellAlign).toUpperCase();
     return {
       mode: 'grid',
       gridTemplateColumns: colsArr.length > 0 ? colsArr.map(lvglTrackToCss).join(' ') : undefined,
