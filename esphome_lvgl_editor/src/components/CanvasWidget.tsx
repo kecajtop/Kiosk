@@ -638,8 +638,9 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
     else selectWidget(widget.id || '');
     setIsDragging(true);
     const autoSize = getAutoWidgetSize();
-    const width = typeof autoSize.width === 'number' ? autoSize.width : 100;
-    const height = typeof autoSize.height === 'number' ? autoSize.height : 50;
+    const estSize = estimateWidgetSize(widget);
+    const width = resolveDimPx(autoSize.width, boundsWidth, measuredBox?.width ?? estSize.width);
+    const height = resolveDimPx(autoSize.height, boundsHeight, measuredBox?.height ?? estSize.height);
     setDragStart({
       x: e.clientX,
       y: e.clientY,
@@ -656,8 +657,9 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
     setIsResizing(true);
     setResizeDirection(direction);
     const autoSize = getAutoWidgetSize();
-    const width = typeof autoSize.width === 'number' ? autoSize.width : 100;
-    const height = typeof autoSize.height === 'number' ? autoSize.height : 50;
+    const estSize = estimateWidgetSize(widget);
+    const width = resolveDimPx(autoSize.width, boundsWidth, measuredBox?.width ?? estSize.width);
+    const height = resolveDimPx(autoSize.height, boundsHeight, measuredBox?.height ?? estSize.height);
     setDragStart({
       x: e.clientX,
       y: e.clientY,
@@ -684,8 +686,9 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
           // Get current alignment
           const align = widget.align?.toUpperCase() || '';
           const autoSize = getAutoWidgetSize();
-          const widgetWidth = typeof autoSize.width === 'number' ? autoSize.width : 50;
-          const widgetHeight = typeof autoSize.height === 'number' ? autoSize.height : 50;
+          const estSize = estimateWidgetSize(widget);
+          const widgetWidth = resolveDimPx(autoSize.width, canvasWidth, measuredBox?.width ?? estSize.width);
+          const widgetHeight = resolveDimPx(autoSize.height, canvasHeight, measuredBox?.height ?? estSize.height);
           
           // Calculate new position based on alignment
           let newX = dragStart.origX + deltaX;
@@ -1685,16 +1688,18 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
 
   const { left, top } = getAlignedPosition();
   const autoSize = getAutoWidgetSize();
+  const estSize = estimateWidgetSize(widget);
+  const contentDrivenSize = widget.type === 'label' || widget.type === 'checkbox';
   const resolvedOuterW = widget.type === 'line'
     ? boundsWidth
     : (autoSize.width && autoSize.width !== 'SIZE_CONTENT'
-      ? (typeof autoSize.width === 'number' ? autoSize.width : resolveDimPx(autoSize.width, boundsWidth, 100))
-      : (widget.type === 'label' ? 'max-content' : 'auto'));
+      ? (typeof autoSize.width === 'number' ? autoSize.width : resolveDimPx(autoSize.width, boundsWidth, estSize.width))
+      : (contentDrivenSize ? 'max-content' : estSize.width));
   const resolvedOuterH = widget.type === 'line'
     ? boundsHeight
     : (autoSize.height && autoSize.height !== 'SIZE_CONTENT'
-      ? (typeof autoSize.height === 'number' ? autoSize.height : resolveDimPx(autoSize.height, boundsHeight, 50))
-      : (widget.type === 'label' ? 'max-content' : 'auto'));
+      ? (typeof autoSize.height === 'number' ? autoSize.height : resolveDimPx(autoSize.height, boundsHeight, estSize.height))
+      : (contentDrivenSize ? 'max-content' : estSize.height));
 
   const resizeHandleStyle: React.CSSProperties = {
     position: 'absolute',
@@ -1850,7 +1855,7 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
                 boxShadow: '0 2px 4px rgba(0,0,0,0.3)'
               }}
             >
-              {widget.width || 100}×{widget.height || 50}
+              {widget.width ?? (typeof resolvedOuterW === 'number' ? Math.round(resolvedOuterW) : (measuredBox ? Math.round(measuredBox.width) : 'auto'))}×{widget.height ?? (typeof resolvedOuterH === 'number' ? Math.round(resolvedOuterH) : (measuredBox ? Math.round(measuredBox.height) : 'auto'))}
             </div>
           )}
 

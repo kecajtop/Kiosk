@@ -1,3 +1,17 @@
+## 1.7.1
+Gruntowna poprawa układu interfejsu edytora oraz renderowania podglądu widgetów na płótnie (Canvas), żeby grafika przestała się rozjeżdżać w oknie Home Assistant (Ingress) i na mniejszych ekranach.
+
+- **Naprawa układu całego okna i paska narzędzi:**
+  - `Toolbar` nie rozpycha już okna na ponad 2000 px szerokości — przyciski mają jednolity kompaktowy styl (`.tb-btn`), poprawnie się zawijają (`flexWrap: wrap`), a `html, body, #root` blokują przypadkowe przewijanie całej strony.
+  - `DebugConsole` nie jest już przyklejona na stałe (`position: fixed; height: 250px`) nad dolną częścią płótna i paneli — stała się zwykłym elementem flex, domyślnie zwiniętym do 30 px paska na dole.
+  - Wszystkie panele boczne (`PageTree`, `WidgetPalette`, `PropertiesPanel`, `WidgetIdList`, `StylesPanel`) mają teraz `flexShrink: 0` i zoptymalizowane szerokości; panel `IDs` (dublujący `PageTree`) jest domyślnie schowany i przełączany przyciskiem w pasku narzędzi, podobnie jak paleta `Widgets`. W trybie `Split` podgląd i edytor YAML dzielą ekran równo (`flex: 1; minWidth: 0`).
+  - Pasek rozdzielczości w `Canvas` i `RealLvglPreview` został przeniesiony nad obszar płótna (nie nachodzi już na podgląd), a centrowanie z `margin: auto` zamiast `justifyContent: center` nie ucina górnej i lewej krawędzi przy dużych ekranach i powiększeniu (zoom > 100%).
+- **Naprawa renderowania i pozycjonowania widgetów na płótnie (`CanvasWidget.tsx`):**
+  - Wewnętrzne kontenery widgetów wypełniają teraz 100% swojej ramki (`width: 100%; height: 100%`), a niezwymiarowane widgety (`switch`, `slider`, `bar`, `arc`, `meter`, `dropdown`, `roller` itd.) dostają swoje rzeczywiste domyślne rozmiary LVGL zamiast zapadać się do 20×20 px.
+  - Poprawiono przeliczanie wymiarów procentowych (`"100%"`, `"50%"`) względem kontenera rodzica oraz pomiar rzeczywistego rozmiaru DOM (`useLayoutEffect`) dla wyrównań (`align: CENTER`, `RIGHT`, `BOTTOM`), w tym przy przeciąganiu i zmianie rozmiaru.
+  - Dodano obsługę układu `FLEX` dla kontenerów `obj` (`layout: FLEX` / `flex_flow`), dzięki czemu dzieci układają się w wierszu/kolumnie zamiast nakładać się w punkcie `(0, 0)`.
+  - Naprawiono rysowanie widgetów: `arc` (nowy render SVG z kątami `start_angle`/`end_angle`/`rotation` i zakresem `min_value`–`max_value`), `meter` (poprawna orientacja `0°` = godzina 3, obsługa `radial_offset`/`length` i pełnych łuków 360°), `slider`/`bar` (skala `min_value`–`max_value` i brak wystawania paska), `switch` (okrągła gałka `aspectRatio: 1/1`), `button` (respektowanie kolorów ze stylów), `dropdown`/`roller` (obsługa opcji rozdzielonych znakami nowej linii zamiast błędu).
+
 ## 1.7.0
 Kolejny przegląd wszystkich widgetów (po 1.6.3/1.6.4), tym razem wywołany prawdziwymi
 przykładami z configów ESPHome (manometr pogodowy z dwoma kolorowymi `arc`, zegar
