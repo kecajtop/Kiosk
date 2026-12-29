@@ -255,9 +255,15 @@ function card(k){
     const np=st.now_playing&&st.now_playing.state==='playing' ? [st.now_playing.artist, st.now_playing.title||st.now_playing.station].filter(Boolean).join(' — ') : '';
     if(np) c.append(el('div',{className:'np'}, '♪', el('span',{textContent:np})));
     const nv=netVal(st.net);
+    const os=s.os, osPend=os && !os.checking && os.upgradable && os.upgradable.length;
+    const osTxt=!os ? 'nie sprawdzono' : os.checking ? 'sprawdzam…' : os.error ? 'błąd' : !osPend ? 'aktualny'
+      : os.upgradable.length+' aktualiz'+(os.upgradable.length===1?'acja':(os.upgradable.length<5?'acje':'acji'));
+    const osStat=el('div',null,el('b',{textContent:'System'}), osPend?el('span',{className:'vbadge new', textContent:osTxt}):osTxt);
+    if(osPend) osStat.title=os.upgradable.map(p=>p.name+(p.current?' ('+p.current+' → '+p.candidate+')':'')).join(', ');
+    if(os && os.error) osStat.title=os.error;
     c.append(el('div',{className:'stats'}, stat('Ekran', (MODES[st.mode]||st.mode)+(st.view?' · '+st.view:'')), stat('Monitor', st.screen==='on'?'włączony':(st.screen==='off'?'wyłączony':'?')),
       stat('Kamery', String(st.camera_players)), stat('Czas pracy', fmtUp(st.uptime_s||0)), st.ro?stat('Dysk','tylko odczyt'):null, st.shutdown_in_s!=null?stat('Wyłączenie za', fmtUp(st.shutdown_in_s)):null,
-      k.schedule_next?stat('Harmonogram', fmtScheduleNext(k.schedule_next)):null, nv?stat('Sieć', nv, true):null));
+      k.schedule_next?stat('Harmonogram', fmtScheduleNext(k.schedule_next)):null, osStat, nv?stat('Sieć', nv, true):null));
     const sel=el('select',{'aria-label':'Widok','style':'min-height:42px'}); sel.append(el('option',{value:'',textContent:'— widok —'}));
     (s.views||[]).forEach(v=>sel.append(el('option',{value:v,textContent:v,selected:v===st.view})));
     sel.onchange=()=>{ if(sel.value) kpost(k,'/api/view',{name:sel.value},'Widok „'+sel.value+'”'); };
@@ -271,8 +277,12 @@ function card(k){
     del.onclick=()=>{ if(confirm('Usunąć '+k.host+' z listy? (kiosk działa dalej)')) api('api/kiosks/'+k.id,{method:'DELETE'}).then(()=>{ toast('Usunięto z listy','good'); load(); }).catch(e=>toast(e.message,'bad')); };
     const off=el('button',{type:'button', className:'danger', textContent:'Wyłącz'});
     off.onclick=()=>{ if(confirm('Wyłączyć kiosk '+(st.name||k.host)+'?'+(hasPower(k)&&k.power.relay?' Po zamknięciu systemu przekaźnik odetnie prąd.':' Włączysz go przyciskiem albo przez WOL / przekaźnik.'))) busy(off,()=>pwr(k,'off')); };
+    const osck=el('button',{type:'button', textContent:'Sprawdź aktualizacje systemu'});
+    osck.onclick=()=>busy(osck,()=>kpost(k,'/api/os/check',{},'Sprawdzam aktualizacje systemu…'));
+    const osup=osPend ? el('button',{type:'button', textContent:'Zainstaluj aktualizacje systemu ('+os.upgradable.length+')'}) : null;
+    if(osup) osup.onclick=()=>{ if(confirm('Zainstalować wszystkie dostępne aktualizacje systemu (apt upgrade) na '+(st.name||k.host)+'? Może to potrwać kilka minut.')) busy(osup,()=>kpost(k,'/api/os/upgrade',{},'Aktualizacja systemu uruchomiona')); };
     open.classList.add('wide'); if(upb) upb.classList.add('wide');
-    c.append(el('div',{className:'acts'}, open, upb, scr, sel), el('details',{className:'more'}, el('summary',{textContent:'Więcej'}), el('div',{className:'acts'}, powerBtn(k), scheduleBtn(k), calBtn(k), off, el('div',{className:'wide'}, del))));
+    c.append(el('div',{className:'acts'}, open, upb, scr, sel), el('details',{className:'more'}, el('summary',{textContent:'Więcej'}), el('div',{className:'acts'}, powerBtn(k), scheduleBtn(k), calBtn(k), osck, osup, off, el('div',{className:'wide'}, del))));
   } else {
     const del=el('button',{type:'button', className:'danger', textContent:'Usuń z listy'});
     del.onclick=()=>{ if(confirm('Usunąć '+k.host+' z listy?')) api('api/kiosks/'+k.id,{method:'DELETE'}).then(load); };
@@ -348,7 +358,8 @@ function render(){
 }
 async function refresh(k){
   try{ const st=await api('k/'+k.id+'/api/status'); const v=await api('k/'+k.id+'/api/views').catch(()=>({}));
-       STATE[k.id]={status:st, views:Object.keys(v||{})}; }
+       const os=await api('k/'+k.id+'/api/os').catch(()=>null);
+       STATE[k.id]={status:st, views:Object.keys(v||{}), os}; }
   catch(e){ STATE[k.id]={error:e.message}; }
 }
 const vparts=v=>String(v||'').replace(/^\d+:/,'').split(/[^0-9]+/).filter(Boolean).map(Number);

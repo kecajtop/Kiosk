@@ -39,7 +39,7 @@ ENTITY_RE = re.compile(r"^(switch|light|input_boolean|button|script)\.[a-z0-9_]{
 SCHED_TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 DAY_KEYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]   # kolejność wg time.struct_time.tm_wday (0=pon)
 LOCK = threading.Lock()
-ADDON_VERSION = "1.6.2"          # = version w config.yaml (tylko zapasowe, gdy brak SUPERVISOR_TOKEN)
+ADDON_VERSION = "1.6.3"          # = version w config.yaml (tylko zapasowe, gdy brak SUPERVISOR_TOKEN)
 RAW = "https://raw.githubusercontent.com/kecajtop/Kiosk/main/"
 _LATEST = {"t": 0, "data": None}
 

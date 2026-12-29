@@ -1,3 +1,6 @@
+## 1.6.3
+- **Informacje o dostępnych aktualizacjach systemu operacyjnego (apt), nie tylko o samej wersji kiosk-setup.** Każda karta kiosku pokazuje teraz w statystykach pozycję „System”: nie sprawdzono / aktualny / liczbę dostępnych aktualizacji (z listą pakietów po najechaniu). W sekcji „Więcej” doszły przyciski **„Sprawdź aktualizacje systemu”** i (gdy są dostępne) **„Zainstaluj aktualizacje systemu (N)”** — wywołują te same, istniejące już w `kiosk-api` punkty `/api/os/check` i `/api/os/upgrade` przez istniejący mostek `/k/<id>/…`, bez żadnych zmian w `kiosk-setup`.
+
 ## 1.6.2
 - **Naprawa: „Najnowsze wydanie” w panelu potrafiło pokazywać wersję sprzed kilku poprzednich aktualizacji kiosk-setup (np. 1.0.59, gdy kiosk już miał 1.0.62).** Dwie przyczyny naraz: panel w przeglądarce wczytywał tę informację tylko raz, przy otwarciu strony, i trzymał ją bez odświeżania choćby karta stała otwarta cały dzień; a serwer dodatku cache'ował odpowiedź z GitHuba na całą godzinę i mógł też dostać starszą wersję pliku z CDN-a (`raw.githubusercontent.com`). Teraz: przeglądarka odświeża tę informację co 5 min (nie tylko przy starcie), serwer skraca cache do 10 min i dokleja znacznik czasu do adresu, żeby ominąć cache CDN-a, a chwilowy błąd pobierania nie zamazuje już poprzednich, dobrych danych.
 
