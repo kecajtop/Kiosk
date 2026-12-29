@@ -1,9 +1,9 @@
 {
     "package": "kiosk-setup",
-    "version": "1:1.0.69",
-    "url": "https://raw.githubusercontent.com/kecajtop/Kiosk/main/releases/kiosk-setup_1.0.69_amd64.deb",
-    "sha256": "0496c7d022b502fc365178f4af1fe2ba182f47fbad3655aa299a91cd307688e1",
-    "size": 23338502,
+    "version": "1:1.0.70",
+    "url": "https://raw.githubusercontent.com/kecajtop/Kiosk/main/releases/kiosk-setup_1.0.70_amd64.deb",
+    "sha256": "4fb6000e163ae61f32cb605bdf914bca8ad9c79beebd779be653cf435ebf8e6c",
+    "size": 23339596,
     "date": "2026-12-29",
-    "notes": "Stonowana, elegancka kolorystyka panelu WWW (koniec z jaskrawym zoltym/pomaranczowym): spokojny blekit na przyciskach glownych, zakladkach, suwakach i blokach URL/kodu."
+    "notes": "Odtwarzacz 8-bit: pobieranie plikow muzycznych z zewnetrznych zrodel (HVSC/Mod Archive/Zophar's/VGMRips/Modland) na zadanie, bez dolaczania ich do pakietu. Naprawa: wbudowane utwory demo .mod odtwarzaly sie ulamek sekundy i odtwarzacz przeskakiwal do kolejnego w kolko - dodano odtwarzanie w tempie rzeczywistym."
 }

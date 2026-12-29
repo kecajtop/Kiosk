@@ -1,5 +1,9 @@
 # Zmiany
 
+## 1.0.70 (2026-12-29)
+- **Odtwarzacz 8-bit/MS-DOS: pobieranie plików z zewnętrznych źródeł na żądanie.** Zamiast dołączać do repozytorium/pakietu cudzą (często chronioną prawem autorskim) muzykę demosceny, dodano w zakładce Retro sekcję **„Pobierz z internetu”** (tylko dla administratora): pole na adres URL pojedynczego pliku lub paczki `.zip` oraz przycisk pobierania, wraz z odnośnikami do znanych publicznych archiwów (HVSC/DeepSID, The Mod Archive, Zophar's Domain, VGMRips, Modland). Nowy endpoint `POST /api/retro/download` ściąga plik tymczasowo (limit 50 MB, tylko `http(s)://`) i dokłada go do biblioteki tym samym mechanizmem co ręczne wgrywanie — nic nie jest trzymane na stałe w repozytorium, dokładnie tak jak odtwarzanie YouTube czy pobieranie głosów Piper.
+- **Naprawa: wbudowane utwory demo `.mod` odtwarzały się ułamek sekundy i odtwarzacz od razu przeskakiwał do kolejnego utworu w kółko.** Generator dźwięku (zarówno wbudowany syntezator Pythona, jak i natywne dekodery) liczył dźwięk szybciej niż czas jego rzeczywistego odtwarzania (nawet ~8× szybciej niż czas rzeczywisty), więc cały utwór trafiał do bufora `aplay` niemal natychmiast, a pętla odtwarzacza uznawała utwór za zakończony i — przy domyślnie włączonym zapętleniu — włączała kolejny, zanim poprzedni naprawdę się skończył. Dodano odtwarzanie w tempie rzeczywistym (dopasowanie do zegara) w obu ścieżkach dekodowania.
+
 ## 1.0.69 (2026-12-29)
 - **Stonowana, nowoczesna kolorystyka panelu WWW (koniec z jaskrawym żółtym/pomarańczowym):**
   - Zastąpiono rażący neonowy bursztyn/żółć (`#F59E0B` / `#FB923C`) spokojnym, eleganckim błękitem łupkowym (`#2563EB` → `#3B82F6` z białym tekstem na przyciskach głównych i aktywnych zakładkach, stonowany `#60A5FA` na zaznaczeniach, suwakach i checkboxach).

@@ -7589,6 +7589,7 @@ class RetroPlayer:
             if eng_name == "builtin-mod":
                 gen = _synth_mod_chunks(filepath, stop_ev, pause_ev)
                 t0 = time.monotonic()
+                audio_s = 0.0
                 for raw in gen:
                     if stop_ev.is_set():
                         break
@@ -7597,6 +7598,14 @@ class RetroPlayer:
                     if aplay.stdin:
                         aplay.stdin.write(out_b)
                     self.bars, self.wave, self.vu_l, self.vu_r = bars, wave, vl, vr
+                    audio_s += (len(raw) // 4) / 44100.0
+                    # Syntezator liczy próbki dużo szybciej niż realny czas odtwarzania (brak
+                    # własnego taktowania) — bez tego "cały" utwór potrafił policzyć się i trafić
+                    # na stdin aplay w ułamek sekundy, a odtwarzacz od razu (przy włączonym
+                    # domyślnie "loop") przeskakiwał dalej, w kółko, przez wszystkie utwory.
+                    now = time.monotonic() - t0
+                    if audio_s > now:
+                        time.sleep(audio_s - now)
                     self.elapsed = time.monotonic() - t0
                     self.write_runtime()
                 finished_naturally = not stop_ev.is_set()
@@ -7615,6 +7624,7 @@ class RetroPlayer:
                     extra = b""
                 t0 = time.monotonic()
                 paused_acc = 0.0
+                audio_s = 0.0
                 buf = extra
                 while not stop_ev.is_set():
                     if pause_ev.is_set():
@@ -7639,6 +7649,13 @@ class RetroPlayer:
                     if aplay.stdin:
                         aplay.stdin.write(out_b)
                     self.bars, self.wave, self.vu_l, self.vu_r = bars, wave, vl, vr
+                    audio_s += (len(frame) // 4) / 44100.0
+                    # Jak w syntezatorze .mod: dekoder potrafi wypluć dane na stdout szybciej niż
+                    # realny czas odtwarzania, więc bez własnego taktowania tutaj też groziłoby
+                    # natychmiastowe "skończenie" utworu i przeskok do kolejnego w kółko.
+                    now = time.monotonic() - t0 - paused_acc
+                    if audio_s > now:
+                        time.sleep(audio_s - now)
                     self.elapsed = max(0.0, time.monotonic() - t0 - paused_acc)
                     self.write_runtime()
                 finished_naturally = not stop_ev.is_set()
@@ -7753,6 +7770,34 @@ class RetroPlayer:
         os.chmod(dst, 0o644)
         self.write_runtime()
         return "Dodano utwór retro: " + safe
+
+    def download_url(self, url):
+        """Pobiera pojedynczy plik albo paczkę .zip spod wskazanego adresu (np. bezpośredni link
+        do utworu z HVSC/DeepSID, The Mod Archive, Zophar's Domain, VGMRips, exotica.org…) i dodaje
+        go tak samo jak ręczne wgranie pliku. Admin sam wskazuje adres — kiosk niczego nie rozpowszechnia
+        ani nie przechowuje na stałe w repozytorium, tylko ściąga na żądanie, jak w przypadku YouTube."""
+        import urllib.request
+        from urllib.parse import urlparse, unquote
+        url = str(url or "").strip()
+        if not re.match(r"^https?://", url, re.I):
+            raise ValueError("adres musi zaczynać się od http:// albo https://")
+        req = urllib.request.Request(url, headers={"User-Agent": "kecaj-kiosk-retro/1.0"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            data = r.read(50_000_001)
+        if len(data) > 50_000_000:
+            raise ValueError("plik za duży (limit 50 MB)")
+        if not data:
+            raise ValueError("pusta odpowiedź z serwera")
+        name = unquote(os.path.basename(urlparse(url).path.rstrip("/"))) or "pobrany_utwor"
+        os.makedirs(RETRO_DIR, exist_ok=True)
+        tmp = os.path.join(RETRO_DIR, ".dl-%s" % os.urandom(4).hex())
+        with open(tmp, "wb") as f:
+            f.write(data)
+        try:
+            return self.upload_file(tmp, name)
+        finally:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
 
     def delete_track(self, name):
         bn = os.path.basename(name)
@@ -10117,6 +10162,10 @@ class Handler(BaseHTTPRequestHandler):
             if RETRO:
                 RETRO.write_runtime()
             return "Przywrócono %d utworów demo 8-bit (.mod)" % n
+        if path == "/api/retro/download":
+            if not RETRO:
+                raise RuntimeError("Odtwarzacz retro nie uruchomiony")
+            return RETRO.download_url(body.get("url"))
         if path == "/api/retro/install-engines":
             if not RETRO:
                 raise RuntimeError("Odtwarzacz retro nie uruchomiony")
@@ -10953,6 +11002,17 @@ img.shot{display:block;width:100%;border-radius:var(--r);border:1px solid var(--
   <label class="btn" style="cursor:pointer"><input type="file" id="rtfiles" multiple accept=".sid,.psid,.rsid,.mod,.xm,.s3m,.it,.stm,.mtm,.669,.far,.ult,.med,.okt,.ptm,.rad,.hsc,.dro,.imf,.cmf,.nsf,.nsfe,.gbs,.spc,.vgm,.vgz,.ay,.sap,.sndh,.sc68,.mid,.midi,.zip" hidden> + Dodaj pliki (.sid, .mod, .xm, .zip…)</label>
   <button type="button" id="rtdemo" class="adm">Przywróć demo 8-bit</button>
   <button type="button" id="rtref">Odśwież</button>
+</div>
+<div class="adm">
+<h3>Pobierz z internetu</h3>
+<p class="hint">Wklej bezpośredni link do pliku (.sid, .mod, .xm, .nsf, .vgm…) albo paczki .zip z archiwum — kiosk ściągnie go na żądanie, nic nie jest u nas przechowywane na stałe (tak samo jak odtwarzanie YouTube). Przykładowe archiwa z utworami do przeglądania w przeglądarce:
+  <a href="https://deepsid.chordian.net/" target="_blank" rel="noopener">DeepSID / HVSC (SID, C64)</a> ·
+  <a href="https://modarchive.org/" target="_blank" rel="noopener">The Mod Archive (MOD/XM/S3M/IT)</a> ·
+  <a href="https://www.zophar.net/music/nintendo-nes-nsf" target="_blank" rel="noopener">Zophar's Domain (NSF)</a> ·
+  <a href="https://vgmrips.net/packs/" target="_blank" rel="noopener">VGMRips (VGM)</a> ·
+  <a href="https://ftp.modland.com/" target="_blank" rel="noopener">Modland (archiwum FTP/HTTP)</a>
+</p>
+<div class="row"><input type="text" id="rturl" class="mono" placeholder="https://…/utwor.mod" style="flex:1;min-width:220px"><button type="button" id="rtdl">Pobierz</button></div>
 </div>
 <div class="scroll" style="max-height:320px"><table><thead><tr><th>Utwór</th><th>Format / Układ</th><th>Akcja</th></tr></thead><tbody id="rtlist"></tbody></table></div>
 <div class="adm"><h3>Silniki dekodujące (oryginalne odtwarzacze)</h3>
@@ -12633,6 +12693,7 @@ $('rtdemo').onclick=()=>act(()=>post('api/retro/demo',{})).then(()=>loadRetroTra
 $('rtref').onclick=()=>{ loadRetroTracks().catch(()=>{}); pollRetro().catch(()=>{}); };
 $('rtinst').onclick=()=>{ if(confirm('Zainstalować natywne dekodery retro (sidplayfp, openmpt123, xmp, adplay, opencubicplayer)?')) act(()=>post('api/retro/install-engines',{})).then(()=>setTimeout(()=>pollRetro().catch(()=>{}),3000)); };
 $('rtfiles').onchange=async()=>{ const fs=[...$('rtfiles').files]; $('rtfiles').value=''; for(const f of fs){ try{ await upload('api/retro/upload?name='+encodeURIComponent(f.name), f, 'Dodano '+f.name); }catch(e){} } loadRetroTracks().catch(()=>{}); };
+$('rtdl').onclick=()=>{ const url=$('rturl').value.trim(); if(!url) return toast('Wklej adres pliku','err'); act(()=>post('api/retro/download',{url})).then(()=>{ $('rturl').value=''; loadRetroTracks().catch(()=>{}); }); };
 
 fillHelp('kecaj/kiosk','192.168.0.1');
 loadVoices().catch(()=>{}); loadViews().catch(()=>{}); loadStatus(); setInterval(loadStatus, 15000);
