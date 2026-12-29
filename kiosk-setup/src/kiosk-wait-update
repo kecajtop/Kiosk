@@ -1,0 +1,27 @@
+#!/bin/bash
+# Uruchamiane przez systemd tuż PRZED shutdown.target/reboot.target/halt.target/poweroff.target
+# (patrz kiosk-wait-update.service) — jeśli trwa aktualizacja kiosku (kiosk-update-*), systemu
+# (kiosk-osupgrade-*) albo dpkg/apt ma zajęte blokady, wstrzymuje wyłączenie/restart komputera,
+# aż się skończy (albo maks. MAX_WAIT sekund, żeby nic nie zawiesić na zawsze, gdyby coś utknęło).
+MAX_WAIT=900
+
+busy() {
+    systemctl list-units --no-legend --state=active 'kiosk-update-*' 'kiosk-osupgrade-*' 2>/dev/null | grep -q . && return 0
+    fuser /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/cache/apt/archives/lock >/dev/null 2>&1 && return 0
+    return 1
+}
+
+if busy; then
+    logger -t kiosk-wait-update "trwa aktualizacja kiosku/systemu — wstrzymuję wyłączenie/restart..."
+    waited=0
+    while busy && [ "$waited" -lt "$MAX_WAIT" ]; do
+        sleep 5
+        waited=$((waited + 5))
+    done
+    if [ "$waited" -ge "$MAX_WAIT" ]; then
+        logger -t kiosk-wait-update "przekroczono limit oczekiwania (${MAX_WAIT}s) — wyłączam/restartuję mimo to"
+    else
+        logger -t kiosk-wait-update "aktualizacja zakończona po ${waited}s — kontynuuję wyłączenie/restart"
+    fi
+fi
+exit 0

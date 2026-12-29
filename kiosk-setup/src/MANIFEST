@@ -12,6 +12,7 @@ EOF_MESHMAP kiosk-mesh-map
 EOF_RETRO kiosk-retro
 EOF_STATUS kiosk-status
 EOF_POWER kiosk-power
+EOF_WAITUPD kiosk-wait-update
 EOF_MODE kiosk-mode
 EOF_API kiosk-api
 EOF_SESSMODE kiosk-session-mode

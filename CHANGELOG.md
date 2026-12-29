@@ -1,5 +1,8 @@
 # Zmiany
 
+## 1.0.72 (2026-12-29)
+- **Wyłączenie/restart komputera nigdy nie przerwie trwającej aktualizacji.** Nowa usługa systemd `kiosk-wait-update.service`, uruchamiana tuż przed każdym wyłączeniem albo restartem (zaplanowanym, ręcznym z panelu WWW, zdalnym z dodatku „Kioski”), wstrzymuje je, dopóki trwa instalacja aktualizacji kiosku (`kiosk-update-*`) lub systemu (`kiosk-osupgrade-*`) albo zajęte są blokady dpkg/apt — maksymalnie 15 minut, żeby nic nie zawiesić na zawsze w razie problemu. Nie chroni to przed odcięciem prądu z zewnątrz (np. inteligentne gniazdko sterowane z Home Assistant) — do tego dodano przykładową automatyzację HA w dodatku „Kioski”: `kiosk_manager/examples/home-assistant/kiosk-power-off-guard.yaml`.
+
 ## 1.0.71 (2026-12-29)
 - **Krytyczna naprawa: formularz „Zapisz Meshtastic” w ogóle nie zapisywał ustawień.** Reorganizacja mobilnego interfejsu (1.0.63) skasowała cały kod JS obsługujący tę zakładkę: przycisk „Zapisz” nie wysyłał żądania do serwera, tylko przeładowywał stronę (dlatego dowolna zmiana — nie tylko wyłączenie Meshtastic — „wracała” do poprzedniej, zapisanej wcześniej wartości). Przywrócono zapis formularza (`POST /api/meshtastic`), przełącznik Sieć/USB, przycisk „Pokaż mapę na ekranie” (także w Pilocie) oraz przycisk „Zwolnij port 4403”.
 

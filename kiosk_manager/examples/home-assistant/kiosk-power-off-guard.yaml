@@ -1,0 +1,39 @@
+# Przykład: zabezpieczenie przed odcięciem prądu do kiosku w trakcie aktualizacji.
+#
+# Założenie: kiosk jest zasilany przez "inteligentne" gniazdko/przekaźnik sterowany z Home
+# Assistant (np. Sonoff POW, zintegrowany przez eWeLink/Tasmota/ESPHome — patrz DOCS.md,
+# sekcja "Zasilanie: przekaźnik i Wake-on-LAN"), a osobna automatyzacja (ta) odcina mu prąd
+# po pewnym czasie pracy/bezczynności. Bez poniższego warunku taka automatyzacja mogłaby
+# odciąć kioskowi prąd W TRAKCIE instalacji aktualizacji (apt-get upgrade / aktualizacja
+# kiosk-setup) — ryzyko uszkodzenia systemu plików / przerwanej instalacji pakietu.
+#
+# Przygotowanie:
+#   1. Ustawienia → Urządzenia i usługi → Pomocnicy → Dodaj pomocnika → Przełącznik (toggle),
+#      nazwij go np. "Kiosk: tryb aktualizacji" → entity_id input_boolean.kiosk_tryb_aktualizacji.
+#   2. Włącz go ręcznie (albo własną automatyzacją) tuż przed uruchomieniem aktualizacji
+#      kiosku/systemu (dodatek „Kioski” → Aktualizuj / Aktualizuj system), i wyłącz po jej
+#      zakończeniu.
+#   3. Podmień entity_id przekaźnika (`switch.kiosk_korytarz_relay`) poniżej na swój.
+#
+# Wklej jako nową automatyzację: Ustawienia → Automatyzacje i sceny → Automatyzacje →
+# Utwórz automatyzację → (⋮) → Edytuj w YAML.
+
+- id: "1759016000001"
+  alias: Kiosk Korytarz - Wyłącz po 20 minutach
+  description: >-
+    Odcina zasilanie kiosku (przekaźnik) 20 minut po tym, jak zostało włączone,
+    chyba że trwa tryb aktualizacji.
+  trigger:
+    - platform: state
+      entity_id: switch.kiosk_korytarz_relay
+      to: "on"
+      for: "00:20:00"
+  condition:
+    - condition: state
+      entity_id: input_boolean.kiosk_tryb_aktualizacji
+      state: "off"
+  action:
+    - service: switch.turn_off
+      target:
+        entity_id: switch.kiosk_korytarz_relay
+  mode: single

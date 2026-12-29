@@ -1,9 +1,9 @@
 {
     "package": "kiosk-setup-light",
-    "version": "1:1.0.71",
-    "url": "https://raw.githubusercontent.com/kecajtop/Kiosk/main/releases/kiosk-setup-light_1.0.71_amd64.deb",
-    "sha256": "712b4c9195f0bcbdad3de07ebddb012d7a0fd640f281eb24ec495dea07247dc2",
-    "size": 750454,
+    "version": "1:1.0.72",
+    "url": "https://raw.githubusercontent.com/kecajtop/Kiosk/main/releases/kiosk-setup-light_1.0.72_amd64.deb",
+    "sha256": "c57326cde5f56bde276fb5a11429ecda9dc810afddc181c57a078d53f06700f5",
+    "size": 750996,
     "date": "2026-12-29",
-    "notes": "Krytyczna naprawa: formularz 'Zapisz Meshtastic' w ogole nie zapisywal ustawien (przycisk przeladowywal strone zamiast wyslac zadanie do serwera) - przywrocono zapis, przelacznik Siec/USB, mape na ekranie i zwalnianie portu 4403."
+    "notes": "Wylaczenie/restart komputera nigdy nie przerwie trwajacej aktualizacji: nowa usluga systemd kiosk-wait-update wstrzymuje je, dopoki trwa instalacja aktualizacji kiosku/systemu (maks. 15 minut)."
 }

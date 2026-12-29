@@ -25,6 +25,10 @@ a gdy przestanie odpowiadać — przekaźnik odcina prąd. Tip: w BIOS ustaw „
 sam przekaźnik włącza kiosk. Przekaźnik sterowany też przez termostat (np. Sonoff THR320D) — wyłącz termostat
 (`climate` → off), inaczej może sam odciąć kiosk.
 
+Jeśli masz **własną** automatyzację odcinającą prąd (np. po czasie bezczynności, niezależnie od tego
+dodatku) — zabezpiecz ją przed odcięciem kiosku w trakcie instalacji aktualizacji; przykład:
+[`examples/home-assistant/kiosk-power-off-guard.yaml`](examples/home-assistant/kiosk-power-off-guard.yaml).
+
 ## Zdjęcia „to było w tym dniu”
 
 Dodatek może codziennie wysyłać do wybranych kiosków zdjęcia zrobione tego samego dnia i miesiąca

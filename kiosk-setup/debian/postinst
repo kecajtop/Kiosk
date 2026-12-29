@@ -270,6 +270,11 @@ cat > /usr/local/sbin/kiosk-power <<'EOF_POWER'
 EOF_POWER
 chmod 0755 /usr/local/sbin/kiosk-power
 
+cat > /usr/local/sbin/kiosk-wait-update <<'EOF_WAITUPD'
+# (treść: src/kiosk-wait-update — wkleja build.sh)
+EOF_WAITUPD
+chmod 0755 /usr/local/sbin/kiosk-wait-update
+
 cat > "$USER_HOME/.xinitrc" <<'EOF'
 #!/bin/sh
 # Zarządzane przez pakiet kiosk-setup. Tryb zmieniasz: sudo kiosk-mode
@@ -690,6 +695,23 @@ WantedBy=multi-user.target
 EOF
 systemctl daemon-reload
 systemctl enable kiosk-power.service >/dev/null 2>&1 || true
+
+cat > /etc/systemd/system/kiosk-wait-update.service <<'EOF'
+[Unit]
+Description=kecaj kiosk — poczekaj na zakończenie aktualizacji przed wyłączeniem/restartem
+DefaultDependencies=no
+Before=shutdown.target reboot.target halt.target poweroff.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/kiosk-wait-update
+TimeoutStartSec=920
+
+[Install]
+WantedBy=shutdown.target reboot.target halt.target poweroff.target
+EOF
+systemctl daemon-reload
+systemctl enable kiosk-wait-update.service >/dev/null 2>&1 || true
 
 echo "==> Aktualizacje kiosku (panel → System; automatycznie nocą i przy starcie, z podanego adresu)..."
 mkdir -p /var/lib/kiosk-setup

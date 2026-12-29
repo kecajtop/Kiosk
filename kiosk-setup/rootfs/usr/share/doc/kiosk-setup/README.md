@@ -424,6 +424,13 @@ suwak, tryb nocny i jasność z Home Assistant działają normalnie.
   (`shutdown/set`, `POST /api/shutdown`).
 - Z SSH: `sudo kiosk-mode screen-timeout 15`, `sudo kiosk-mode power-off-after 600`,
   `sudo kiosk-power screen off`, `sudo kiosk-power shutdown 30`, `sudo kiosk-power cancel`.
+- **Wyłączenie/restart nigdy nie przerwie trwającej aktualizacji:** usługa systemd
+  `kiosk-wait-update.service` (uruchamiana tuż przed `shutdown.target`/`reboot.target`)
+  wstrzymuje każde wyłączenie czy restart komputera (zaplanowane, ręczne, z panelu WWW albo
+  z dodatku „Kioski”), dopóki trwa instalacja aktualizacji kiosku lub systemu (maks. 15 minut).
+  Nie chroni to przed odcięciem prądu przez zewnętrzny przekaźnik/gniazdko sterowane z Home
+  Assistant — do tego patrz przykład w dodatku „Kioski”
+  (`kiosk_manager/examples/home-assistant/kiosk-power-off-guard.yaml`).
 
 ## Automatyka (panel → Automatyka)
 

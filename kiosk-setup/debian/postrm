@@ -58,6 +58,8 @@ case "$1" in
         rm -rf /var/lib/kiosk-mpd
         systemctl disable kiosk-power.service 2>/dev/null || true
         rm -f /etc/systemd/system/kiosk-power.service /usr/local/sbin/kiosk-power
+        systemctl disable kiosk-wait-update.service 2>/dev/null || true
+        rm -f /etc/systemd/system/kiosk-wait-update.service /usr/local/sbin/kiosk-wait-update
         rm -f /usr/local/bin/kiosk-layout /usr/local/bin/kiosk-bubble /usr/local/bin/kiosk-clock /usr/local/bin/kiosk-display /usr/local/bin/kiosk-photos /usr/local/bin/kiosk-mesh-map
         rm -f /run/kiosk-mesh.json /run/kiosk-fw-extra
         rm -f /usr/local/sbin/kiosk-voice /usr/local/sbin/kiosk-cockpit
