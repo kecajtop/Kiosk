@@ -275,6 +275,8 @@ export const Canvas: React.FC = () => {
                 widget={widget}
                 widgetPath={`${index}`}
                 inLayoutMode={pageLayout.mode}
+                gridDefaultXAlign={pageLayout.gridDefaultXAlign}
+                gridDefaultYAlign={pageLayout.gridDefaultYAlign}
                 isDark={isDarkScreen}
                 defaultTextColor={pageDefaultTextColor}
                 defaultTextFont={pageDefaultTextFont}

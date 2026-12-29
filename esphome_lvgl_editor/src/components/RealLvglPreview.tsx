@@ -143,6 +143,101 @@ script:
 `
   },
   {
+    id: 'weather_forecast',
+    label: 'Prognoza pogody (GRID + ikony MDI)',
+    width: 240,
+    height: 280,
+    yaml: `font:
+  - file: "fonts/materialdesignicons-webfont.ttf"
+    id: icons_100
+    size: 100
+    bpp: 4
+    glyphs:
+      - "\\U000F0597"
+      - "\\U000F14E4"
+
+lvgl:
+  pages:
+    - id: weather_forecast
+      widgets:
+        - obj:
+            align: CENTER
+            width: 228
+            height: 250
+            pad_all: 10
+            layout:
+              pad_column: 0
+              type: GRID
+              grid_rows: [FR(48), FR(13), FR(13), FR(13), FR(13)]
+              grid_columns: [FR(10), FR(40), FR(40), FR(10)]
+            widgets:
+              - label:
+                  text: "\\U000F0597"
+                  id: lbl_weather_forecast_condition_icon
+                  text_font: icons_100
+                  text_align: CENTER
+                  grid_cell_row_pos: 0
+                  grid_cell_column_pos: 0
+                  grid_cell_column_span: 2
+                  grid_cell_x_align: CENTER
+                  grid_cell_y_align: START
+              - label:
+                  text: "Rainy"
+                  id: lbl_weather_forecast_condition_name
+                  text_font: montserrat_24
+                  text_align: CENTER
+                  grid_cell_row_pos: 0
+                  grid_cell_column_pos: 2
+                  grid_cell_column_span: 2
+                  grid_cell_x_align: STRETCH
+                  grid_cell_y_align: CENTER
+              - label:
+                  text: "Feels like:"
+                  grid_cell_row_pos: 1
+                  grid_cell_column_pos: 1
+              - label:
+                  text: "21.7 °C"
+                  id: lbl_weather_forecast_tempap
+                  text_align: RIGHT
+                  grid_cell_row_pos: 1
+                  grid_cell_column_pos: 2
+                  grid_cell_x_align: STRETCH
+              - label:
+                  text: "Maximum:"
+                  grid_cell_row_pos: 2
+                  grid_cell_column_pos: 1
+              - label:
+                  text: "21.9 °C"
+                  id: lbl_weather_forecast_temphi
+                  text_align: RIGHT
+                  grid_cell_row_pos: 2
+                  grid_cell_column_pos: 2
+                  grid_cell_x_align: STRETCH
+              - label:
+                  text: "Minimum:"
+                  grid_cell_row_pos: 3
+                  grid_cell_column_pos: 1
+              - label:
+                  text: "15.3 °C"
+                  id: lbl_weather_forecast_templo
+                  text_align: RIGHT
+                  grid_cell_row_pos: 3
+                  grid_cell_column_pos: 2
+                  grid_cell_x_align: STRETCH
+              - label:
+                  text: "Now:"
+                  grid_cell_row_pos: 4
+                  grid_cell_column_pos: 1
+              - label:
+                  text: "22.9 °C"
+                  id: lbl_weather_outdnoor_now
+                  text_align: RIGHT
+                  grid_cell_row_pos: 4
+                  grid_cell_column_pos: 2
+                  grid_cell_x_align: STRETCH
+`
+  },
+  {
     id: 'thermostat',
     label: 'Termostat (półokrągły arc + spinbox)',
     width: 320,
@@ -307,6 +402,8 @@ script:
         type: GRID
         grid_columns: [FR(1), FR(1)]
         grid_rows: [CONTENT, FR(1), CONTENT]
+        grid_cell_x_align: STRETCH
+        grid_cell_y_align: STRETCH
         pad_row: 10
         pad_column: 10
       widgets:

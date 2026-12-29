@@ -443,7 +443,11 @@ const widgetToYaml = (widget: Widget): any => {
 };
 
 // Convert ESPHome YAML to internal config
-export const yamlToConfig = (yamlString: string, colorMap?: Record<string, string>): LVGLConfig => {
+export const yamlToConfig = (
+  yamlString: string,
+  colorMap?: Record<string, string>,
+  externalFonts?: FontDefinition[]
+): LVGLConfig => {
   try {
     const parsed = yaml.load(yamlString, { schema: ESP_HOME_SCHEMA }) as any;
     
@@ -485,9 +489,10 @@ export const yamlToConfig = (yamlString: string, colorMap?: Record<string, strin
       return styleObj;
     });
 
-    // Extract font definitions (normalize single object to array)
+    // Extract font definitions (normalize single object to array; fall back to top-level ESPHome `font:`)
     const rawFonts = parsed.font ?? parsed.lvgl?.font;
-    const fonts = Array.isArray(rawFonts) ? rawFonts : (rawFonts ? [rawFonts] : []);
+    const localFonts = Array.isArray(rawFonts) ? rawFonts : (rawFonts ? [rawFonts] : []);
+    const fonts = localFonts.length > 0 ? localFonts : (externalFonts || []);
     const parsedFonts = fonts.map((font: any) => {
       const fontObj: any = {
         file: font.file,
@@ -1201,7 +1206,7 @@ export const configToPagesYaml = (config: LVGLConfig): string => {
  * (i.e. it contains top-level keys other than lvgl/pages/style_definitions/font)
  */
 export const isFullESPHomeYaml = (raw: string): boolean => {
-  const fullFileKeys = /^\s*(esphome|esp32|esp8266|rp2040|api|ota|wifi|mqtt|globals|script|interval|time|sensor|binary_sensor|text_sensor|display|spi|i2c|sx1509|packages|substitutions|logger)\s*:/m;
+  const fullFileKeys = /^\s*(esphome|esp32|esp8266|rp2040|api|ota|wifi|mqtt|globals|script|interval|time|sensor|binary_sensor|text_sensor|text|display|spi|i2c|sx1509|packages|substitutions|logger)\s*:/m;
   return fullFileKeys.test(raw);
 };
 
@@ -1559,12 +1564,24 @@ export const parseFullESPHomeFile = (raw: string): ESPHomeImportResult => {
   const runtimePreview = extractRuntimePreviewBindings(resolvedRaw);
   const { lvglYaml } = extractLvglSection(resolvedRaw);
 
+  // Pull top-level `font:` BEFORE yamlToConfig so text metrics and icon sizing know real font sizes immediately
+  let topLevelFonts: FontDefinition[] = [];
+  const fontBlock = extractTopLevelSection(resolvedRaw, 'font');
+  if (fontBlock) {
+    try {
+      const parsed = yaml.load(fontBlock, { schema: ESP_HOME_SCHEMA }) as any;
+      if (parsed?.font) {
+        topLevelFonts = Array.isArray(parsed.font) ? parsed.font : [parsed.font];
+      }
+    } catch { /* pass */ }
+  }
+
   let lvglConfig: LVGLConfig = { pages: [{ id: 'main_page', widgets: [] }] };
 
   if (lvglYaml) {
     try {
       // The extracted block already starts at column 0 with `lvgl:`
-      lvglConfig = yamlToConfig(lvglYaml, colorMap);
+      lvglConfig = yamlToConfig(lvglYaml, colorMap, topLevelFonts);
       if (Object.keys(subs).length > 0) {
         lvglConfig = { ...lvglConfig, substitutions: subs };
       }
@@ -1579,19 +1596,8 @@ export const parseFullESPHomeFile = (raw: string): ESPHomeImportResult => {
     }
   }
 
-  // Also pull font definitions from the top-level `font:` section
-  // (they are referenced by LVGL widgets but live outside lvgl:)
-  if (!lvglConfig.fonts || lvglConfig.fonts.length === 0) {
-    const fontBlock = extractTopLevelSection(resolvedRaw, 'font');
-    if (fontBlock) {
-      try {
-        const parsed = yaml.load(fontBlock, { schema: ESP_HOME_SCHEMA }) as any;
-        if (parsed?.font) {
-          const arr = Array.isArray(parsed.font) ? parsed.font : [parsed.font];
-          lvglConfig = { ...lvglConfig, fonts: arr };
-        }
-      } catch { /* pass */ }
-    }
+  if ((!lvglConfig.fonts || lvglConfig.fonts.length === 0) && topLevelFonts.length > 0) {
+    lvglConfig = { ...lvglConfig, fonts: topLevelFonts };
   }
 
   const issues = analyzeCompatibility(raw, lvglConfig);

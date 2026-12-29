@@ -1,3 +1,16 @@
+## 1.13.0
+Wierne odwzorowanie kart **`GRID`** z ikonami **MDI 100 px** (np. oficjalny przykład `weather_forecast` z dokumentacji ESPHome):
+
+- **Prawdziwe domyślne wyrównanie komórek `GRID` (`START` zamiast `STRETCH`):**
+  - Zgodnie ze specyfikacją ESPHome LVGL, `grid_cell_x_align` i `grid_cell_y_align` domyślnie wynoszą teraz `START` (z obsługą domyślnych wartości ustawionych na kontenerze `layout:`), a rozciąganie do 100% następuje tylko przy jawnym `STRETCH`.
+  - Naprawiono edytor wizualny (`CanvasWidget.tsx`), gdzie komórki `GRID` bez `width`/`height` zawsze rozciągały się na `100%` (psując `grid_cell_y_align: CENTER` obok dużej ikony pogody), a jednocześnie `label` z `grid_cell_x_align: STRETCH` i `text_align: RIGHT` miał `width: max-content` (przez co wartości `--.- °C` nie wyrównywały się do prawej krawędzi kolumny).
+- **Domyślne obramowanie karty `obj` jak w motywie LVGL:**
+  - Kontenery `obj` bez jawnego `border_width: 0` (i przy nieprzezroczystym tle) rysują teraz subtelne obramowanie `1 px` oraz zaokrąglenie `10 px` (zgodnie z domyślnym motywem LVGL), dzięki czemu białe karty na białym tle są poprawnie widoczne.
+- **Natychmiastowe ładowanie fontów ikon na Canvas 2D i poprawna kolejność parsowania `font:`:**
+  - `fontRegistry` jawnie wywołuje `document.fonts.load(...)` po wstrzyknięciu stylów (`Material Design Icons`, `Montserrat`, `Press Start 2P`, `Font Awesome 6 Free` i lokalnych `.ttf`), dzięki czemu duże ikony pogodowe `\U000F14E4` / `\U000F0597` natychmiast pojawiają się na `<canvas>` zamiast kwadracików `□`.
+  - W `parseFullESPHomeFile` sekcja top-level `font:` jest teraz wczytywana **przed** parsowaniem widgetów `lvgl:`, dzięki czemu pomiary etykiet od razu znają prawdziwy rozmiar niestandardowych czcionek (również gdy ID fontu nie kończy się liczbą).
+  - Dodano przykład **„Prognoza pogody (GRID + ikony MDI)”** do menu przykładów Emulatora oraz rozpoznawanie sekcji `text:` przy imporcie pełnego pliku ESPHome.
+
 ## 1.12.0
 Wierne odwzorowanie zegara analogowego i widgetu **`meter`** z dokumentacji ESPHome (porównane 1:1 ze zrzutem z urządzenia):
 

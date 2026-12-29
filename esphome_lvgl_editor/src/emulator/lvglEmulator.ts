@@ -946,8 +946,8 @@ function layoutAndDrawChildren(
       const styles = getMergedStyles(child, env.config);
       const rawW = cw.width ?? styles.width;
       const rawH = cw.height ?? styles.height;
-      const xAlign = String(cw.grid_cell_x_align || 'STRETCH').toUpperCase();
-      const yAlign = String(cw.grid_cell_y_align || 'STRETCH').toUpperCase();
+      const xAlign = String(cw.grid_cell_x_align || layout.gridDefaultXAlign || 'START').toUpperCase();
+      const yAlign = String(cw.grid_cell_y_align || layout.gridDefaultYAlign || 'START').toUpperCase();
       const sz = intrinsicSize(child, cellW, cellH, env, inherited);
       const w = (rawW === undefined && xAlign === 'STRETCH') ? cellW : sz.w;
       const h = (rawH === undefined && yAlign === 'STRETCH') ? cellH : sz.h;
@@ -1544,9 +1544,11 @@ function drawWidget(
     ? colorWithAlpha(effectiveBgGradColor, bgAlpha, colorMap)
     : null;
   const borderColor = colorWithAlpha(effectiveBorderColor ?? defaultBorderCol, borderAlpha, colorMap);
-  const borderWidth = effectiveBorderWidth !== undefined ? numOr(effectiveBorderWidth, 0) : 0;
+  const borderWidth = effectiveBorderWidth !== undefined
+    ? numOr(effectiveBorderWidth, 0)
+    : (widget.type === 'obj' && bgAlpha > 0 ? 1 : 0);
   const textColor = colorWithAlpha(effectiveTextColor ?? defaultTextCol, textAlpha, colorMap);
-  const radius = parseRadiusPx(effectiveRadius, rect.w, rect.h, ROUNDED_DEFAULT.has(widget.type) ? 8 : 0);
+  const radius = parseRadiusPx(effectiveRadius, rect.w, rect.h, widget.type === 'obj' ? 10 : (ROUNDED_DEFAULT.has(widget.type) ? 8 : 0));
 
   const childInherited: InheritedTextStyle = {
     color: effectiveTextColor !== undefined ? textColor : (widget.type === 'button' ? textColor : inherited?.color),

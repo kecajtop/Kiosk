@@ -233,13 +233,15 @@ function serializeChildrenWithLayout(
         }
         const cellX = colOffsets[Math.min(colPos, Math.max(0, colOffsets.length - 1))] ?? 0;
         const cellY = rowOffsets[Math.min(rowPos, Math.max(0, rowOffsets.length - 1))] ?? 0;
+        const xAlign = String(cw.grid_cell_x_align || layout.gridDefaultXAlign || 'START').toUpperCase();
+        const yAlign = String(cw.grid_cell_y_align || layout.gridDefaultYAlign || 'START').toUpperCase();
         const node = serializeWidget(child, config, fontRegistry, Math.round(cellW), Math.round(cellH), skipped, inherited);
         if (!node) return null;
         node.x = Math.round(cellX);
         node.y = Math.round(cellY);
         delete node.align;
-        if (node.width === undefined && cellW > 0) node.width = Math.round(cellW);
-        if (node.height === undefined && cellH > 0) node.height = Math.round(cellH);
+        if (node.width === undefined && xAlign === 'STRETCH' && cellW > 0) node.width = Math.round(cellW);
+        if (node.height === undefined && yAlign === 'STRETCH' && cellH > 0) node.height = Math.round(cellH);
         return node;
       })
       .filter((n): n is PreviewNode => n !== null);

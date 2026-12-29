@@ -16,33 +16,49 @@ export interface ResolvedFont {
 const loadedLinks = new Set<string>();
 const loadedFaces = new Set<string>();
 
-function injectLink(href: string) {
-  if (typeof document === 'undefined' || loadedLinks.has(href)) return;
+function triggerFontLoad(family: string, weight = '400'): void {
+  if (typeof document === 'undefined') return;
+  const fontsApi = (document as any).fonts;
+  if (!fontsApi || typeof fontsApi.load !== 'function') return;
+  try {
+    fontsApi.load(`${weight} 24px "${family}"`).catch(() => {});
+  } catch { /* ignore */ }
+}
+
+function injectLink(href: string, preloadFamily?: string, preloadWeight = '400') {
+  if (typeof document === 'undefined') return;
+  if (loadedLinks.has(href)) {
+    if (preloadFamily) triggerFontLoad(preloadFamily, preloadWeight);
+    return;
+  }
   loadedLinks.add(href);
   const link = document.createElement('link');
   link.rel = 'stylesheet';
   link.href = href;
+  if (preloadFamily) {
+    link.onload = () => triggerFontLoad(preloadFamily, preloadWeight);
+  }
   document.head.appendChild(link);
 }
 
 /** Lazily load Google Font Montserrat for LVGL built-in `montserrat_*` fonts */
 export function ensureMontserratLoaded(): void {
-  injectLink('https://fonts.googleapis.com/css2?family=Montserrat:wght@300;400;500;600;700&display=swap');
+  injectLink('https://fonts.googleapis.com/css2?family=Montserrat:wght@300;400;500;600;700&display=swap', 'Montserrat');
 }
 
 /** Lazily load authentic 8x8 bitmap pixel font for LVGL built-in `unscii_8` / `unscii_16` */
 export function ensureUnsciiLoaded(): void {
-  injectLink('https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap');
+  injectLink('https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap', 'Press Start 2P');
 }
 
 /** Lazily load Material Design Icons webfont when U+F0000–U+FFFFF glyphs appear */
 export function ensureMdiLoaded(): void {
-  injectLink('https://cdn.jsdelivr.net/npm/@mdi/font@7.4.47/css/materialdesignicons.min.css');
+  injectLink('https://cdn.jsdelivr.net/npm/@mdi/font@7.4.47/css/materialdesignicons.min.css', 'Material Design Icons');
 }
 
 /** Lazily load FontAwesome 6 Free Solid for LVGL built-in symbols (U+F000–U+F8FF) */
 export function ensureLvglSymbolsLoaded(): void {
-  injectLink('https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.5.2/css/solid.min.css');
+  injectLink('https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.5.2/css/solid.min.css', 'Font Awesome 6 Free', '900');
   injectLink('https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.5.2/css/fontawesome.min.css');
 }
 
@@ -79,6 +95,7 @@ function injectLocalFontFace(familyName: string, relPath: string): void {
   const style = document.createElement('style');
   style.textContent = `@font-face { font-family: '${familyName}'; src: url('api/esphome/asset/${encoded}'); font-display: swap; }`;
   document.head.appendChild(style);
+  triggerFontLoad(familyName);
 }
 
 /** Convert a gfonts:// family name to a Google Fonts CSS2 URL */
@@ -212,7 +229,7 @@ export function buildFontRegistry(fonts: FontDefinition[]): Map<string, Resolved
     // ---- resolve base font ----
     if (fileStr.startsWith('gfonts://')) {
       const familyName = fileStr.replace('gfonts://', '').split('@')[0].trim();
-      injectLink(gfontsUrl(familyName));
+      injectLink(gfontsUrl(familyName), familyName, weight);
       baseFamilies.push(`'${familyName}'`);
     } else if (isIconFont(fileStr)) {
       hasIcons = true;

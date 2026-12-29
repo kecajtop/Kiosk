@@ -14,6 +14,8 @@ interface CanvasWidgetProps {
   isTopLayer?: boolean;
   widgetPath?: string;
   inLayoutMode?: LayoutMode;
+  gridDefaultXAlign?: string;
+  gridDefaultYAlign?: string;
   defaultTextColor?: string;
   defaultTextFont?: string;
   defaultTextAlign?: string;
@@ -32,6 +34,8 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
   isTopLayer = false,
   widgetPath,
   inLayoutMode = null,
+  gridDefaultXAlign = 'START',
+  gridDefaultYAlign = 'START',
   defaultTextColor,
   defaultTextFont,
   defaultTextAlign,
@@ -295,8 +299,8 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
         const effTxt = targetWidget.text || resolveRuntimePreviewText(targetWidget.id, config) || '';
         const metrics = measureTextBlockForWidget(targetWidget, effTxt, targetWidget.text_font || targetStyles.text_font || defaultTextFont, { x: 0, y: 0 });
         return {
-          width: explicitWidth ?? measuredWidth ?? metrics.width,
-          height: explicitHeight ?? measuredHeight ?? metrics.height,
+          width: explicitWidth ?? metrics.width ?? measuredWidth,
+          height: explicitHeight ?? metrics.height ?? measuredHeight,
         };
       }
       case 'button': {
@@ -649,8 +653,8 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
       const effTxt = widget.text || resolveRuntimePreviewText(widget.id, config) || '';
       const measured = measureTextBlock(effTxt, widget.text_font || appliedStyles.text_font || defaultTextFont, { x: 0, y: 0 });
       return {
-        width: hasExplicitWidth ? widget.width : (measuredWidth ?? measured.width),
-        height: hasExplicitHeight ? widget.height : (measuredHeight ?? measured.height),
+        width: hasExplicitWidth ? widget.width : (measured.width || measuredWidth),
+        height: hasExplicitHeight ? widget.height : (measured.height || measuredHeight),
       };
     }
 
@@ -952,7 +956,11 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
       config.colors
     );
 
-    const radiusCss = parseRadiusCss(effectiveRadius, ROUNDED_BY_DEFAULT_TYPES.has(widget.type) ? 8 : 0);
+    const resolvedBorderWidth = effectiveBorderWidth !== undefined
+      ? Number(effectiveBorderWidth)
+      : (widget.type === 'obj' && bgAlpha > 0 ? 1 : 0);
+
+    const radiusCss = parseRadiusCss(effectiveRadius, widget.type === 'obj' ? 10 : (ROUNDED_BY_DEFAULT_TYPES.has(widget.type) ? 8 : 0));
 
     // Handle gradient with bgAlpha applied properly
     let backgroundStyle = bgColorStr;
@@ -976,8 +984,8 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
 
     const effectiveBorderSide = (widget as any).border_side ?? appliedStyles.border_side;
     const buildBorderCss = (): React.CSSProperties => {
-      if (!effectiveBorderWidth) return { border: 'none' };
-      const line = `${effectiveBorderWidth}px solid ${borderColorStr}`;
+      if (!resolvedBorderWidth) return { border: 'none' };
+      const line = `${resolvedBorderWidth}px solid ${borderColorStr}`;
       if (!effectiveBorderSide) return { border: line };
       const tokens = (Array.isArray(effectiveBorderSide) ? effectiveBorderSide : String(effectiveBorderSide).split(/[|,\s]+/))
         .map((s) => String(s).trim().toUpperCase())
@@ -1037,6 +1045,11 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
         const styleApplied = new Set<string>((widget as any)._styleApplied || []);
         const hasExplicitW = Boolean((widget as any)._explicitWidth || (typeof widget.width === 'string' && widget.width !== 'SIZE_CONTENT' && !styleApplied.has('width')));
         const hasExplicitH = Boolean((widget as any)._explicitHeight || (typeof widget.height === 'string' && widget.height !== 'SIZE_CONTENT' && !styleApplied.has('height')));
+        const gridCellX = String((widget as any).grid_cell_x_align || gridDefaultXAlign || 'START').toUpperCase();
+        const gridCellY = String((widget as any).grid_cell_y_align || gridDefaultYAlign || 'START').toUpperCase();
+        const isInGridFlow = inLayoutMode === 'grid' && !(widget as any).ignore_layout && !(widget as any).floating;
+        const fillW = hasExplicitW || (isInGridFlow && gridCellX === 'STRETCH');
+        const fillH = hasExplicitH || (isInGridFlow && gridCellY === 'STRETCH');
         const hasLabelBg = (effectiveBgColor !== undefined || effectiveBgOpa !== undefined) && bgAlpha > 0;
         const labelBgStr = effectiveBgColor !== undefined
           ? bgColorStr
@@ -1063,17 +1076,17 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
             lineHeight: usesIconFont ? '1.05' : `${lineHeight}px`,
             letterSpacing: usesIconFont ? '0px' : `${letterSpace}px`,
             textAlign,
-            whiteSpace: hasExplicitW && !isSingleLineClip ? 'pre-wrap' : 'pre',
-            wordBreak: hasExplicitW && !isSingleLineClip ? 'break-word' : 'normal',
-            overflow: (hasExplicitW || isSingleLineClip) ? 'hidden' : 'visible',
+            whiteSpace: fillW && !isSingleLineClip ? 'pre-wrap' : 'pre',
+            wordBreak: fillW && !isSingleLineClip ? 'break-word' : 'normal',
+            overflow: (fillW || isSingleLineClip) ? 'hidden' : 'visible',
             textOverflow: longMode === 'DOT' ? 'ellipsis' : undefined,
-            width: hasExplicitW ? '100%' : 'max-content',
-            height: hasExplicitH ? '100%' : 'max-content',
+            width: fillW ? '100%' : 'max-content',
+            height: fillH ? '100%' : 'max-content',
             boxSizing: 'border-box',
             textRendering: 'geometricPrecision',
             WebkitFontSmoothing: 'antialiased',
           }}>
-            <span style={{ display: 'block', width: hasExplicitW ? '100%' : 'auto', overflow: longMode === 'DOT' ? 'hidden' : undefined, textOverflow: longMode === 'DOT' ? 'ellipsis' : undefined }}>
+            <span style={{ display: 'block', width: fillW ? '100%' : 'auto', overflow: longMode === 'DOT' ? 'hidden' : undefined, textOverflow: longMode === 'DOT' ? 'ellipsis' : undefined }}>
               {renderRecolorText(labelText, recolorOn, textAlpha)}
             </span>
           </div>
@@ -1143,6 +1156,8 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
                     widgetPath={childPath}
                     isTopLayer={isTopLayer}
                     inLayoutMode={btnLayout.mode}
+                    gridDefaultXAlign={btnLayout.gridDefaultXAlign}
+                    gridDefaultYAlign={btnLayout.gridDefaultYAlign}
                     isDark={isDark}
                     defaultTextColor={childDefaultTextColor}
                     defaultTextFont={effectiveTextFont}
@@ -1546,7 +1561,7 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
         const objPadRight = getSidePadding('right');
         const objPadTop = getSidePadding('top');
         const objPadBottom = getSidePadding('bottom');
-        const objBorder = Number(effectiveBorderWidth || 0);
+        const objBorder = resolvedBorderWidth;
         const objAutoSize = getAutoWidgetSize();
         const objWidth = resolveDimPx(objAutoSize.width, boundsWidth, boundsWidth);
         const objHeight = resolveDimPx(objAutoSize.height, boundsHeight, boundsHeight);
@@ -1578,6 +1593,8 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
                     widgetPath={childPath}
                     isTopLayer={isTopLayer}
                     inLayoutMode={objLayout.mode}
+                    gridDefaultXAlign={objLayout.gridDefaultXAlign}
+                    gridDefaultYAlign={objLayout.gridDefaultYAlign}
                     isDark={isDark}
                     defaultTextColor={childDefaultTextColor}
                     defaultTextFont={effectiveTextFont}
@@ -2199,14 +2216,18 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
     boxShadow: '0 0 3px rgba(0,0,0,0.5)'
   };
 
-  const gridCellStyle = isFlowLayout && inLayoutMode === 'grid' ? computeGridCellCss(widget) : undefined;
+  const effGridX = String((widget as any).grid_cell_x_align || gridDefaultXAlign || 'START').toUpperCase();
+  const effGridY = String((widget as any).grid_cell_y_align || gridDefaultYAlign || 'START').toUpperCase();
+  const gridCellStyle = isFlowLayout && inLayoutMode === 'grid'
+    ? computeGridCellCss(widget, gridDefaultXAlign, gridDefaultYAlign)
+    : undefined;
   const flexGrowVal = isFlowLayout && inLayoutMode === 'flex' && typeof (widget as any).flex_grow === 'number'
     ? (widget as any).flex_grow
     : undefined;
-  const effectiveOuterW = isFlowLayout && inLayoutMode === 'grid' && (!autoSize.width || autoSize.width === '100%')
+  const effectiveOuterW = isFlowLayout && inLayoutMode === 'grid' && (!autoSize.width || autoSize.width === '100%') && effGridX === 'STRETCH'
     ? '100%'
     : resolvedOuterW;
-  const effectiveOuterH = isFlowLayout && inLayoutMode === 'grid' && (!autoSize.height || autoSize.height === '100%')
+  const effectiveOuterH = isFlowLayout && inLayoutMode === 'grid' && (!autoSize.height || autoSize.height === '100%') && effGridY === 'STRETCH'
     ? '100%'
     : resolvedOuterH;
 

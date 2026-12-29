@@ -14,6 +14,9 @@ export interface ParsedLayout {
   gridTemplateRows?: string;
   gridColsRaw?: any[];
   gridRowsRaw?: any[];
+  /** Parent-level default cell alignment in LVGL GRID (defaults to 'START') */
+  gridDefaultXAlign?: string;
+  gridDefaultYAlign?: string;
   rowGap: number;
   columnGap: number;
 }
@@ -93,12 +96,16 @@ export const parseLayoutInfo = (source: any, fallbackStyles?: Record<string, any
   if (isGrid) {
     const colsArr = Array.isArray(gridCols) ? gridCols : [];
     const rowsArr = Array.isArray(gridRows) ? gridRows : [];
+    const defCellX = String(layoutObj?.grid_cell_x_align ?? source?.grid_cell_x_align ?? 'START').toUpperCase();
+    const defCellY = String(layoutObj?.grid_cell_y_align ?? source?.grid_cell_y_align ?? 'START').toUpperCase();
     return {
       mode: 'grid',
       gridTemplateColumns: colsArr.length > 0 ? colsArr.map(lvglTrackToCss).join(' ') : undefined,
       gridTemplateRows: rowsArr.length > 0 ? rowsArr.map(lvglTrackToCss).join(' ') : undefined,
       gridColsRaw: colsArr,
       gridRowsRaw: rowsArr,
+      gridDefaultXAlign: defCellX,
+      gridDefaultYAlign: defCellY,
       justifyContent: lvglGridAlignToCss(layoutObj?.grid_column_align, 'stretch'),
       alignContent: lvglGridAlignToCss(layoutObj?.grid_row_align, 'stretch'),
       rowGap,
@@ -137,7 +144,11 @@ export const parseLayoutInfo = (source: any, fallbackStyles?: Record<string, any
   return { mode: null, rowGap, columnGap };
 };
 
-export const computeGridCellCss = (widget: Widget): React.CSSProperties => {
+export const computeGridCellCss = (
+  widget: Widget,
+  defaultXAlign = 'START',
+  defaultYAlign = 'START'
+): React.CSSProperties => {
   const w = widget as any;
   const style: React.CSSProperties = {};
   if (typeof w.grid_cell_column_pos === 'number') {
@@ -152,11 +163,7 @@ export const computeGridCellCss = (widget: Widget): React.CSSProperties => {
   } else if (typeof w.grid_cell_row_span === 'number' && w.grid_cell_row_span > 1) {
     style.gridRow = `span ${w.grid_cell_row_span}`;
   }
-  if (w.grid_cell_x_align) {
-    style.justifySelf = lvglGridAlignToCss(w.grid_cell_x_align, 'stretch');
-  }
-  if (w.grid_cell_y_align) {
-    style.alignSelf = lvglGridAlignToCss(w.grid_cell_y_align, 'stretch');
-  }
+  style.justifySelf = lvglGridAlignToCss(w.grid_cell_x_align ?? defaultXAlign, 'start');
+  style.alignSelf = lvglGridAlignToCss(w.grid_cell_y_align ?? defaultYAlign, 'start');
   return style;
 };
