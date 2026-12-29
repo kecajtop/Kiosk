@@ -1,3 +1,8 @@
+## 1.5.0
+- **Odświeżony, mobilny interfejs panelu** (spójny z Kioski i Timelapse RTSP): lista strumieni jest teraz na samej górze strony, sekcje „Nowy dashboard” oraz „Ustawienia połączenia HA” są zwijane (`<details>`), a wszystkie pola formularza dopasowują się responsywnie do ekranów telefonów bez rozjeżdżania na boki.
+- **Powiększany podgląd strumienia:** kliknięcie miniaturki otwiera pełnoekranowy podgląd z przyciskiem `← Wróć`, `↻ Odśwież podgląd` oraz obsługą systemowego przycisku Wstecz na Androidzie (`popstate`).
+- **Powiadomienia toast i stan przycisków:** kopiowanie adresów RTSP/MJPG, zapisywanie, restart i dodawanie strumieni pokazują wyraźne potwierdzenia zamiast okienek `alert()`.
+
 ## 1.4.2
 - **Naprawa (prewencyjna): ten sam problem co „znika kamera” w Timelapse RTSP 1.1.4 —
   `config.json` mógł się uszkodzić, gdy dwa zapisy (np. dodanie dashboardu i jednoczesna

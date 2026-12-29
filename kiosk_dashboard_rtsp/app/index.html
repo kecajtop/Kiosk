@@ -1,150 +1,397 @@
 <!doctype html>
 <html lang="pl"><head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Dashboard RTSP</title>
 <style>
-:root{--bg:#0A0C08;--card:#0F120D;--field:#080A06;--line:#2C3127;--ink:#D9DCCB;--muted:#8E937F;--amber:#F5B400;--amberbg:#231E0C;--amberline:#7A5E12;--bad:#EF5B50;--badbg:#2E1714;--badline:#74302A;--ok:#86CF6A;--mono:ui-monospace,Menlo,Consolas,"DejaVu Sans Mono",monospace}
-/* overscroll-behavior: contain - wyłącza natywny gest "przeciągnij, żeby odświeżyć" na
-   telefonie. Bez tego przewinięcie do samego początku strony i pociągnięcie w dół
-   powoduje PRAWDZIWE przeładowanie całej strony przez przeglądarkę - kasuje wszystko, co
-   ktoś akurat edytował, mimo że nasz JS (editingIds, odświeżanie co 5 s) wtedy w ogóle nic
-   nie robi. To zupełnie inny mechanizm niż ochrona edycji w JS, więc żadna z wcześniejszych
-   poprawek (1.2.1, 1.3.0, 1.3.1, 1.4.0) nie mogła tego naprawić, jeśli to jest przyczyna. */
-html,body{overscroll-behavior:contain}
-*{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 var(--mono);padding:16px;max-width:900px;margin:0 auto}
-h1{font-size:18px;margin:8px 0 16px} h2{font-size:14px;color:var(--amber);margin:0 0 10px}
+:root{
+  --bg:#0A0C08;--card:#0F120D;--field:#080A06;--line:#2C3127;--ink:#D9DCCB;--muted:#8E937F;
+  --amber:#F5B400;--amberbg:#231E0C;--amberline:#7A5E12;--blue:#5EC8D8;
+  --bad:#EF5B50;--badbg:#2E1714;--badline:#74302A;--ok:#86CF6A;--okbg:#162413;
+  --mono:ui-monospace,Menlo,Consolas,"DejaVu Sans Mono",monospace;
+}
+html,body{overscroll-behavior:contain;-webkit-text-size-adjust:100%}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 var(--mono);overflow-x:hidden;overflow-wrap:anywhere}
+main{max-width:980px;margin:0 auto;padding:16px 16px 76px}
+@media(max-width:600px){main{padding:12px 12px 72px}}
+
+header{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+h1{font-size:19px;margin:0;letter-spacing:.04em}
+h1 small{display:block;font-size:12.5px;font-weight:400;color:var(--muted);margin-top:2px}
+h2{font-size:13px;color:var(--amber);margin:0 0 10px;letter-spacing:.12em;text-transform:uppercase}
+
 .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:14px}
-.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
-input{background:var(--field);border:1px solid var(--line);color:var(--ink);border-radius:6px;padding:7px 9px;font:inherit}
-input[type=number]{width:80px}
-button{background:var(--amberbg);border:1px solid var(--amberline);color:var(--amber);border-radius:6px;padding:7px 12px;font:inherit;cursor:pointer}
+
+details.card{padding:0}
+details.card>summary{
+  list-style:none;cursor:pointer;padding:13px 14px;font-size:13px;font-weight:600;
+  letter-spacing:.1em;text-transform:uppercase;color:var(--amber);
+  display:flex;justify-content:space-between;align-items:center;gap:10px;min-height:48px;user-select:none;
+}
+details.card>summary::-webkit-details-marker{display:none}
+details.card>summary .sum-meta{font-size:12px;font-weight:400;letter-spacing:0;text-transform:none;color:var(--muted);margin-left:auto}
+details.card>summary::after{content:'▾';font-size:16px;color:var(--amber);transition:transform .15s;flex-shrink:0}
+details.card[open]>summary::after{transform:rotate(180deg)}
+details.card[open]>summary{border-bottom:1px solid var(--line)}
+details.card>.dbody{padding:14px}
+
+.fgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(175px,100%),1fr));gap:10px;align-items:end}
+.fgrid .wide{grid-column:1/-1}
+.field{display:flex;flex-direction:column;gap:4px;min-width:0}
+.field label{color:var(--muted);font-size:12px}
+.input-group{display:flex;gap:6px;align-items:center}
+.input-group input{flex:1}
+
+input{
+  width:100%;min-width:0;min-height:40px;background:var(--field);border:1px solid var(--line);
+  color:var(--ink);border-radius:6px;padding:7px 10px;font:inherit;
+}
+input:focus,button:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+button{
+  min-height:40px;padding:7px 13px;border-radius:6px;border:1px solid var(--line);
+  background:#141811;color:var(--ink);font:600 13px var(--mono);cursor:pointer;
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  white-space:nowrap;touch-action:manipulation;
+}
+button.primary{background:var(--amberbg);border-color:var(--amberline);color:var(--amber)}
 button.danger{background:var(--badbg);border-color:var(--badline);color:var(--bad)}
-button:hover{filter:brightness(1.15)}
-.hint{color:var(--muted);font-size:12.5px}
-.dash{border-top:1px solid var(--line);padding:10px 0;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
-.dash:first-child{border-top:none}
-.tag{font-size:12px;padding:2px 8px;border-radius:99px;border:1px solid var(--line)}
-.tag.ok{color:var(--ok);border-color:var(--ok)}
-.tag.err{color:var(--bad);border-color:var(--bad)}
-pre{background:var(--field);border:1px solid var(--line);border-radius:6px;padding:8px;max-height:200px;overflow:auto;font-size:12px;white-space:pre-wrap}
-label{color:var(--muted);font-size:12.5px;display:block;margin-bottom:3px}
-.field{display:flex;flex-direction:column;gap:3px}
+button.small{min-height:30px;padding:3px 9px;font-size:12px}
+button:hover:not(:disabled){filter:brightness(1.16)}
+button:disabled{opacity:.5;cursor:wait;filter:none}
+
+.hint{color:var(--muted);font-size:12.5px;margin:8px 0 0}
+
+.dash-item{border-top:1px solid var(--line);padding:14px 0}
+.dash-item:first-child{border-top:none;padding-top:2px}
+.dash-item:last-child{padding-bottom:2px}
+.dash-head{display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap}
+.thumb-wrap{position:relative;width:136px;height:78px;flex-shrink:0;cursor:pointer;border-radius:8px;overflow:hidden;border:1px solid var(--line);background:var(--field)}
+.thumb-wrap img{width:100%;height:100%;object-fit:cover;display:block}
+.thumb-wrap .nothumb{width:100%;height:100%;display:none;align-items:center;justify-content:center;text-align:center;font-size:11px;color:var(--muted);padding:4px}
+.thumb-wrap .zoom-badge{position:absolute;right:4px;bottom:4px;background:rgba(10,12,8,.78);color:var(--ink);font-size:11px;padding:1px 5px;border-radius:4px;border:1px solid var(--line)}
+.dash-info{flex:1;min-width:200px}
+.dash-title{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:3px}
+.dash-title b{font-size:15.5px;color:var(--amber)}
+.tag{font-size:11.5px;padding:2px 8px;border-radius:99px;border:1px solid var(--line);font-weight:600}
+.tag.ok{color:var(--ok);border-color:var(--ok);background:var(--okbg)}
+.tag.err{color:var(--bad);border-color:var(--bad);background:var(--badbg)}
+
+.stream-urls{display:flex;flex-direction:column;gap:5px;margin-top:8px}
+.url-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:var(--field);border:1px solid var(--line);border-radius:6px;padding:5px 8px}
+.url-row code{flex:1;min-width:140px;font-size:12px;color:var(--ink);word-break:break-all}
+
+.dash-acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+@media(max-width:600px){
+  .thumb-wrap{width:100%;height:170px}
+  .dash-acts button{flex:1 1 calc(50% - 6px)}
+}
+
+.editbox{margin-top:12px;padding:12px;background:var(--field);border:1px solid var(--line);border-radius:8px}
+pre.logbox{background:var(--field);border:1px solid var(--line);border-radius:8px;padding:10px;max-height:240px;overflow:auto;font-size:12px;white-space:pre-wrap;margin:10px 0 0}
+
+/* Pełnoekranowy podgląd zrzutu (Android-friendly: ← Wróć + obsługa Wstecz) */
+.overlay{
+  position:fixed;inset:0;z-index:200;background:#050705;
+  display:flex;flex-direction:column;
+  padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom);
+}
+.ov-bar{
+  flex-shrink:0;display:flex;align-items:center;gap:10px;
+  padding:8px 12px;background:var(--card);border-bottom:1px solid var(--line);min-height:56px;
+}
+.ov-back{
+  min-height:42px;padding:0 14px;background:var(--amberbg);border:1px solid var(--amberline);
+  color:var(--amber);font-weight:700;font-size:14px;flex-shrink:0;
+}
+.ov-title{flex:1;min-width:0}
+.ov-title b{display:block;font-size:13.5px;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ov-title span{display:block;font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ov-close{min-width:42px;min-height:42px;padding:0;font-size:18px;flex-shrink:0}
+.ov-stage{flex:1;min-height:0;background:#000;display:flex;align-items:center;justify-content:center;position:relative;overflow:hidden}
+.ov-stage img{max-width:100%;max-height:100%;width:100%;height:100%;object-fit:contain;display:block}
+.ov-msg{
+  position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+  background:rgba(15,18,13,.9);border:1px solid var(--line);border-radius:8px;
+  padding:10px 14px;font-size:13px;color:var(--ink);text-align:center;max-width:88vw;pointer-events:none;
+}
+.ov-foot{
+  flex-shrink:0;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;
+  padding:8px 12px;background:var(--card);border-top:1px solid var(--line);
+}
+
+#toast{
+  position:fixed;left:50%;bottom:20px;transform:translateX(-50%);z-index:300;
+  max-width:min(92vw,560px);background:#1A2018;border:1px solid var(--line);
+  border-radius:10px;padding:11px 16px;font-size:13.5px;white-space:pre-wrap;
+  box-shadow:0 8px 28px rgba(0,0,0,.55);
+}
+#toast.ok{border-color:var(--ok);color:var(--ok);background:#122010}
+#toast.bad{border-color:var(--bad);color:#FFB4AC;background:var(--badbg)}
+[hidden]{display:none!important}
 </style></head>
 <body>
-<h1>📹 Dashboard RTSP — kamery z widoków Home Assistant</h1>
+<main>
+<header>
+  <h1>📹 Dashboard RTSP<small id="summary">Ładowanie…</small></h1>
+  <div class="row">
+    <button type="button" id="refreshBtn" title="Odśwież stan">↻ Odśwież</button>
+  </div>
+</header>
 
 <div class="card">
-<h2>Ustawienia</h2>
-<div class="row">
-  <div class="field"><label>Adres Home Assistant</label><input id="haurl" placeholder="http://homeassistant:8123" style="width:260px"></div>
-  <div class="field"><label>Długoterminowy token (long-lived access token) — <b id="tokcount" style="color:var(--amber)">0 znaków</b></label>
-    <div class="row" style="gap:4px;flex-wrap:nowrap">
-      <input id="token" type="password" placeholder="(bez zmian)" style="width:230px">
-      <button id="tokeneye" type="button" style="padding:7px 9px" title="Pokaż/ukryj">👁</button>
+  <h2>Strumienie</h2>
+  <div id="list"><p class="hint">Ładowanie strumieni…</p></div>
+</div>
+
+<details class="card" id="addDetails">
+  <summary><span>＋ Nowy dashboard → kamera RTSP</span><span class="sum-meta">dodaj widok HA</span></summary>
+  <div class="dbody">
+    <div class="fgrid">
+      <div class="field"><label for="nname">Nazwa</label><input id="nname" placeholder="np. Salon"></div>
+      <div class="field wide"><label for="npath">Ścieżka w HA</label><input id="npath" placeholder="/lovelace-dash/0"></div>
+      <div class="field"><label for="nw">Szerokość</label><input id="nw" type="number" value="1920"></div>
+      <div class="field"><label for="nh">Wysokość</label><input id="nh" type="number" value="1080"></div>
+      <div class="field"><label for="nfps">kl./s</label><input id="nfps" type="number" step="0.05" value="6"></div>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <button type="button" class="primary" id="addbtn">＋ Dodaj strumień</button>
+    </div>
+    <p class="hint">Niska liczba kl./s (4–8 kl./s) wystarcza dla dashboardu i mocno odciąża CPU. Możesz też podać ułamek poniżej 1, np. <b>0.2</b> (1 klatka na 5 s) albo <b>0.05</b> (1 klatka na 20 s).</p>
+  </div>
+</details>
+
+<details class="card" id="settingsDetails">
+  <summary><span>⚙ Ustawienia połączenia HA</span><span class="sum-meta" id="settingsSummary">adres i token</span></summary>
+  <div class="dbody">
+    <div class="fgrid">
+      <div class="field wide"><label for="haurl">Adres Home Assistant</label><input id="haurl" placeholder="http://homeassistant:8123"></div>
+      <div class="field wide">
+        <label for="token">Długoterminowy token — <b id="tokcount" style="color:var(--amber)">0 znaków</b></label>
+        <div class="input-group">
+          <input id="token" type="password" placeholder="(bez zmian)">
+          <button id="tokeneye" type="button" title="Pokaż/ukryj">👁</button>
+        </div>
+      </div>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <button type="button" class="primary" id="savebtn">Zapisz ustawienia</button>
+    </div>
+    <p class="hint">Token utworzysz w profilu HA → Zabezpieczenia → „Utwórz token długoterminowy”. Używany jest do bezobsługowego logowania Chromium w tle. Po wklejeniu kliknij 👁, aby upewnić się, że token się wkleił.</p>
+  </div>
+</details>
+</main>
+
+<div id="snapModal" class="overlay" role="dialog" aria-modal="true" hidden>
+  <div class="ov-bar">
+    <button type="button" class="ov-back" id="snBack">← Wróć</button>
+    <div class="ov-title">
+      <b id="snTitle">Podgląd strumienia</b>
+      <span id="snSub"></span>
+    </div>
+    <button type="button" class="ov-close" id="snClose" aria-label="Zamknij">✕</button>
+  </div>
+  <div class="ov-stage">
+    <img id="snImg" alt="Podgląd dashboardu">
+    <div id="snMsg" class="ov-msg" hidden></div>
+  </div>
+  <div class="ov-foot">
+    <div class="row">
+      <button type="button" class="primary" id="snRefresh">↻ Odśwież podgląd</button>
     </div>
   </div>
-  <button id="savebtn" style="align-self:flex-end">Zapisz</button>
-  <span id="saveok" class="hint" style="color:var(--ok);display:none">✓ Zapisano</span>
-</div>
-<p class="hint">Token: profil użytkownika HA (kliknij avatar w lewym dolnym rogu) → Zabezpieczenia →
-„Utwórz token długoterminowy”. Wklej tutaj raz — używany jest do bezobsługowego zalogowania Chromium
-w tle, bez pokazywania ekranu logowania. Po wklejeniu kliknij 👁, żeby sprawdzić czy token faktycznie
-się wkleił (na niektórych telefonach wklejanie do ukrytego pola czasem nie działa).</p>
 </div>
 
-<div class="card">
-<h2>Nowy dashboard → kamera RTSP</h2>
-<div class="row">
-  <div class="field"><label>Nazwa</label><input id="nname" placeholder="np. Salon" style="width:160px"></div>
-  <div class="field"><label>Ścieżka w HA</label><input id="npath" placeholder="/lovelace-dash/0" style="width:200px"></div>
-  <div class="field"><label>Szerokość</label><input id="nw" type="number" value="1920"></div>
-  <div class="field"><label>Wysokość</label><input id="nh" type="number" value="1080"></div>
-  <div class="field"><label>kl./s</label><input id="nfps" type="number" step="0.05" value="6"></div>
-  <button id="addbtn" style="align-self:flex-end">Dodaj</button>
-</div>
-<p class="hint">Niska klatkaż (4–8 kl./s) wystarcza dla dashboardu i mocno odciąża CPU — to nie jest film.
-Można też podać ułamek poniżej 1, np. <b>0.2</b> = 1 klatka na 5 s, <b>0.05</b> = 1 klatka na 20 s —
-dla dashboardu, który rzadko się zmienia, to duża oszczędność CPU.</p>
-</div>
-
-<div class="card">
-<h2>Strumienie</h2>
-<div id="list"><p class="hint">Brak dashboardów — dodaj pierwszy powyżej.</p></div>
-</div>
+<div id="toast" role="status" aria-live="polite" hidden></div>
 
 <script>
 const $=id=>document.getElementById(id);
+let toastTimer=0;
+function toast(msg, kind){
+  const t=$('toast');
+  t.textContent=msg;
+  t.className=kind||'';
+  t.hidden=false;
+  clearTimeout(toastTimer);
+  toastTimer=setTimeout(()=>{ t.hidden=true; }, kind==='bad'?7500:3500);
+}
+async function busy(btn, fn){
+  if(btn) btn.disabled=true;
+  try{ return await fn(); }
+  finally{ if(btn) btn.disabled=false; }
+}
 async function api(path, method, body){
-  const r=await fetch(path,{method:method||'GET',headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined});
+  const r=await fetch(path,{
+    method:method||'GET',
+    headers:body?{'Content-Type':'application/json'}:{},
+    body:body?JSON.stringify(body):undefined
+  });
   const j=await r.json().catch(()=>({}));
-  if(!r.ok) throw new Error(j.error||r.statusText);
+  if(!r.ok) throw new Error(j.error||r.statusText||('HTTP '+r.status));
   return j;
 }
+
 let CFG={dashboards:[]}, STATUS={};
-const editingIds=new Set();  // strumienie z aktualnie otwartym formularzem edycji
-const rows=new Map();  // d.id -> referencje do DOM utworzonego RAZ (żeby odświeżanie co 5s
-                        // nigdy nie niszczyło pól, które ktoś akurat edytuje albo zaznacza)
+const editingIds=new Set();
+const rows=new Map();
+let INIT_OPEN_SET=false;
+
+// --- Pełnoekranowy podgląd zrzutu z bezpiecznym Wstecz na Androidzie ---
+let snapOpen=false, snapPushed=false, closingViaHistory=false;
+let snapState={id:'', name:'', meta:''};
+
+function openSnap(id, name, meta){
+  snapState={id, name, meta};
+  $('snapModal').hidden=false;
+  snapOpen=true;
+  document.body.style.overflow='hidden';
+  if(!snapPushed){
+    try{ history.pushState({drSnap:true, ts:Date.now()}, ''); snapPushed=true; }
+    catch(e){ snapPushed=false; }
+  }
+  $('snTitle').textContent=name;
+  $('snSub').textContent=meta;
+  reloadSnap();
+}
+function reloadSnap(){
+  const img=$('snImg'), msg=$('snMsg');
+  msg.textContent='Ładowanie obrazu…';
+  msg.hidden=false;
+  img.onload=()=>{ msg.hidden=true; };
+  img.onerror=()=>{ msg.textContent='Brak podglądu — strumień jeszcze startuje albo wystąpił błąd.'; msg.hidden=false; };
+  img.src='api/snapshot/'+encodeURIComponent(snapState.id)+'?t='+Date.now();
+}
+function closeSnap(fromPopstate){
+  if(!snapOpen) return;
+  snapOpen=false;
+  $('snapModal').hidden=true;
+  $('snMsg').hidden=true;
+  $('snImg').removeAttribute('src');
+  document.body.style.overflow='';
+  if(fromPopstate){ snapPushed=false; return; }
+  if(snapPushed){
+    snapPushed=false;
+    closingViaHistory=true;
+    try{ history.back(); }catch(e){ closingViaHistory=false; }
+    setTimeout(()=>{ closingViaHistory=false; }, 400);
+  }
+}
+window.addEventListener('popstate', ()=>{
+  if(closingViaHistory){ closingViaHistory=false; return; }
+  if(snapOpen) closeSnap(true);
+});
+$('snBack').onclick=()=>closeSnap(false);
+$('snClose').onclick=()=>closeSnap(false);
+$('snRefresh').onclick=()=>reloadSnap();
+document.addEventListener('keydown', e=>{ if(e.key==='Escape' && snapOpen){ e.preventDefault(); closeSnap(false); } });
+
+function updateSummary(){
+  const ds=CFG.dashboards||[];
+  const okCount=ds.filter(d=>(STATUS[d.id]||{}).status==='działa').length;
+  const parts=[ds.length ? (okCount+' z '+ds.length+' działających') : 'Brak skonfigurowanych strumieni'];
+  if(CFG.version) parts.push('v'+CFG.version);
+  $('summary').textContent=parts.join(' · ');
+  $('settingsSummary').textContent=CFG.token_set ? 'token ustawiony ✓' : 'brak tokenu';
+}
+
 async function load(){
   CFG=await api('api/config');
-  // Nigdy nie nadpisuj pola adresu HA, jeśli ktoś akurat w nim pisze (ma fokus) —
-  // cykliczne odświeżanie nie powinno kasować wpisywanego tekstu.
-  if(document.activeElement!==$('haurl')) $('haurl').value=CFG.ha_url;
-  $('token').placeholder=CFG.token_set?'(token ustawiony ✓)':'(brak tokenu)';
+  if(document.activeElement!==$('haurl')) $('haurl').value=CFG.ha_url||'';
+  $('token').placeholder=CFG.token_set?'(token ustawiony ✓ — zostaw puste, jeśli bez zmian)':'(brak tokenu)';
   try{ STATUS=await api('api/status'); }catch(e){ STATUS={}; }
   render();
+  updateSummary();
+  if(!INIT_OPEN_SET){
+    INIT_OPEN_SET=true;
+    if(!(CFG.dashboards||[]).length) $('addDetails').open=true;
+    if(!CFG.token_set) $('settingsDetails').open=true;
+  }
 }
+
 function buildRow(d){
   const l=$('list');
-  const row=document.createElement('div'); row.className='dash';
-  row.innerHTML=`<img alt="podgląd"
-       style="width:120px;height:68px;object-fit:cover;background:var(--field);border:1px solid var(--line);border-radius:6px;flex-shrink:0"
-       onload="this.style.display=''; this.nextElementSibling.style.display='none'"
-       onerror="this.style.display='none'; this.nextElementSibling.style.display='flex'">
-    <div style="width:120px;height:68px;border:1px dashed var(--line);border-radius:6px;display:none;align-items:center;justify-content:center;text-align:center;font-size:11px;color:var(--muted);flex-shrink:0">brak<br>podglądu</div>
-    <div style="flex:1;min-width:180px"><b class="nm"></b> <span class="tag"></span><br>
-    <span class="hint meta"></span><br>
-    <span class="hint rtsp" style="word-break:break-all"></span>
-    <button data-act="copy-rtsp" style="padding:2px 7px;font-size:12px;vertical-align:middle">Kopiuj RTSP</button><br>
-    <span class="hint mjpeg" style="word-break:break-all"></span>
-    <button data-act="copy-mjpeg" style="padding:2px 7px;font-size:12px;vertical-align:middle">Kopiuj MJPG</button></div>
-    <div class="row">
-      <button data-act="edit">Edytuj</button>
-      <button data-act="log">Log</button>
-      <button data-act="restart">Restart</button>
-      <button class="danger" data-act="del">Usuń</button>
-    </div>`;
-  l.appendChild(row);
-  const edit=document.createElement('div'); edit.hidden=true;
-  edit.className='row'; edit.style.cssText='padding:8px 0 4px 0';
-  edit.innerHTML=`<div class="field"><label>Nazwa</label><input class="ename" style="width:160px"></div>
-    <div class="field"><label>Ścieżka w HA</label><input class="epath" style="width:200px"></div>
-    <div class="field"><label>Szerokość</label><input class="ew" type="number"></div>
-    <div class="field"><label>Wysokość</label><input class="eh" type="number"></div>
-    <div class="field"><label>kl./s (ułamek = rzadziej, np. 0.2 = 1 klatka/5s)</label><input class="efps" type="number" step="0.05"></div>
-    <button data-act="saveedit" style="align-self:flex-end">Zapisz edycję</button>
-    <button data-act="canceledit" style="align-self:flex-end">Anuluj</button>`;
-  l.appendChild(edit);
-  const pre=document.createElement('pre'); pre.hidden=true; l.appendChild(pre);
+  const item=document.createElement('div');
+  item.className='dash-item';
+  item.innerHTML=`
+    <div class="dash-head">
+      <div class="thumb-wrap" title="Kliknij, aby powiększyć podgląd">
+        <img alt="podgląd">
+        <div class="nothumb">brak<br>podglądu</div>
+        <span class="zoom-badge">🔍</span>
+      </div>
+      <div class="dash-info">
+        <div class="dash-title"><b class="nm"></b> <span class="tag"></span></div>
+        <div class="hint meta" style="margin:0"></div>
+        <div class="stream-urls">
+          <div class="url-row"><code class="rtsp"></code><button type="button" class="small" data-act="copy-rtsp">Kopiuj RTSP</button></div>
+          <div class="url-row"><code class="mjpeg"></code><button type="button" class="small" data-act="copy-mjpeg">Kopiuj MJPG</button></div>
+        </div>
+      </div>
+    </div>
+    <div class="dash-acts">
+      <button type="button" data-act="edit">Edytuj</button>
+      <button type="button" data-act="log">Log</button>
+      <button type="button" data-act="restart">↻ Restart</button>
+      <button type="button" class="danger" data-act="del">Usuń</button>
+    </div>
+    <div class="editbox" hidden>
+      <div class="fgrid">
+        <div class="field"><label>Nazwa</label><input class="ename"></div>
+        <div class="field wide"><label>Ścieżka w HA</label><input class="epath"></div>
+        <div class="field"><label>Szerokość</label><input class="ew" type="number"></div>
+        <div class="field"><label>Wysokość</label><input class="eh" type="number"></div>
+        <div class="field"><label>kl./s (np. 0.2 = 1/5s)</label><input class="efps" type="number" step="0.05"></div>
+      </div>
+      <div class="row" style="margin-top:12px">
+        <button type="button" class="primary" data-act="saveedit">Zapisz edycję</button>
+        <button type="button" data-act="canceledit">Anuluj</button>
+      </div>
+    </div>
+    <pre class="logbox" hidden></pre>`;
+  l.appendChild(item);
+
+  const img=item.querySelector('img');
+  const nothumb=item.querySelector('.nothumb');
+  img.onload=()=>{ img.style.display='block'; nothumb.style.display='none'; };
+  img.onerror=()=>{ img.style.display='none'; nothumb.style.display='flex'; };
+
   const entry={
-    row, edit, pre,
-    img: row.querySelector('img'), tag: row.querySelector('.tag'),
-    nm: row.querySelector('.nm'), meta: row.querySelector('.meta'), rtsp: row.querySelector('.rtsp'),
-    mjpeg: row.querySelector('.mjpeg'),
-    ename: edit.querySelector('.ename'), epath: edit.querySelector('.epath'),
-    ew: edit.querySelector('.ew'), eh: edit.querySelector('.eh'), efps: edit.querySelector('.efps'),
+    item,
+    edit: item.querySelector('.editbox'),
+    pre: item.querySelector('.logbox'),
+    img,
+    tag: item.querySelector('.tag'),
+    nm: item.querySelector('.nm'),
+    meta: item.querySelector('.meta'),
+    rtsp: item.querySelector('.rtsp'),
+    mjpeg: item.querySelector('.mjpeg'),
+    ename: item.querySelector('.ename'),
+    epath: item.querySelector('.epath'),
+    ew: item.querySelector('.ew'),
+    eh: item.querySelector('.eh'),
+    efps: item.querySelector('.efps'),
+    name: d.name,
+    metaStr: ''
   };
-  row.querySelectorAll('button').forEach(b=>b.onclick=()=>act(b.dataset.act, d.id, entry));
-  edit.querySelectorAll('button').forEach(b=>b.onclick=()=>act(b.dataset.act, d.id, entry));
+  item.querySelector('.thumb-wrap').onclick=()=>openSnap(d.id, entry.name, entry.metaStr);
+  item.querySelectorAll('button[data-act]').forEach(b=>{
+    b.onclick=()=>act(b.dataset.act, d.id, entry, b);
+  });
   return entry;
 }
+
 function render(){
   const l=$('list');
   if(!CFG.dashboards.length){
-    rows.forEach(e=>{e.row.remove(); e.edit.remove(); e.pre.remove();}); rows.clear();
-    l.innerHTML='<p class="hint">Brak dashboardów — dodaj pierwszy powyżej.</p>';
+    rows.forEach(e=>e.item.remove());
+    rows.clear();
+    l.innerHTML='<p class="hint">Brak dashboardów — rozwiń „Nowy dashboard” poniżej, aby dodać pierwszy strumień.</p>';
     return;
   }
-  if(l.querySelector('p.hint')) l.innerHTML='';
+  const emptyHint=l.querySelector(':scope > p.hint');
+  if(emptyHint) emptyHint.remove();
   const seen=new Set();
   for(const d of CFG.dashboards){
     seen.add(d.id);
@@ -154,84 +401,111 @@ function render(){
     const mjpeg='http://'+location.hostname+':'+CFG.jpg_port+'/mjpeg/'+d.id;
     let e=rows.get(d.id);
     if(!e){ e=buildRow(d); rows.set(d.id, e); }
-    // Gdy formularz edycji tego konkretnego wiersza jest otwarty, NIC w nim nie dotykamy —
-    // nawet samo przeładowanie obrazka podglądu potrafiło na telefonie zabierać fokus z
-    // pola, które ktoś akurat edytuje. Status/log/inne wiersze nadal się odświeżają normalnie.
     if(editingIds.has(d.id)) continue;
-    e.tag.textContent=st.status; e.tag.className='tag '+(ok?'ok':'err');
+    e.name=d.name;
+    e.metaStr=d.path+' · '+d.width+'×'+d.height+' @ '+d.fps+' fps';
+    e.tag.textContent=st.status;
+    e.tag.className='tag '+(ok?'ok':'err');
     e.nm.textContent=d.name;
-    e.meta.textContent=d.path+' · '+d.width+'×'+d.height+'@'+d.fps+'fps';
+    e.meta.textContent=e.metaStr;
     e.rtsp.textContent=rtsp;
     e.mjpeg.textContent=mjpeg;
-    e.row.querySelector('[data-act=copy-rtsp]').dataset.url=rtsp;
-    e.row.querySelector('[data-act=copy-mjpeg]').dataset.url=mjpeg;
+    e.item.querySelector('[data-act=copy-rtsp]').dataset.url=rtsp;
+    e.item.querySelector('[data-act=copy-mjpeg]').dataset.url=mjpeg;
     e.img.src='api/snapshot/'+d.id+'?t='+Date.now();
     e.ename.value=d.name; e.epath.value=d.path; e.ew.value=d.width; e.eh.value=d.height; e.efps.value=d.fps;
   }
   for(const [id, e] of [...rows]) if(!seen.has(id)){
-    e.row.remove(); e.edit.remove(); e.pre.remove(); rows.delete(id); editingIds.delete(id);
+    e.item.remove(); rows.delete(id); editingIds.delete(id);
   }
 }
-async function act(a,id,e){
+
+async function act(a, id, e, btn){
   if(a==='copy-rtsp' || a==='copy-mjpeg'){
-    const url=e.row.querySelector('[data-act='+a+']').dataset.url;
-    try{ await navigator.clipboard.writeText(url); }
-    catch(err){ prompt('Skopiuj ręcznie:', url); }
+    const url=btn.dataset.url;
+    try{
+      await navigator.clipboard.writeText(url);
+      toast('Skopiowano '+(a==='copy-rtsp'?'RTSP':'MJPG'),'ok');
+    }catch(err){ prompt('Skopiuj ręcznie:', url); }
     return;
   }
-  if(a==='del'){ if(!confirm('Usunąć strumień?')) return; await api('api/dashboards/'+id,'DELETE'); return load(); }
-  if(a==='restart'){ await api('api/dashboards/'+id+'/restart','POST'); return load(); }
+  if(a==='del'){
+    if(!confirm('Usunąć strumień „'+e.name+'”?')) return;
+    return busy(btn, async()=>{
+      try{ await api('api/dashboards/'+id,'DELETE'); toast('Usunięto strumień','ok'); await load(); }
+      catch(err){ toast(err.message,'bad'); }
+    });
+  }
+  if(a==='restart'){
+    return busy(btn, async()=>{
+      try{ await api('api/dashboards/'+id+'/restart','POST'); toast('Restartuję „'+e.name+'”…','ok'); await load(); }
+      catch(err){ toast(err.message,'bad'); }
+    });
+  }
   if(a==='log'){
     e.pre.hidden=!e.pre.hidden;
-    if(!e.pre.hidden) e.pre.textContent=await (await fetch('api/log/'+id)).text();
+    if(!e.pre.hidden){
+      try{ e.pre.textContent=(await (await fetch('api/log/'+id)).text())||'(brak wpisów w logu)'; }
+      catch(err){ toast(err.message,'bad'); }
+    }
+    return;
   }
   if(a==='edit'){
     e.edit.hidden=!e.edit.hidden;
     if(e.edit.hidden) editingIds.delete(id); else editingIds.add(id);
+    return;
   }
-  if(a==='canceledit'){ e.edit.hidden=true; editingIds.delete(id); }
+  if(a==='canceledit'){ e.edit.hidden=true; editingIds.delete(id); return; }
   if(a==='saveedit'){
-    try{
-      await api('api/dashboards/'+id, 'PUT', {
-        name: e.ename.value.trim(), path: e.epath.value.trim()||'/',
-        width: +e.ew.value, height: +e.eh.value, fps: +e.efps.value
-      });
-      e.edit.hidden=true;
-      editingIds.delete(id);
-      await load();
-    }catch(err){ alert(err.message); }
+    return busy(btn, async()=>{
+      try{
+        await api('api/dashboards/'+id, 'PUT', {
+          name: e.ename.value.trim(), path: e.epath.value.trim()||'/',
+          width: +e.ew.value, height: +e.eh.value, fps: +e.efps.value
+        });
+        e.edit.hidden=true;
+        editingIds.delete(id);
+        toast('Zapisano zmiany','ok');
+        await load();
+      }catch(err){ toast(err.message,'bad'); }
+    });
   }
 }
+
 $('tokeneye').onclick=()=>{
   const t=$('token'); t.type=(t.type==='password')?'text':'password';
 };
 ['input','change','keyup','paste'].forEach(ev=>$('token').addEventListener(ev,()=>{
-  setTimeout(()=>{ $('tokcount').textContent = $('token').value.length + ' znaków (na żywo, w telefonie)'; }, 0);
+  setTimeout(()=>{ $('tokcount').textContent = $('token').value.length + ' znaków'; }, 0);
 }));
-$('savebtn').onclick=async()=>{
+$('savebtn').onclick=()=>busy($('savebtn'), async()=>{
   try{
     const tokVal=$('token').value.trim();
     const r=await api('api/settings','POST',{ha_url:$('haurl').value.trim(), token:tokVal});
     $('token').value='';
+    $('tokcount').textContent='0 znaków';
     await load();
-    const ok=$('saveok');
-    ok.textContent = tokVal ? ('✓ Zapisano (token: '+r.token_len+' znaków)') : '✓ Zapisano';
-    ok.style.display='inline'; clearTimeout(ok._t); ok._t=setTimeout(()=>ok.style.display='none', 6000);
-  }catch(e){ alert(e.message); }
-};
-$('addbtn').onclick=async()=>{
+    toast(tokVal ? ('Zapisano (token: '+r.token_len+' znaków)') : 'Zapisano ustawienia','ok');
+  }catch(e){ toast(e.message,'bad'); }
+});
+$('addbtn').onclick=()=>busy($('addbtn'), async()=>{
   try{
-    await api('api/dashboards','POST',{name:$('nname').value.trim(), path:$('npath').value.trim()||'/',
-      width:+$('nw').value, height:+$('nh').value, fps:+$('nfps').value});
+    await api('api/dashboards','POST',{
+      name:$('nname').value.trim(), path:$('npath').value.trim()||'/',
+      width:+$('nw').value, height:+$('nh').value, fps:+$('nfps').value
+    });
     $('nname').value=''; $('npath').value='';
+    $('addDetails').open=false;
+    toast('Dodano nowy strumień','ok');
     await load();
-  }catch(e){ alert(e.message); }
-};
+  }catch(e){ toast(e.message,'bad'); }
+});
+$('refreshBtn').onclick=()=>busy($('refreshBtn'), async()=>{
+  try{ await load(); toast('Odświeżono','ok'); }
+  catch(e){ toast(e.message,'bad'); }
+});
+
 load();
-// Dopóki jakikolwiek formularz edycji jest otwarty, cykliczne odświeżanie w ogóle się
-// nie wykonuje — ani zapytania do serwera, ani dotknięcie DOM. To jest teraz jedyny
-// warunek (zamiast punktowego omijania pól/obrazka per wiersz): dzięki temu żadna
-// przyszła zmiana w render() nie może już przypadkiem znowu zacząć przerywać edycji.
-setInterval(()=>{ if(editingIds.size===0) load(); }, 5000);
+setInterval(()=>{ if(editingIds.size===0 && !snapOpen) load(); }, 5000);
 </script>
 </body></html>
