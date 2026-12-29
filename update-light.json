@@ -1,9 +1,9 @@
 {
     "package": "kiosk-setup-light",
-    "version": "1:1.0.64",
-    "url": "https://raw.githubusercontent.com/kecajtop/Kiosk/main/releases/kiosk-setup-light_1.0.64_amd64.deb",
-    "sha256": "3a077311c6ddeec1422007e0bf93e94826cc51f39cc56510c102e17c35dd8913",
-    "size": 495506,
+    "version": "1:1.0.65",
+    "url": "https://raw.githubusercontent.com/kecajtop/Kiosk/main/releases/kiosk-setup-light_1.0.65_amd64.deb",
+    "sha256": "46e455232ddcc65a9c9e7f98ffcfc9f7890337e8e9a4c57be69fe751dd8c7dc6",
+    "size": 497498,
     "date": "2026-12-29",
-    "notes": "Czystszy interfejs bez scian tekstu: ponad 60 dlugich opisow i podpowiedzi domyslnie ukrytych (z przelacznikiem ? Opisy dla chetnych), bardziej zwarte kafelki kategorii i listy w Ustawieniach oraz skrocone etykiety w natywnej aplikacji Android."
+    "notes": "Dziennik wykrytych twarzy (rozpoznanych i nieznanych), zaszyfrowany na dysku kiosku: miniatury z czasem, kamera i podobienstwem w zakladce Rozpoznawanie twarzy, z mozliwoscia usuwania wpisow i czyszczenia calego dziennika."
 }

@@ -5708,6 +5708,9 @@ FACES_WORKER = "/usr/local/lib/kiosk-setup/kiosk-faces-worker"
 FACES_CMD = "/usr/local/sbin/kiosk-faces"
 FACES_LOG = "/var/log/kiosk-faces-install.log"
 FACES_MODELS = "/opt/kiosk-faces/models"
+FACES_LOG_DIR = "/var/lib/kiosk-faces-log"      # dziennik wykrytych twarzy (zaszyfrowany na dysku)
+FACES_KEY_FILE = ETC + "/faces.key"             # losowy klucz dziennika — tylko na tym kiosku
+FACES_LOG_MAX_FILES, FACES_LOG_MAX_BYTES = 500, 500 * 10 ** 6
 PERSON_RE = re.compile(r"^[\w .\-]{1,40}$")
 
 
@@ -5738,7 +5741,8 @@ def read_faces():
             "greet_minutes": num("greet_minutes", 30, 1, 1440),
             "unknown_action": m.get("unknown_action") if m.get("unknown_action") in ("none", "alert") else "none",
             "alert_seconds": num("alert_seconds", 20, 5, 600),
-            "record_unknown": bool(m.get("record_unknown", False))}
+            "record_unknown": bool(m.get("record_unknown", False)),
+            "log_all": bool(m.get("log_all", True))}
 
 
 def person_name(name):
@@ -5783,6 +5787,138 @@ def faces_add(name, src, move=False):
     (os.replace if move else shutil.copyfile)(src, dst)
     os.chmod(dst, 0o600)
     return dst
+
+
+def faces_log_key():
+    """Klucz dziennika wykrytych twarzy — losowy, wygenerowany raz na tym kiosku, nigdzie się nie
+    wysyła i nie wchodzi do kopii ustawień (to dane, nie konfiguracja)."""
+    try:
+        with open(FACES_KEY_FILE, "rb") as fh:
+            k = fh.read()
+        if len(k) == 32:
+            return k
+    except OSError:
+        pass
+    k = os.urandom(32)
+    fd = os.open(FACES_KEY_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(k)
+    return k
+
+
+def _faces_keystream(key, nonce, length):
+    import hashlib
+    out, i = bytearray(), 0
+    while len(out) < length:
+        out += hmac.new(key, nonce + i.to_bytes(4, "big"), hashlib.sha256).digest()
+        i += 1
+    return bytes(out[:length])
+
+
+def faces_encrypt(data):
+    """Szyfrowanie strumieniowe (HMAC-SHA256 jako generator strumienia klucza, szyfrowanie-potem-MAC) —
+    bez zewnętrznych zależności (brak pakietu do AES w kiosk-setup)."""
+    import hashlib
+    key = faces_log_key()
+    nonce = os.urandom(16)
+    ct = bytes(a ^ b for a, b in zip(data, _faces_keystream(key, nonce, len(data))))
+    mac = hmac.new(key, nonce + ct, hashlib.sha256).digest()
+    return nonce + mac + ct
+
+
+def faces_decrypt(blob):
+    import hashlib
+    key = faces_log_key()
+    nonce, mac, ct = blob[:16], blob[16:48], blob[48:]
+    if len(nonce) != 16 or len(mac) != 32 or not hmac.compare_digest(
+            hmac.new(key, nonce + ct, hashlib.sha256).digest(), mac):
+        raise ValueError("uszkodzony albo naruszony plik dziennika")
+    return bytes(a ^ b for a, b in zip(ct, _faces_keystream(key, nonce, len(ct))))
+
+
+def faces_log_save(n, name, sim):
+    """Dopisuje do (zaszyfrowanego) dziennika wycinek twarzy wykrytej na kamerze n — zarówno
+    rozpoznanej (name) jak i nierozpoznanej (name=None)."""
+    src = os.path.join(FACES_RUN, "kamera%d-twarz.jpg" % n)
+    try:
+        with open(src, "rb") as fh:
+            jpg = fh.read()
+    except OSError:
+        return
+    meta = json.dumps({"time": time.time(), "camera": n, "name": name,
+                        "sim": round(float(sim or 0), 3)}, ensure_ascii=False).encode()
+    payload = len(meta).to_bytes(4, "big") + meta + jpg
+    try:
+        os.makedirs(FACES_LOG_DIR, mode=0o700, exist_ok=True)
+        os.chmod(FACES_LOG_DIR, 0o700)
+        fn = "%s-%03d-%s.enc" % (time.strftime("%Y%m%d-%H%M%S"), int(time.time() * 1000) % 1000, os.urandom(3).hex())
+        path = os.path.join(FACES_LOG_DIR, fn)
+        tmp = path + ".tmp"
+        with open(tmp, "wb") as fh:
+            fh.write(faces_encrypt(payload))
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except Exception as e:
+        log("dziennik twarzy: zapis: %s" % e)
+        return
+    faces_log_prune()
+
+
+def faces_log_entries():
+    try:
+        fs = sorted(os.listdir(FACES_LOG_DIR), reverse=True)
+    except OSError:
+        return []
+    return [f for f in fs if f.endswith(".enc")]
+
+
+def faces_log_read(fn):
+    path = os.path.join(FACES_LOG_DIR, os.path.basename(str(fn)))
+    with open(path, "rb") as fh:
+        payload = faces_decrypt(fh.read())
+    mlen = int.from_bytes(payload[:4], "big")
+    meta = json.loads(payload[4:4 + mlen])
+    return meta, payload[4 + mlen:]
+
+
+def faces_log_list():
+    out = []
+    for fn in faces_log_entries():
+        try:
+            meta, jpg = faces_log_read(fn)
+        except Exception as e:
+            log("dziennik twarzy: %s: %s" % (fn, e))
+            continue
+        out.append({"file": fn, "time": meta.get("time"), "camera": meta.get("camera"),
+                    "name": meta.get("name"), "sim": meta.get("sim"), "size_kb": len(jpg) // 1024})
+    return out
+
+
+def faces_log_prune():
+    fs = faces_log_entries()
+    total = 0
+    for i, fn in enumerate(fs):
+        p = os.path.join(FACES_LOG_DIR, fn)
+        try:
+            total += os.path.getsize(p)
+        except OSError:
+            continue
+        if i >= FACES_LOG_MAX_FILES or total > FACES_LOG_MAX_BYTES:
+            try:
+                os.unlink(p)
+            except OSError:
+                pass
+
+
+def faces_log_clear():
+    n = 0
+    for fn in faces_log_entries():
+        try:
+            os.unlink(os.path.join(FACES_LOG_DIR, fn))
+            n += 1
+        except OSError:
+            pass
+    return n
 
 
 class Faces:
@@ -5923,6 +6059,8 @@ class Faces:
         cfg = read_faces()
         name, now = f.get("name"), time.time()
         log("twarz na kamerze %d: %s (podobieństwo %.2f)" % (n, name or "nieznana", f.get("sim") or 0))
+        if cfg.get("log_all", True):
+            threading.Thread(target=faces_log_save, args=(n, name, f.get("sim")), daemon=True).start()
         if BRIDGE:
             BRIDGE.publish_raw("face/event", json.dumps({"event_type": "rozpoznana" if name else "nieznana",
                                                          "osoba": name or "", "kamera": n,
@@ -7545,6 +7683,16 @@ class Handler(BaseHTTPRequestHandler):
         if not self.allowed("DELETE", path):
             return self.send(403, {"error": "brak uprawnień (konto domownika)"})
         from urllib.parse import unquote
+        if path.startswith("/api/faces/log/"):
+            fn = os.path.basename(unquote(path[len("/api/faces/log/"):]))
+            p = os.path.join(FACES_LOG_DIR, fn)
+            if not os.path.isfile(p):
+                return self.send(404, {"error": "nie ma takiego wpisu w dzienniku"})
+            try:
+                os.unlink(p)
+            except OSError as e:
+                return self.send(400, {"error": str(e)})
+            return self.send(200, {"ok": True})
         m = re.match(r"^/api/(photos|clips|users|peers)/(.+)$", path)
         if m:
             kind, name = m.group(1), unquote(m.group(2))
@@ -8191,6 +8339,15 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     ext = f.lower().rsplit(".", 1)[-1]
                     self.send_file(f, {"png": "image/png", "webp": "image/webp", "bmp": "image/bmp"}.get(ext, "image/jpeg"))
+            elif path == "/api/faces/log":
+                self.send(200, {"entries": faces_log_list(), "max_files": FACES_LOG_MAX_FILES})
+            elif path.startswith("/api/faces/log/"):
+                try:
+                    _, jpg = faces_log_read(unquote(path[len("/api/faces/log/"):]))
+                except Exception:
+                    self.send(404, {"error": "nie ma takiego wpisu w dzienniku"})
+                else:
+                    self.send(200, jpg, "image/jpeg")
             elif path == "/api/clips":
                 self.send(200, {"clips": CLIPS.list()})
             elif path.startswith("/api/clips/"):
@@ -8341,7 +8498,7 @@ class Handler(BaseHTTPRequestHandler):
             cur = read_faces()
             cfg = dict(cur, enabled=bool(body.get("enabled")), cameras=cams)
             for k in ("fps", "threshold", "size", "greet", "greet_text", "greet_minutes", "unknown_action",
-                      "alert_seconds", "record_unknown"):
+                      "alert_seconds", "record_unknown", "log_all"):
                 if k in body:
                     cfg[k] = body[k]
             if cfg["enabled"] and not faces_installed():
@@ -8367,6 +8524,9 @@ class Handler(BaseHTTPRequestHandler):
                 raise RuntimeError(r.stderr.strip())
             return {"install": "Instaluję rozpoznawanie twarzy (kilka minut: ok. 100 MB z internetu, ok. 300 MB na dysku) — dziennik: Debug → Rozpoznawanie twarzy",
                     "remove": "Usuwam rozpoznawanie twarzy (zdjęcia osób zostają)"}[a]
+        if path == "/api/faces/log/clear":
+            n = faces_log_clear()
+            return "Wyczyszczono dziennik twarzy (%d wpisów)" % n
         if path == "/api/cockpit/install":
             a = body.get("action")
             if a not in ("install", "remove"):
@@ -9780,6 +9940,7 @@ img.shot{display:block;width:100%;border-radius:var(--r);border:1px solid var(--
 <div class="field"><label for="fcunk">Nieznana osoba</label><select id="fcunk"><option value="none">Tylko czujnik w HA</option><option value="alert">Pokaż tę kamerę (alarm)</option></select></div>
 <div class="field"><label for="fcsec">Alarm na (s)</label><input type="number" id="fcsec" min="5" max="600" value="20"></div></div>
 <label class="check"><input type="checkbox" id="fcrec"> Nagrywaj nieznane osoby (20 s)</label>
+<label class="check"><input type="checkbox" id="fclog"> Zapisuj dziennik wykrytych twarzy (rozpoznanych i nieznanych, zaszyfrowany na dysku)</label>
 <div id="fcgreetbox"><label class="check"><input type="checkbox" id="fcgreet"> Witaj rozpoznane osoby głosem</label>
 <div class="grid2"><div class="field"><label for="fcgtext">Powitanie (<code>{imie}</code> = imię)</label><input type="text" id="fcgtext" maxlength="200" placeholder="Cześć, {imie}!"></div>
 <div class="field"><label for="fcgmin">Nie częściej niż co (min)</label><input type="number" id="fcgmin" min="1" max="1440" value="30"></div></div></div>
@@ -9794,6 +9955,10 @@ img.shot{display:block;width:100%;border-radius:var(--r);border:1px solid var(--
 <p class="hint">Ostatnia klatka z wykrytą twarzą (zielona ramka — rozpoznana osoba, bursztynowa — nieznana). Tylko w pamięci RAM kiosku.</p>
 <div class="row"><select id="fcsnapcam" style="width:auto"></select><button type="button" id="fcsnapb">Odśwież</button></div>
 <img id="fcsnap" alt="Podgląd rozpoznawania" style="max-width:100%;border-radius:10px;margin-top:8px;display:none">
+<h3>Dziennik wykrytych twarzy</h3>
+<p class="hint">Każda nowa twarz na kamerze (rozpoznana i nieznana) — zdjęcia zaszyfrowane na dysku kiosku, do <span id="fclogmax"></span> wpisów.</p>
+<div class="row"><button type="button" id="fclogref">Odśwież dziennik</button><button type="button" id="fclogclr" class="danger">Wyczyść dziennik</button></div>
+<div id="fcloglist" class="grid2" style="margin-top:8px"></div>
 </section>
 <section class="card pane" role="tabpanel" id="pogoda" aria-labelledby="h-pogoda" hidden><h2 id="h-pogoda">Pogoda</h2>
 <p class="lead">Pogoda przy zegarze, na pasku i w zapowiedziach. Adres i token HA z tej sekcji używają też obecność i kalendarz.</p>
@@ -10832,7 +10997,7 @@ async function loadFaces(quiet){ const r=await api('api/faces'); const c=r.confi
     $('fcen').checked=c.enabled; chkList($('fccams'), cams, c.cameras.map(String), 'Kamera ');
     if(!cams.length) $('fccams').textContent='(brak kamer — dodaj je w zakładce Ekran)';
     $('fcfps').value=String(c.fps); $('fcsize').value=String(c.size); $('fcth').value=c.threshold; $('fcthv').textContent=Number(c.threshold).toFixed(2);
-    $('fcunk').value=c.unknown_action; $('fcsec').value=c.alert_seconds; $('fcrec').checked=c.record_unknown;
+    $('fcunk').value=c.unknown_action; $('fcsec').value=c.alert_seconds; $('fcrec').checked=c.record_unknown; $('fclog').checked=c.log_all;
     $('fcgreet').checked=c.greet; $('fcgtext').value=c.greet_text; $('fcgmin').value=c.greet_minutes; $('fcgreetbox').hidden=!!r.light;
   }
   for(const sel of [$('fccapcam'), $('fcsnapcam')]){ const v=sel.value; sel.replaceChildren(...cams.map(n=>{ const o=document.createElement('option'); o.value=n; o.textContent='Kamera '+n; return o; }));
@@ -10856,10 +11021,20 @@ async function loadFaces(quiet){ const r=await api('api/faces'); const c=r.confi
 $('fcth').oninput=()=>{ $('fcthv').textContent=Number($('fcth').value).toFixed(2); };
 $('fcinst').onclick=()=>{ if(confirm('Pobrać i zainstalować rozpoznawanie twarzy (OpenCV + modele: ok. 100 MB z internetu, ok. 300 MB na dysku)?')) act(()=>post('api/faces/install',{action:'install'})).then(()=>setTimeout(()=>loadFaces().catch(()=>{}),8000)); };
 $('fcrm').onclick=()=>{ if(confirm('Odinstalować rozpoznawanie twarzy? Zdjęcia osób zostaną.')) act(()=>post('api/faces/install',{action:'remove'})).then(()=>setTimeout(()=>loadFaces().catch(()=>{}),4000)); };
-$('fcf').addEventListener('submit', e=>{ e.preventDefault(); act(()=>post('api/faces',{enabled:$('fcen').checked, cameras:checkedOf($('fccams')).map(Number), fps:Number($('fcfps').value), size:Number($('fcsize').value), threshold:Number($('fcth').value), unknown_action:$('fcunk').value, alert_seconds:Number($('fcsec').value), record_unknown:$('fcrec').checked, greet:$('fcgreet').checked, greet_text:$('fcgtext').value, greet_minutes:Number($('fcgmin').value)})).then(()=>loadFaces()); });
+$('fcf').addEventListener('submit', e=>{ e.preventDefault(); act(()=>post('api/faces',{enabled:$('fcen').checked, cameras:checkedOf($('fccams')).map(Number), fps:Number($('fcfps').value), size:Number($('fcsize').value), threshold:Number($('fcth').value), unknown_action:$('fcunk').value, alert_seconds:Number($('fcsec').value), record_unknown:$('fcrec').checked, log_all:$('fclog').checked, greet:$('fcgreet').checked, greet_text:$('fcgtext').value, greet_minutes:Number($('fcgmin').value)})).then(()=>loadFaces()); });
 $('fccap').onclick=()=>{ if(!fcName()) return toast('Wpisz imię osoby','err'); act(()=>post('api/faces/capture',{camera:Number($('fccapcam').value), name:fcName()})).then(()=>loadFaces()); };
 $('fcfiles').onchange=async()=>{ const fs=[...$('fcfiles').files]; $('fcfiles').value=''; if(!fcName()) return toast('Najpierw wpisz imię osoby','err');
   for(const f of fs){ try{ await upload('api/faces/upload?name='+encodeURIComponent(fcName())+'&file='+encodeURIComponent(f.name), f); }catch(e){} } loadFaces().catch(()=>{}); };
+async function loadFacesLog(){ const r=await api('api/faces/log'); $('fclogmax').textContent=r.max_files;
+  const box=$('fcloglist'); box.replaceChildren(...r.entries.map(e=>{ const d=document.createElement('div'); d.style.position='relative';
+    const i=document.createElement('img'); i.src='api/faces/log/'+encodeURIComponent(e.file); i.loading='lazy'; i.style.cssText='width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px;border:1px solid var(--line);display:block';
+    const c=document.createElement('div'); c.className='hint'; c.textContent=new Date(e.time*1000).toLocaleString()+' · kamera '+e.camera+' · '+(e.name||'nieznana')+(e.name?' ('+e.sim+')':'');
+    const x=document.createElement('button'); x.type='button'; x.textContent='×'; x.title='Usuń wpis'; x.style.cssText='position:absolute;top:2px;right:2px;min-height:24px;padding:0 7px';
+    x.onclick=()=>act(()=>api('api/faces/log/'+encodeURIComponent(e.file),{method:'DELETE'})).then(loadFacesLog);
+    d.append(i,x,c); return d; }));
+  if(!r.entries.length) box.textContent='Dziennik jest pusty.'; }
+$('fclogref').onclick=()=>loadFacesLog().catch(e=>toast(e.message,'err'));
+$('fclogclr').onclick=()=>{ if(confirm('Usunąć cały dziennik wykrytych twarzy?')) act(()=>post('api/faces/log/clear',{})).then(loadFacesLog); };
 $('fcsnapb').onclick=fcSnap; $('fcsnapcam').onchange=fcSnap;
 function chkList(el, items, checked, prefix){ el.replaceChildren(...items.map(v=>{ const l=document.createElement('label'); l.className='check'; l.style.margin='0'; const c=document.createElement('input'); c.type='checkbox'; c.value=v; c.checked=checked.includes(v); l.append(c, (prefix||'')+v); return l; })); }
 const checkedOf=el=>[...el.querySelectorAll('input:checked')].map(c=>c.value);
@@ -11035,7 +11210,7 @@ function showTab(id, focus){
   if(adm && id==='mqtt'){ loadMqtt().catch(()=>{}); loadExt().catch(()=>{}); }
   if(adm && id==='mesh') loadMesh().catch(()=>{});
   if(adm && id==='siec') loadWifi().catch(e=>toast(e.message,'err'));
-  if(adm && id==='twarze') loadFaces().catch(e=>toast(e.message,'err'));
+  if(adm && id==='twarze'){ loadFaces().catch(e=>toast(e.message,'err')); loadFacesLog().catch(()=>{}); }
   // telefon: 4 dolne zakładki (Pilot, Kamery, Audio, Ustawienia) i pasek „wstecz” w podstronach ustawień
   const top=['start','kamery','dzwiek','menu'].includes(g);
   document.querySelectorAll('#tabbar a').forEach(a=>a.classList.toggle('on', a.dataset.tab===(top?g:'menu')));
