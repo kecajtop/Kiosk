@@ -35,9 +35,9 @@ export const VersionHistory: React.FC = () => {
       <button
         onClick={() => setOpen(true)}
         title="Browse and restore saved checkpoints of this dashboard"
-        style={btnStyle}
+        className="tb-btn"
       >
-        <History size={16} />
+        <History size={14} />
         Versions{savedVersions.length > 0 ? ` (${savedVersions.length})` : ''}
       </button>
 
@@ -50,7 +50,7 @@ export const VersionHistory: React.FC = () => {
                 <button
                   onClick={() => saveVersion('Manual checkpoint')}
                   title="Save the current state as a new checkpoint"
-                  style={{ ...btnStyle, padding: '6px 10px', fontSize: '13px' }}
+                  className="tb-btn"
                 >
                   <Bookmark size={14} />
                   Save checkpoint
@@ -92,10 +92,6 @@ export const VersionHistory: React.FC = () => {
   );
 };
 
-const btnStyle: React.CSSProperties = {
-  backgroundColor: '#444', color: '#fff', border: 'none', borderRadius: '4px',
-  padding: '8px 12px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '6px', fontSize: '14px'
-};
 const iconBtnStyle: React.CSSProperties = { background: 'none', border: 'none', cursor: 'pointer', color: '#888' };
 const overlayStyle: React.CSSProperties = {
   position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.8)',

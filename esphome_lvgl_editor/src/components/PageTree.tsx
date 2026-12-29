@@ -168,7 +168,8 @@ export const PageTree: React.FC = () => {
   return (
     <div
       style={{
-        width: '260px',
+        width: '210px',
+        flexShrink: 0,
         backgroundColor: '#1e1e1e',
         borderRight: '1px solid #333',
         overflowY: 'auto',

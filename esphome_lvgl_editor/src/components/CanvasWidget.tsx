@@ -1,4 +1,4 @@
-import React, { useRef, useEffect, useState } from 'react';
+import React, { useRef, useEffect, useLayoutEffect, useState } from 'react';
 import { Widget } from '../types/widgets';
 import { useEditorStore } from '../store/editorStore';
 import { parseHexColor, colorToRgb, parseOpacity } from '../utils/colorUtils';
@@ -11,6 +11,7 @@ interface CanvasWidgetProps {
   isSelected: boolean;
   isTopLayer?: boolean;
   widgetPath?: string;
+  inFlexLayout?: boolean;
   parentBounds?: {
     width: number;
     height: number;
@@ -19,7 +20,7 @@ interface CanvasWidgetProps {
   };
 }
 
-export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, isTopLayer = false, widgetPath, parentBounds }) => {
+export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, isTopLayer = false, widgetPath, inFlexLayout = false, parentBounds }) => {
   const { updateWidget, updateNestedWidget, selectWidget, selectWidgetByPath, selectedWidgetPath, displaySize, previewScale, previewMode, updateTopLayerWidget, snapToGrid, snapSize, config, editMode, currentPageId, setCurrentPage } = useEditorStore();
   const scaleFactor = previewScale / 100;
   const boundsWidth = parentBounds?.width ?? displaySize.width;
@@ -51,8 +52,43 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
   const [isResizing, setIsResizing] = useState(false);
   const [resizeDirection, setResizeDirection] = useState<string>('');
   const [dragStart, setDragStart] = useState({ x: 0, y: 0, width: 0, height: 0, origX: 0, origY: 0 });
+  const [measuredBox, setMeasuredBox] = useState<{ width: number; height: number } | null>(null);
   const widgetRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+
+  const resolveDimPx = (dim: number | string | undefined, parentDim: number, fallback: number): number => {
+    if (typeof dim === 'number' && Number.isFinite(dim)) return dim;
+    if (typeof dim === 'string') {
+      const trimmed = dim.trim();
+      if (trimmed.endsWith('%')) {
+        const pct = parseFloat(trimmed.slice(0, -1));
+        if (Number.isFinite(pct)) return (pct / 100) * parentDim;
+      }
+      const num = parseFloat(trimmed);
+      if (Number.isFinite(num)) return num;
+    }
+    return fallback;
+  };
+
+  const normalizeOptions = (opts: unknown): string[] => {
+    if (Array.isArray(opts)) return opts.map(String);
+    if (typeof opts === 'string') return opts.split('\n').filter((line) => line.length > 0);
+    return [];
+  };
+
+  useLayoutEffect(() => {
+    const el = widgetRef.current;
+    if (!el || inFlexLayout || !widget.align || widget.type === 'line') return;
+    const w = el.offsetWidth;
+    const h = el.offsetHeight;
+    if (w > 0 && h > 0) {
+      setMeasuredBox((prev) =>
+        prev && Math.abs(prev.width - w) < 0.5 && Math.abs(prev.height - h) < 0.5
+          ? prev
+          : { width: w, height: h }
+      );
+    }
+  }, [widget, boundsWidth, boundsHeight, scaleFactor, inFlexLayout]);
   
   // Only allow interaction if we're in the correct edit mode
   const isInteractive = isTopLayer ? editMode === 'top_layer' : editMode === 'pages';
@@ -294,11 +330,26 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
     const labelColor = parseHexColor(meter.text_color || '#222222');
 
     const polar = (angleDeg: number, radius: number) => {
-      const angle = ((angleDeg - 90) * Math.PI) / 180;
+      // LVGL convention: 0 deg = 3 o'clock, increasing clockwise (matches SVG +x right, +y down)
+      const angle = (angleDeg * Math.PI) / 180;
       return {
         x: 50 + Math.cos(angle) * radius,
         y: 50 + Math.sin(angle) * radius,
       };
+    };
+
+    const parseMeterLen = (val: unknown, fallback: number, radius: number): number => {
+      if (typeof val === 'number' && Number.isFinite(val)) return val;
+      if (typeof val === 'string') {
+        const s = val.trim();
+        if (s.endsWith('%')) {
+          const pct = parseFloat(s.slice(0, -1));
+          if (Number.isFinite(pct)) return (radius * pct) / 100;
+        }
+        const n = parseFloat(s);
+        if (Number.isFinite(n)) return n;
+      }
+      return fallback;
     };
 
     const getAngle = (scale: any, value: number) => {
@@ -375,15 +426,28 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
         if (indicator?.line) {
           const line = indicator.line;
           const angle = getAngle(scale, Number(line.value ?? 0));
-          const end = polar(angle, Math.max(10, 41 + Number(line.r_mod ?? -6)));
+          const dialR = 44;
+          let outerR: number;
+          let innerR: number;
+          if (line.radial_offset !== undefined || line.length !== undefined) {
+            const radOff = parseMeterLen(line.radial_offset, 0, dialR);
+            const len = parseMeterLen(line.length, dialR * 0.8, dialR);
+            outerR = dialR - radOff;
+            innerR = outerR - len;
+          } else {
+            outerR = Math.max(8, dialR + Number(line.r_mod ?? -6) * 0.5);
+            innerR = 0;
+          }
+          const startPt = polar(angle, innerR);
+          const endPt = polar(angle, outerR);
           parts.push(
             <line
               key={`line-indicator-${scaleIndex}-${indicatorIndex}`}
-              x1={50}
-              y1={50}
-              x2={end.x}
-              y2={end.y}
-              stroke={parseHexColor(line.color || '#d64541')}
+              x1={startPt.x}
+              y1={startPt.y}
+              x2={endPt.x}
+              y2={endPt.y}
+              stroke={parseHexColor(line.color || '#000000')}
               strokeWidth={Number(line.width) || 2}
               strokeLinecap="round"
             />
@@ -394,21 +458,38 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
           const arc = indicator.arc;
           const startAngle = getAngle(scale, Number(arc.start_value ?? scale?.range_from ?? 0));
           const endAngle = getAngle(scale, Number(arc.end_value ?? arc.value ?? scale?.range_to ?? 100));
-          const radius = Math.max(18, 37 + Number(arc.r_mod ?? 0));
-          const start = polar(startAngle, radius);
-          const end = polar(endAngle, radius);
-          const delta = ((endAngle - startAngle) % 360 + 360) % 360;
-          const largeArc = delta > 180 ? 1 : 0;
-          parts.push(
-            <path
-              key={`arc-indicator-${scaleIndex}-${indicatorIndex}`}
-              d={`M ${start.x} ${start.y} A ${radius} ${radius} 0 ${largeArc} 1 ${end.x} ${end.y}`}
-              stroke={parseHexColor(arc.color || '#2f95e9')}
-              strokeWidth={Number(arc.width) || 4}
-              fill="none"
-              strokeLinecap="round"
-            />
-          );
+          const radius = Math.max(18, 39 + Number(arc.r_mod ?? 0) * 0.5);
+          const span = Math.abs(endAngle - startAngle);
+          if (span >= 359.5) {
+            parts.push(
+              <circle
+                key={`arc-indicator-${scaleIndex}-${indicatorIndex}`}
+                cx={50}
+                cy={50}
+                r={radius}
+                stroke={parseHexColor(arc.color || '#2f95e9')}
+                strokeWidth={Number(arc.width) || 4}
+                fill="none"
+              />
+            );
+          } else {
+            const a0 = Math.min(startAngle, endAngle);
+            const a1 = Math.max(startAngle, endAngle);
+            const start = polar(a0, radius);
+            const end = polar(a1, radius);
+            const delta = ((a1 - a0) % 360 + 360) % 360;
+            const largeArc = delta > 180 ? 1 : 0;
+            parts.push(
+              <path
+                key={`arc-indicator-${scaleIndex}-${indicatorIndex}`}
+                d={`M ${start.x} ${start.y} A ${radius} ${radius} 0 ${largeArc} 1 ${end.x} ${end.y}`}
+                stroke={parseHexColor(arc.color || '#2f95e9')}
+                strokeWidth={Number(arc.width) || 4}
+                fill="none"
+                strokeLinecap="round"
+              />
+            );
+          }
         }
       });
 
@@ -745,6 +826,8 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
     }
 
     const commonStyle: React.CSSProperties = {
+      width: '100%',
+      height: '100%',
       backgroundColor: bgColorStr,
       background: backgroundStyle,
       borderRadius: `${radiusPx}px`,
@@ -826,9 +909,9 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
             textAlign: textAlign,
             whiteSpace: hasExplicitW ? 'normal' : 'nowrap',
             wordBreak: hasExplicitW ? 'break-word' : 'normal',
-            overflow: 'visible',
-            width: hasExplicitW ? '100%' : `${labelMetrics.width}px`,
-            height: hasExplicitH ? '100%' : `${labelMetrics.height}px`,
+            overflow: hasExplicitW ? 'hidden' : 'visible',
+            width: hasExplicitW ? '100%' : 'max-content',
+            height: hasExplicitH ? '100%' : 'max-content',
             boxSizing: 'border-box',
             textRendering: 'geometricPrecision',
             WebkitFontSmoothing: 'antialiased',
@@ -852,17 +935,15 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
             style={{
               ...commonStyle,
               cursor: 'pointer',
-              background: widget.bg_color
-                ? colorToRgb(widget.bg_color)
-                : '#2f95e9',
-              border: '1px solid rgba(0,0,0,0.08)',
+              background: effectiveBgColor ? backgroundStyle : '#2f95e9',
+              border: effectiveBorderWidth
+                ? `${effectiveBorderWidth}px solid ${borderColorStr}`
+                : '1px solid rgba(0,0,0,0.08)',
               fontWeight: '500',
               letterSpacing: `${Math.min(buttonMetrics.letterSpace, 0.3)}px`,
               fontSize: buttonMetrics.fontSize,
               fontFamily: buttonMetrics.fontFamily,
               boxShadow: '0 1px 2px rgba(0,0,0,0.16)',
-              width: widget.width ? '100%' : 'auto',
-              height: widget.height ? '100%' : 'auto',
               ...getPaddingStyle(),
               userSelect: 'none'
             }}
@@ -871,39 +952,44 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
           </div>
         );
       
-      case 'slider':
-        const sliderValue = ((widget.value || 50) / (widget.max_value || 100)) * 100;
+      case 'slider': {
+        const sMin = widget.min_value ?? 0;
+        const sMax = widget.max_value ?? 100;
+        const sVal = widget.value ?? sMin;
+        const sliderValue = sMax > sMin ? Math.max(0, Math.min(100, ((sVal - sMin) / (sMax - sMin)) * 100)) : 0;
         return (
           <div
             onClick={(e) => {
               e.stopPropagation();
               const rect = (e.currentTarget as HTMLDivElement).getBoundingClientRect();
               const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-              const newVal = Math.round(ratio * (widget.max_value || 100));
+              const newVal = Math.round(sMin + ratio * (sMax - sMin));
               updateCurrentWidget({ value: newVal } as any);
             }}
             style={{
               ...commonStyle,
               position: 'relative',
               padding: 0,
+              overflow: 'visible',
               background: '#cfe8f7',
               border: 'none',
               borderRadius: '999px',
               cursor: 'pointer'
             }}
           >
-            <div
-              style={{
-                position: 'absolute',
-                left: 2,
-                top: 2,
-                bottom: 2,
-                width: `${sliderValue}%`,
-                background: '#2f95e9',
-                borderRadius: 'inherit',
-                minWidth: sliderValue > 0 ? 8 : 0
-              }}
-            />
+            <div style={{ position: 'absolute', inset: 2, borderRadius: '999px', overflow: 'hidden' }}>
+              <div
+                style={{
+                  position: 'absolute',
+                  left: 0,
+                  top: 0,
+                  bottom: 0,
+                  width: `${sliderValue}%`,
+                  background: '#2f95e9',
+                  borderRadius: 'inherit'
+                }}
+              />
+            </div>
             <div
               style={{
                 position: 'absolute',
@@ -914,11 +1000,13 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
                 height: '16px',
                 background: '#2f95e9',
                 borderRadius: '50%',
-                border: '2px solid #2f95e9'
+                border: '2px solid #ffffff',
+                boxShadow: '0 1px 3px rgba(0,0,0,0.35)'
               }}
             />
           </div>
         );
+      }
       
       case 'switch':
         return (
@@ -933,19 +1021,21 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
               background: widget.checked ? '#2f95e9' : '#d5dbe1',
               transition: 'background-color 0.2s ease',
               borderRadius: '999px',
-              cursor: 'pointer'
+              cursor: 'pointer',
+              padding: 0
             }}
           >
             <div
               style={{
                 position: 'absolute',
-                width: '44%',
                 height: '78%',
+                aspectRatio: '1 / 1',
+                top: '11%',
                 background: '#ffffff',
                 borderRadius: '50%',
-                left: widget.checked ? '50%' : '5%',
-                transition: 'left 0.3s ease',
-                boxShadow: '0 1px 2px rgba(0,0,0,0.18)'
+                left: widget.checked ? 'auto' : '4px',
+                right: widget.checked ? '4px' : 'auto',
+                boxShadow: '0 1px 2px rgba(0,0,0,0.22)'
               }}
             />
           </div>
@@ -992,8 +1082,11 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
           </div>
         );
       
-      case 'bar':
-        const barValue = ((widget.value || 50) / (widget.max_value || 100)) * 100;
+      case 'bar': {
+        const bMin = widget.min_value ?? 0;
+        const bMax = widget.max_value ?? 100;
+        const bVal = widget.value ?? bMin;
+        const barValue = bMax > bMin ? Math.max(0, Math.min(100, ((bVal - bMin) / (bMax - bMin)) * 100)) : 0;
         return (
           <div style={{
             ...commonStyle,
@@ -1003,20 +1096,22 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
             border: 'none',
             borderRadius: '999px'
           }}>
-            <div
-              style={{
-                position: 'absolute',
-                left: 2,
-                top: 2,
-                bottom: 2,
-                width: `${barValue}%`,
-                background: '#2f95e9',
-                borderRadius: 'inherit',
-                minWidth: barValue > 0 ? 8 : 0
-              }}
-            />
+            <div style={{ position: 'absolute', inset: 2, borderRadius: '999px', overflow: 'hidden' }}>
+              <div
+                style={{
+                  position: 'absolute',
+                  left: 0,
+                  top: 0,
+                  bottom: 0,
+                  width: `${barValue}%`,
+                  background: '#2f95e9',
+                  borderRadius: 'inherit'
+                }}
+              />
+            </div>
           </div>
         );
+      }
 
       case 'led':
         const ledColorValue = (widget as any).color || widget.bg_color || { r: 80, g: 255, b: 120 };
@@ -1034,22 +1129,57 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
           }} />
         );
       
-      case 'arc':
+      case 'arc': {
+        const aMin = widget.min_value ?? 0;
+        const aMax = widget.max_value ?? 100;
+        const aVal = widget.value ?? aMin;
+        const ratio = aMax > aMin ? Math.max(0, Math.min(1, (aVal - aMin) / (aMax - aMin))) : 0;
+        const rot = widget.rotation ?? 0;
+        const startDeg = (widget.start_angle ?? 135) + rot;
+        const endDeg = (widget.end_angle ?? 45) + rot;
+        const sweep = ((endDeg - startDeg) % 360 + 360) % 360 || 360;
+        const valDeg = startDeg + sweep * ratio;
+        const r = 40;
+        const pt = (deg: number) => {
+          const rad = (deg * Math.PI) / 180;
+          return { x: 50 + r * Math.cos(rad), y: 50 + r * Math.sin(rad) };
+        };
+        const arcPath = (a0: number, span: number) => {
+          if (span <= 0.1) return '';
+          if (span >= 359.5) return `M 10 50 A ${r} ${r} 0 1 1 90 50 A ${r} ${r} 0 1 1 10 50`;
+          const p0 = pt(a0);
+          const p1 = pt(a0 + span);
+          return `M ${p0.x} ${p0.y} A ${r} ${r} 0 ${span > 180 ? 1 : 0} 1 ${p1.x} ${p1.y}`;
+        };
+        const knob = pt(valDeg);
         return (
           <div style={{
             ...commonStyle,
-            border: '4px solid #d9dee3',
-            borderRadius: '50%',
-            borderRightColor: '#2f95e9',
-            borderBottomColor: '#2f95e9',
-            fontSize: '16px',
-            fontWeight: '500',
-            background: '#ffffff',
-            color: '#1f1f1f'
+            background: effectiveBgColor ? backgroundStyle : 'transparent',
+            border: 'none',
+            padding: 0,
+            position: 'relative',
+            overflow: 'visible'
           }}>
-            {widget.value || 50}
+            <svg viewBox="0 0 100 100" style={{ width: '100%', height: '100%', overflow: 'visible' }}>
+              <path d={arcPath(startDeg, sweep)} fill="none" stroke="#d9dee3" strokeWidth="8" strokeLinecap="round" />
+              {ratio > 0 && (
+                <path d={arcPath(startDeg, sweep * ratio)} fill="none" stroke="#2f95e9" strokeWidth="8" strokeLinecap="round" />
+              )}
+              <circle cx={knob.x} cy={knob.y} r="6" fill="#2f95e9" stroke="#ffffff" strokeWidth="1.5" />
+            </svg>
+            <span style={{
+              position: 'absolute',
+              fontSize: '14px',
+              fontWeight: 600,
+              color: effectiveTextColor ? textColorStr : '#888',
+              pointerEvents: 'none'
+            }}>
+              {aVal}
+            </span>
           </div>
         );
+      }
       
       case 'spinner':
         return (
@@ -1126,23 +1256,48 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
           </svg>
         );
       
-      case 'obj':
+      case 'obj': {
         const objPadLeft = getSidePadding('left');
         const objPadRight = getSidePadding('right');
         const objPadTop = getSidePadding('top');
         const objPadBottom = getSidePadding('bottom');
+        const objBorder = Number(effectiveBorderWidth || 0);
         const objAutoSize = getAutoWidgetSize();
-        const objRect = contentRef.current?.getBoundingClientRect();
-        const objWidth = objRect?.width ? objRect.width / scaleFactor : (typeof objAutoSize.width === 'number' ? objAutoSize.width : boundsWidth);
-        const objHeight = objRect?.height ? objRect.height / scaleFactor : (typeof objAutoSize.height === 'number' ? objAutoSize.height : boundsHeight);
-        const contentWidth = Math.max(0, objWidth - objPadLeft - objPadRight);
-        const contentHeight = Math.max(0, objHeight - objPadTop - objPadBottom);
+        const objWidth = resolveDimPx(objAutoSize.width, boundsWidth, boundsWidth);
+        const objHeight = resolveDimPx(objAutoSize.height, boundsHeight, boundsHeight);
+        const contentWidth = Math.max(0, objWidth - objPadLeft - objPadRight - objBorder * 2);
+        const contentHeight = Math.max(0, objHeight - objPadTop - objPadBottom - objBorder * 2);
+        const rawLayout = (widget as any).layout;
+        const layoutType = typeof rawLayout === 'string'
+          ? rawLayout.toUpperCase()
+          : (rawLayout && typeof rawLayout === 'object' ? String(rawLayout.type || '').toUpperCase() : '');
+        const rawFlexFlow = String((widget as any).flex_flow || rawLayout?.flex_flow || '').toUpperCase();
+        const isFlexObj = layoutType === 'FLEX' || Boolean(rawFlexFlow);
+        const flexDir: React.CSSProperties['flexDirection'] =
+          rawFlexFlow.startsWith('COLUMN_REVERSE') ? 'column-reverse' :
+          rawFlexFlow.startsWith('COLUMN') ? 'column' :
+          rawFlexFlow.startsWith('ROW_REVERSE') ? 'row-reverse' : 'row';
+        const flexWrap: React.CSSProperties['flexWrap'] = rawFlexFlow.includes('WRAP') ? 'wrap' : 'nowrap';
+        const flexAlignRaw = String((widget as any).flex_align || rawLayout?.flex_align_main || '').toUpperCase();
+        const justifyMap: Record<string, string> = {
+          START: 'flex-start',
+          CENTER: 'center',
+          END: 'flex-end',
+          SPACE_BETWEEN: 'space-between',
+          SPACE_AROUND: 'space-around',
+          SPACE_EVENLY: 'space-evenly',
+        };
+        const rowGap = Number((widget as any).pad_row ?? appliedStyles.pad_row ?? 4);
+        const colGap = Number((widget as any).pad_column ?? appliedStyles.pad_column ?? 4);
         return (
           <div ref={contentRef} style={{
             ...commonStyle,
-            flexDirection: 'column',
-            alignItems: 'flex-start',
-            justifyContent: 'flex-start',
+            flexDirection: isFlexObj ? flexDir : 'column',
+            flexWrap: isFlexObj ? flexWrap : 'nowrap',
+            alignItems: isFlexObj ? 'center' : 'flex-start',
+            justifyContent: isFlexObj ? (justifyMap[flexAlignRaw] || 'flex-start') : 'flex-start',
+            rowGap: isFlexObj ? `${rowGap}px` : undefined,
+            columnGap: isFlexObj ? `${colGap}px` : undefined,
             position: 'relative'
           }}>
             {widget.widgets && widget.widgets.length > 0 ? (
@@ -1154,6 +1309,7 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
                     widget={childWidget}
                     widgetPath={childPath}
                     isTopLayer={isTopLayer}
+                    inFlexLayout={isFlexObj}
                     isSelected={!previewMode && Boolean(childPath) && selectedWidgetPath === childPath}
                     parentBounds={{
                       width: contentWidth,
@@ -1171,6 +1327,7 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
             )}
           </div>
         );
+      }
       
       case 'image':
         return (
@@ -1303,7 +1460,9 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
           </div>
         );
       
-      case 'dropdown':
+      case 'dropdown': {
+        const ddOpts = normalizeOptions(widget.options);
+        const selIdx = widget.selected || 0;
         return (
           <div style={{
             ...commonStyle,
@@ -1316,12 +1475,18 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
             border: '1px solid #d8dce0',
             borderRadius: '6px'
           }}>
-            <span>{widget.options?.[widget.selected || 0] || 'Select'}</span>
-            <span style={{ fontSize: '10px', opacity: 0.75, color: '#444' }}>▼</span>
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {ddOpts[selIdx] || 'Select'}
+            </span>
+            <span style={{ fontSize: '10px', opacity: 0.75, color: '#444', flexShrink: 0 }}>▼</span>
           </div>
         );
+      }
       
-      case 'roller':
+      case 'roller': {
+        const rollerOpts = normalizeOptions(widget.options);
+        const visCount = widget.visible_row_count || 3;
+        const activeIdx = Math.min(rollerOpts.length - 1, Math.max(0, widget.selected ?? Math.floor(visCount / 2)));
         return (
           <div style={{
             ...commonStyle,
@@ -1344,16 +1509,16 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
               borderRadius: 2,
               background: '#2f95e9'
             }} />
-            {widget.options?.slice(0, widget.visible_row_count || 3).map((opt, idx) => (
+            {rollerOpts.slice(0, visCount).map((opt, idx) => (
               <div
                 key={idx}
                 style={{
                   position: 'relative',
                   zIndex: 1,
-                  opacity: idx === 1 ? 1 : 0.4,
+                  opacity: idx === activeIdx ? 1 : 0.45,
                   padding: '2px 0',
-                  fontWeight: idx === 1 ? '500' : '400',
-                  color: idx === 1 ? '#ffffff' : '#444444'
+                  fontWeight: idx === activeIdx ? '500' : '400',
+                  color: idx === activeIdx ? '#ffffff' : '#444444'
                 }}
               >
                 {opt}
@@ -1361,6 +1526,7 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
             ))}
           </div>
         );
+      }
       
       case 'buttonmatrix':
         const btnMatrix = widget as any;
@@ -1453,23 +1619,16 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
     const parentWidth = boundsWidth;
     const parentHeight = boundsHeight;
     const autoSize = getAutoWidgetSize();
+    const estSize = estimateWidgetSize(widget);
     
-    // Get actual widget size - prioritize actual DOM dimensions for accuracy
-    let widgetWidth = 100; // default
-    let widgetHeight = 50; // default
-    
-    // First try to get from DOM (most accurate)
-    if (widgetRef.current) {
-      const rect = widgetRef.current.getBoundingClientRect();
-      if (rect.width > 0) widgetWidth = rect.width / scaleFactor;
-      if (rect.height > 0) widgetHeight = rect.height / scaleFactor;
-    } 
-    // Then try widget properties
-    else if (typeof autoSize.width === 'number') {
-      widgetWidth = autoSize.width;
+    // Resolve explicit/percentage width & height accurately on first render, falling back to measured DOM box
+    let widgetWidth = resolveDimPx(autoSize.width, parentWidth, measuredBox?.width ?? estSize.width);
+    let widgetHeight = resolveDimPx(autoSize.height, parentHeight, measuredBox?.height ?? estSize.height);
+    if (measuredBox && (!autoSize.width || autoSize.width === 'SIZE_CONTENT')) {
+      widgetWidth = measuredBox.width;
     }
-    if (typeof autoSize.height === 'number' && (!widgetRef.current || widgetRef.current.getBoundingClientRect().height === 0)) {
-      widgetHeight = autoSize.height;
+    if (measuredBox && (!autoSize.height || autoSize.height === 'SIZE_CONTENT')) {
+      widgetHeight = measuredBox.height;
     }
     
     let left = widget.x || 0;
@@ -1526,6 +1685,16 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
 
   const { left, top } = getAlignedPosition();
   const autoSize = getAutoWidgetSize();
+  const resolvedOuterW = widget.type === 'line'
+    ? boundsWidth
+    : (autoSize.width && autoSize.width !== 'SIZE_CONTENT'
+      ? (typeof autoSize.width === 'number' ? autoSize.width : resolveDimPx(autoSize.width, boundsWidth, 100))
+      : (widget.type === 'label' ? 'max-content' : 'auto'));
+  const resolvedOuterH = widget.type === 'line'
+    ? boundsHeight
+    : (autoSize.height && autoSize.height !== 'SIZE_CONTENT'
+      ? (typeof autoSize.height === 'number' ? autoSize.height : resolveDimPx(autoSize.height, boundsHeight, 50))
+      : (widget.type === 'label' ? 'max-content' : 'auto'));
 
   const resizeHandleStyle: React.CSSProperties = {
     position: 'absolute',
@@ -1543,17 +1712,14 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({ widget, isSelected, 
       ref={widgetRef}
       onMouseDown={handleMouseDown}
       style={{
-        position: 'absolute',
-        left,
-        top,
+        position: inFlexLayout ? 'relative' : 'absolute',
+        left: inFlexLayout ? undefined : left,
+        top: inFlexLayout ? undefined : top,
+        flexShrink: inFlexLayout ? 0 : undefined,
         // Line widgets use full canvas size and points for positioning
         // Labels/text widgets: no explicit size → let CSS set max-content so text isn't clipped
-        width: widget.type === 'line' ? boundsWidth
-          : (autoSize.width ? (typeof autoSize.width === 'number' ? autoSize.width : autoSize.width)
-            : (widget.type === 'label' ? 'max-content' : 'auto')),
-        height: widget.type === 'line' ? boundsHeight
-          : (autoSize.height ? (typeof autoSize.height === 'number' ? autoSize.height : autoSize.height)
-            : (widget.type === 'label' ? 'max-content' : 'auto')),
+        width: resolvedOuterW,
+        height: resolvedOuterH,
         minWidth: (widget.type === 'line' || widget.type === 'label' || autoSize.width) ? undefined : '20px',
         minHeight: (widget.type === 'line' || widget.type === 'label' || autoSize.height) ? undefined : '20px',
         cursor: widget.type === 'line' ? 'default' : (isDragging ? 'grabbing' : 'grab'),

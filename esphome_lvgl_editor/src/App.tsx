@@ -21,6 +21,8 @@ function App() {
   const [viewMode, setViewMode] = useState<ViewMode>('visual');
   const [showStylesPanel, setShowStylesPanel] = useState(false);
   const [showRealPreview, setShowRealPreview] = useState(false);
+  const [showWidgetIds, setShowWidgetIds] = useState(false);
+  const [showPalette, setShowPalette] = useState(true);
   const { showPageTree } = useEditorStore();
   
   // Enable keyboard shortcuts
@@ -32,6 +34,8 @@ function App() {
         display: 'flex', 
         flexDirection: 'column', 
         height: '100vh',
+        width: '100vw',
+        overflow: 'hidden',
         backgroundColor: '#1e1e1e',
         color: '#fff',
         fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif'
@@ -39,47 +43,55 @@ function App() {
         <Toolbar
           viewMode={viewMode}
           onViewModeChange={setViewMode}
+          showStylesPanel={showStylesPanel}
           onShowStylesPanel={() => setShowStylesPanel(!showStylesPanel)}
           showRealPreview={showRealPreview}
           onToggleRealPreview={() => setShowRealPreview(!showRealPreview)}
+          showWidgetIds={showWidgetIds}
+          onToggleWidgetIds={() => setShowWidgetIds(!showWidgetIds)}
+          showPalette={showPalette}
+          onTogglePalette={() => setShowPalette(!showPalette)}
         />
         <PageSelector />
         
-        <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
+        <div style={{ display: 'flex', flex: 1, minHeight: 0, minWidth: 0, overflow: 'hidden' }}>
           {showStylesPanel && viewMode === 'visual' && (
             <StylesPanel />
           )}
           
           {(viewMode === 'visual' || viewMode === 'split') && (
             <>
-              {showPageTree && <PageTree />}
-              <WidgetPalette />
+              {showPageTree && viewMode === 'visual' && <PageTree />}
+              {showPalette && viewMode === 'visual' && <WidgetPalette />}
               {showRealPreview ? <RealLvglPreview /> : <Canvas />}
-              <PropertiesPanel />
-              <WidgetIdList />
+              {viewMode === 'visual' && <PropertiesPanel />}
+              {showWidgetIds && viewMode === 'visual' && <WidgetIdList />}
             </>
           )}
           
           {viewMode === 'code' && (
-            <div style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
+            <div style={{ flex: 1, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
               <CodeEditor />
             </div>
           )}
           
           {viewMode === 'split' && (
             <div style={{ 
-              width: '50%', 
+              flex: 1,
+              minWidth: 0,
+              minHeight: 0,
               borderLeft: '1px solid #333',
               display: 'flex',
               flexDirection: 'column'
             }}>
               <div style={{
-                padding: '12px 16px',
+                padding: '6px 12px',
                 backgroundColor: '#2c2c2c',
                 borderBottom: '1px solid #444',
-                fontSize: '14px',
+                fontSize: '12px',
                 fontWeight: 600,
-                color: '#ccc'
+                color: '#ccc',
+                flexShrink: 0
               }}>
                 YAML Code
               </div>

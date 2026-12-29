@@ -4,6 +4,12 @@
   box-sizing: border-box;
 }
 
+html, body, #root {
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
+}
+
 body {
   margin: 0;
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen',
@@ -14,6 +20,69 @@ body {
   background-color: #1e1e1e;
   color: #fff;
   overflow: hidden;
+}
+
+.tb-btn {
+  background-color: #3a3a3c;
+  color: #f0f0f0;
+  border: 1px solid #4d4d50;
+  border-radius: 4px;
+  padding: 4px 9px;
+  height: 28px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.tb-btn:hover:not(:disabled) {
+  background-color: #4a4a4e;
+  border-color: #666;
+}
+
+.tb-btn:disabled {
+  background-color: #2a2a2c;
+  border-color: #363638;
+  color: #666;
+  cursor: not-allowed;
+}
+
+.tb-btn-active {
+  background-color: #007acc;
+  border-color: #1e90dd;
+  color: #fff;
+}
+
+.tb-btn-active:hover:not(:disabled) {
+  background-color: #0b87da;
+}
+
+.tb-btn-ok {
+  background-color: #1e3b22;
+  border-color: #35693c;
+  color: #5cd66b;
+}
+
+.tb-btn-ok:hover:not(:disabled) {
+  background-color: #264c2b;
+}
+
+.tb-btn-warn {
+  background-color: #3d2d16;
+  border-color: #6b4e1f;
+  color: #f2b035;
+}
+
+.tb-sep {
+  height: 20px;
+  width: 1px;
+  background-color: #444;
+  flex-shrink: 0;
 }
 
 code {

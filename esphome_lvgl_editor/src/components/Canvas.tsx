@@ -113,43 +113,63 @@ export const Canvas: React.FC = () => {
     <div
       style={{
         flex: 1,
+        minWidth: 0,
+        minHeight: 0,
         display: 'flex',
-        justifyContent: 'center',
-        alignItems: 'center',
+        flexDirection: 'column',
         backgroundColor: previewMode ? '#000' : '#252526',
-        padding: previewMode ? '0' : '20px',
-        overflow: 'auto',
+        overflow: 'hidden',
         position: 'relative'
       }}
     >
-      {/* Display size indicator - positioned outside the canvas */}
+      {/* Display size bar - non-overlapping header strip above the scrollable canvas */}
       {!previewMode && (
         <div style={{
-          position: 'absolute',
-          top: '10px',
-          left: '50%',
-          transform: 'translateX(-50%)',
+          flexShrink: 0,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          gap: '10px',
+          padding: '5px 12px',
+          backgroundColor: '#202022',
+          borderBottom: '1px solid #333',
           fontSize: '12px',
-          color: '#fff',
-          backgroundColor: '#1e1e1e',
-          padding: '4px 12px',
-          borderRadius: '4px',
-          border: '1px solid #444',
-          zIndex: 1000,
-          fontWeight: 500
+          color: '#ccc'
         }}>
-          {displaySize.width} × {displaySize.height} px
+          <span style={{ fontWeight: 600, color: '#fff', fontVariantNumeric: 'tabular-nums' }}>
+            {displaySize.width} × {displaySize.height} px
+          </span>
+          <span style={{ color: '#666' }}>•</span>
+          <span>{previewScale}%</span>
+          {editMode === 'top_layer' && (
+            <>
+              <span style={{ color: '#666' }}>•</span>
+              <span style={{ color: '#61dafb', fontWeight: 500 }}>Top Layer</span>
+            </>
+          )}
         </div>
       )}
-      
+
+      {/* Scrollable viewport: using margin: auto instead of flex center prevents clipping top/left on large/zoomed canvases */}
       <div
         style={{
-          width: displaySize.width * scaleFactor,
-          height: displaySize.height * scaleFactor,
-          position: 'relative',
-          flexShrink: 0
+          flex: 1,
+          minWidth: 0,
+          minHeight: 0,
+          display: 'flex',
+          overflow: 'auto',
+          padding: previewMode ? '0' : '24px'
         }}
       >
+        <div
+          style={{
+            width: displaySize.width * scaleFactor,
+            height: displaySize.height * scaleFactor,
+            position: 'relative',
+            flexShrink: 0,
+            margin: 'auto'
+          }}
+        >
         <div
           id="canvas"
           ref={drop}
@@ -318,6 +338,7 @@ export const Canvas: React.FC = () => {
             <rect width="100%" height="100%" fill="url(#grid)" />
           </svg>
         )}
+        </div>
         </div>
       </div>
     </div>

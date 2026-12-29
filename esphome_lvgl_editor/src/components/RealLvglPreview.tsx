@@ -57,81 +57,101 @@ export const RealLvglPreview: React.FC = () => {
     <div
       style={{
         flex: 1,
+        minWidth: 0,
+        minHeight: 0,
         display: 'flex',
         flexDirection: 'column',
-        alignItems: 'center',
-        justifyContent: 'center',
         backgroundColor: '#252526',
-        padding: '20px',
-        overflow: 'auto',
+        overflow: 'hidden',
         position: 'relative'
       }}
     >
       <div style={{
-        position: 'absolute',
-        top: '10px',
-        left: '50%',
-        transform: 'translateX(-50%)',
-        fontSize: '12px',
-        color: '#fff',
-        backgroundColor: '#1e1e1e',
-        padding: '4px 12px',
-        borderRadius: '4px',
-        border: '1px solid #444',
-        zIndex: 1000,
-        fontWeight: 500,
+        flexShrink: 0,
         display: 'flex',
         alignItems: 'center',
-        gap: '8px'
+        justifyContent: 'center',
+        gap: '8px',
+        padding: '5px 12px',
+        backgroundColor: '#202022',
+        borderBottom: '1px solid #333',
+        fontSize: '12px',
+        color: '#fff',
+        fontWeight: 500
       }}>
         <span>🔍 Prawdziwy podgląd LVGL</span>
+        <span style={{ color: '#666' }}>•</span>
+        <span style={{ color: '#ccc', fontVariantNumeric: 'tabular-nums' }}>
+          {displaySize.width} × {displaySize.height} px ({previewScale}%)
+        </span>
         {rendering && <span style={{ color: '#888' }}>renderowanie…</span>}
       </div>
 
       <div
         style={{
-          width: displaySize.width * scaleFactor,
-          height: displaySize.height * scaleFactor,
-          position: 'relative',
-          flexShrink: 0
+          flex: 1,
+          minWidth: 0,
+          minHeight: 0,
+          display: 'flex',
+          flexDirection: 'column',
+          overflow: 'auto',
+          padding: '24px'
         }}
       >
-        <canvas
-          ref={canvasRef}
+        <div
           style={{
-            width: displaySize.width,
-            height: displaySize.height,
-            backgroundColor: bgColor,
-            border: '2px solid #444',
-            boxShadow: '0 4px 20px rgba(0,0,0,0.5)',
-            transform: `scale(${scaleFactor})`,
-            transformOrigin: 'top left',
-            imageRendering: 'pixelated'
+            margin: 'auto',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center'
           }}
-        />
-      </div>
+        >
+          <div
+            style={{
+              width: displaySize.width * scaleFactor,
+              height: displaySize.height * scaleFactor,
+              position: 'relative',
+              flexShrink: 0
+            }}
+          >
+            <canvas
+              ref={canvasRef}
+              style={{
+                width: displaySize.width,
+                height: displaySize.height,
+                backgroundColor: bgColor,
+                border: '2px solid #444',
+                boxShadow: '0 4px 20px rgba(0,0,0,0.5)',
+                transform: `scale(${scaleFactor})`,
+                transformOrigin: 'top left',
+                imageRendering: 'pixelated'
+              }}
+            />
+          </div>
 
-      {error && (
-        <div style={{
-          marginTop: '16px',
-          maxWidth: '480px',
-          color: '#ff8080',
-          fontSize: '13px',
-          textAlign: 'center',
-          backgroundColor: '#2c1a1a',
-          border: '1px solid #663333',
-          borderRadius: '4px',
-          padding: '10px 14px'
-        }}>
-          Błąd renderowania podglądu LVGL: {error}
+          {error && (
+            <div style={{
+              marginTop: '16px',
+              maxWidth: '480px',
+              color: '#ff8080',
+              fontSize: '13px',
+              textAlign: 'center',
+              backgroundColor: '#2c1a1a',
+              border: '1px solid #663333',
+              borderRadius: '4px',
+              padding: '10px 14px'
+            }}>
+              Błąd renderowania podglądu LVGL: {error}
+            </div>
+          )}
+
+          <p style={{ marginTop: '16px', fontSize: '12px', color: '#888', maxWidth: '480px', textAlign: 'center' }}>
+            Ten widok renderuje stronę przez prawdziwą bibliotekę LVGL (WebAssembly) — nie da się w
+            nim jeszcze przeciągać widgetów. Edycja działa normalnie w widoku "Edycja". Nie wszystkie
+            typy widgetów i właściwości są jeszcze obsługiwane (patrz wasm/README.md).
+          </p>
         </div>
-      )}
-
-      <p style={{ marginTop: '16px', fontSize: '12px', color: '#888', maxWidth: '480px', textAlign: 'center' }}>
-        Ten widok renderuje stronę przez prawdziwą bibliotekę LVGL (WebAssembly) — nie da się w
-        nim jeszcze przeciągać widgetów. Edycja działa normalnie w widoku "Edycja". Nie wszystkie
-        typy widgetów i właściwości są jeszcze obsługiwane (patrz wasm/README.md).
-      </p>
+      </div>
     </div>
   );
 };
