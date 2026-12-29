@@ -1,9 +1,9 @@
 {
     "package": "kiosk-setup",
-    "version": "1:1.0.59",
-    "url": "https://raw.githubusercontent.com/kecajtop/Kiosk/main/releases/kiosk-setup_1.0.59_amd64.deb",
-    "sha256": "0ce724d25693b51664b8846e3128f7dd508eb0e3efd497ad514ec7ceb46a55ce",
-    "size": 23081184,
+    "version": "1:1.0.60",
+    "url": "https://raw.githubusercontent.com/kecajtop/Kiosk/main/releases/kiosk-setup_1.0.60_amd64.deb",
+    "sha256": "c7a5c40ef5f70c168999953e43aaef8e0245f868c83b54e7a5a7b4b858131d4e",
+    "size": 23083132,
     "date": "2026-12-29",
-    "notes": "Krytyczna naprawa: kiosk-api nie startowal po aktualizacji do 1.0.58 (SyntaxError, usluga w petli auto-restart) — poprzedni commit przypadkiem obcial plik kiosk-api o ponad 1300 linii. Przywrocono pelna tresc panelu WWW i endpoint /api/meshtastic/map, z zachowaniem trybu ekranu meshmap i poprawki uprawnien z 1.0.58."
+    "notes": "Mapa Meshtastic: konfigurowalny automatyczny powrot do zwyklego widoku po czasie (oprocz dotychczasowego recznego przycisku); lista stacji na panelu bocznym mapy nie miga juz przy kazdym odswiezeniu; twardszy TCP keepalive dla polaczenia z wezlem Meshtastic (szybsze wykrywanie martwego polaczenia, krotsze okresy niedostepnosci stacji)."
 }

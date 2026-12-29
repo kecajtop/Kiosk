@@ -126,6 +126,8 @@ class MeshMapApp:
         self.dark_tiles = True
         self.selected_id = None
         self.has_fitted = False
+        self._sidebar_ids = None      # lista id stacji z ostatniego pełnego przebudowania listy
+        self._sidebar_rows = {}       # id stacji -> widgety wiersza (do aktualizacji bez migania)
 
         # Domyślny widok (Polska) zanim przyjdą węzły z GPS
         self.lat = 51.9
@@ -355,59 +357,76 @@ class MeshMapApp:
             err = self.data.get("error") or "rozłączono"
             self.lbl_stats.configure(text="● Meshtastic: " + err[:60], fg=BAD)
 
-        nodes = self._visible_nodes()
+        nodes = self._visible_nodes()[:60]
         self.lbl_side_h.configure(text="Stacje (%d)" % len(nodes))
-        for w in self.side_inner.winfo_children():
-            w.destroy()
-        if not nodes:
-            tk.Label(self.side_inner, text="Brak stacji do wyświetlenia", bg=PANEL, fg=MUTED,
-                     font=("DejaVu Sans", 10), pady=18).pack(fill="x")
-        else:
-            for n in nodes[:60]:
-                nid = n.get("id")
-                is_sel = (nid == self.selected_id)
-                row_bg = "#1E2D45" if is_sel else CARD
-                border = CYAN if is_sel else LINE
-                f = tk.Frame(self.side_inner, bg=row_bg, highlightthickness=1, highlightbackground=border, cursor="hand2")
-                f.pack(fill="x", pady=3)
-                badge_col = CYAN if n.get("is_local") else (MINT if n.get("online") else MUTED)
-                b_lbl = tk.Label(f, text=(n.get("short_name") or "?")[:4], bg=FIELD, fg=badge_col,
-                                 font=("DejaVu Sans Mono", 10, "bold"), width=5, pady=6)
-                b_lbl.pack(side="left", padx=(6, 8), pady=5)
+        ids = [n.get("id") for n in nodes]
+        if ids != self._sidebar_ids:
+            # Lista stacji się zmieniła (dodana/usunięta/przestawiona) — jedyny przypadek,
+            # w którym trzeba zniszczyć i odtworzyć wiersze; reszta aktualizacji (staż,
+            # bateria, SNR…) dzieje się niżej przez configure(), żeby lista nie migała
+            # przy każdym odświeżeniu (co ~5 s), gdy skład stacji się nie zmienił.
+            self._sidebar_ids = ids
+            self._sidebar_rows = {}
+            for w in self.side_inner.winfo_children():
+                w.destroy()
+            if not nodes:
+                tk.Label(self.side_inner, text="Brak stacji do wyświetlenia", bg=PANEL, fg=MUTED,
+                         font=("DejaVu Sans", 10), pady=18).pack(fill="x")
+            else:
+                for n in nodes:
+                    nid = n.get("id")
+                    f = tk.Frame(self.side_inner, highlightthickness=1, cursor="hand2")
+                    f.pack(fill="x", pady=3)
+                    mid = tk.Frame(f)
+                    mid.pack(side="left", fill="x", expand=True, pady=4)
+                    b_lbl = tk.Label(f, font=("DejaVu Sans Mono", 10, "bold"), width=5, pady=6)
+                    b_lbl.pack(side="left", padx=(6, 8), pady=5)
+                    l1 = tk.Label(mid, font=("DejaVu Sans", 10, "bold"), anchor="w")
+                    l1.pack(fill="x")
+                    l2 = tk.Label(mid, font=("DejaVu Sans", 8), anchor="w")
+                    l2.pack(fill="x")
+                    rt = tk.Frame(f)
+                    rt.pack(side="right", padx=6, pady=4)
+                    bt_lbl = tk.Label(rt, font=("DejaVu Sans Mono", 9, "bold"))
+                    bt_lbl.pack(anchor="e")
+                    snr_lbl = tk.Label(rt, font=("DejaVu Sans Mono", 8))
+                    snr_lbl.pack(anchor="e")
 
-                mid = tk.Frame(f, bg=row_bg)
-                mid.pack(side="left", fill="x", expand=True, pady=4)
-                l1 = tk.Label(mid, text=(n.get("long_name") or nid or "?")[:26], bg=row_bg, fg=INK,
-                              font=("DejaVu Sans", 10, "bold"), anchor="w")
-                l1.pack(fill="x")
-                sub_parts = ["Twój węzeł" if n.get("is_local") else fmt_age(n.get("age_s"))]
-                if n.get("dist_km") is not None:
-                    sub_parts.append("%.1f km" % float(n["dist_km"]))
-                elif n.get("lat") is not None:
-                    sub_parts.append("GPS")
-                if n.get("hops_away") == 0 and not n.get("is_local"):
-                    sub_parts.append("0 hop")
-                elif n.get("hops_away"):
-                    sub_parts.append("%d hop" % int(n["hops_away"]))
-                l2 = tk.Label(mid, text=" · ".join(sub_parts), bg=row_bg, fg=MUTED,
-                              font=("DejaVu Sans", 8), anchor="w")
-                l2.pack(fill="x")
+                    def _bind_all(widget, target_id=nid):
+                        widget.bind("<Button-1>", lambda _e, tid=target_id: self.select_node(tid, center=True))
+                        for ch in widget.winfo_children():
+                            _bind_all(ch, target_id)
+                    _bind_all(f, nid)
+                    self._sidebar_rows[nid] = (f, mid, rt, b_lbl, l1, l2, bt_lbl, snr_lbl)
 
-                rt = tk.Frame(f, bg=row_bg)
-                rt.pack(side="right", padx=6, pady=4)
-                bt = fmt_bat(n.get("battery"))
-                if bt:
-                    tk.Label(rt, text=bt, bg=row_bg, fg=bat_color(n.get("battery")),
-                             font=("DejaVu Sans Mono", 9, "bold")).pack(anchor="e")
-                if n.get("snr") is not None:
-                    tk.Label(rt, text="%s dB" % n["snr"], bg=row_bg, fg=MUTED,
-                             font=("DejaVu Sans Mono", 8)).pack(anchor="e")
-
-                def _bind_all(widget, target_id=nid):
-                    widget.bind("<Button-1>", lambda _e, tid=target_id: self.select_node(tid, center=True))
-                    for ch in widget.winfo_children():
-                        _bind_all(ch, target_id)
-                _bind_all(f, nid)
+        for n in nodes:
+            row = self._sidebar_rows.get(n.get("id"))
+            if not row:
+                continue
+            f, mid, rt, b_lbl, l1, l2, bt_lbl, snr_lbl = row
+            nid = n.get("id")
+            is_sel = (nid == self.selected_id)
+            row_bg = "#1E2D45" if is_sel else CARD
+            border = CYAN if is_sel else LINE
+            f.configure(bg=row_bg, highlightbackground=border)
+            mid.configure(bg=row_bg)
+            rt.configure(bg=row_bg)
+            badge_col = CYAN if n.get("is_local") else (MINT if n.get("online") else MUTED)
+            b_lbl.configure(text=(n.get("short_name") or "?")[:4], bg=FIELD, fg=badge_col)
+            l1.configure(text=(n.get("long_name") or nid or "?")[:26], bg=row_bg, fg=INK)
+            sub_parts = ["Twój węzeł" if n.get("is_local") else fmt_age(n.get("age_s"))]
+            if n.get("dist_km") is not None:
+                sub_parts.append("%.1f km" % float(n["dist_km"]))
+            elif n.get("lat") is not None:
+                sub_parts.append("GPS")
+            if n.get("hops_away") == 0 and not n.get("is_local"):
+                sub_parts.append("0 hop")
+            elif n.get("hops_away"):
+                sub_parts.append("%d hop" % int(n["hops_away"]))
+            l2.configure(text=" · ".join(sub_parts), bg=row_bg, fg=MUTED)
+            bt = fmt_bat(n.get("battery"))
+            bt_lbl.configure(text=bt, bg=row_bg, fg=bat_color(n.get("battery")))
+            snr_lbl.configure(text=("%s dB" % n["snr"]) if n.get("snr") is not None else "", bg=row_bg, fg=MUTED)
 
         msgs = (self.data.get("messages") or [])[:4]
         if msgs:

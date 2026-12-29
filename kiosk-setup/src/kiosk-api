@@ -6087,13 +6087,14 @@ MESH_DEFAULTS = {
     # /api/say — nic nowego nie trzeba było budować do samego wyświetlania).
     "general": {"enabled": True, "bubble": True, "say": False},
     "private": {"enabled": True, "bubble": True, "say": True},
+    "map_minutes": 0,            # 0 = mapa zostaje na ekranie bez limitu (tylko ręczny powrót)
 }
 
 
 def read_mesh_conf():
     d = read_json(MESH_FILE, {})
     out = dict(MESH_DEFAULTS)
-    out.update({k: d[k] for k in ("enabled", "conn_type", "tcp_host", "serial_port") if k in d})
+    out.update({k: d[k] for k in ("enabled", "conn_type", "tcp_host", "serial_port", "map_minutes") if k in d})
     for cat in ("general", "private"):
         c = dict(MESH_DEFAULTS[cat])
         if isinstance(d.get(cat), dict):
@@ -6125,6 +6126,8 @@ def validate_mesh(body, cur):
         if port and not re.match(r"^/dev/[A-Za-z0-9._\-]{1,40}$", port):
             raise ValueError("serial_port: ścieżka w /dev/...")
         cfg["serial_port"] = port
+    if "map_minutes" in body:
+        cfg["map_minutes"] = to_int(body["map_minutes"], 0, 1440, "map_minutes")
     for cat in ("general", "private"):
         if isinstance(body.get(cat), dict):
             c = dict(cfg[cat])
@@ -6202,9 +6205,27 @@ def fetch_osm_tile(z, x, y):
     return data
 
 
-def set_mesh_map(on=None):
-    """Włącza, wyłącza albo przełącza (on=None) widok mapy stacji Meshtastic na ekranie kiosku."""
+_MESH_MAP_TIMER_LOCK = threading.Lock()
+_MESH_MAP_TIMER = None
+
+
+def set_mesh_map(on=None, minutes=None):
+    """Włącza, wyłącza albo przełącza (on=None) widok mapy stacji Meshtastic na ekranie kiosku.
+    minutes (opcjonalnie) planuje automatyczny powrót do zwykłego widoku po podanym czasie —
+    bez tego mapa zostaje aż do ręcznego powrotu (przycisk „← Wróć do widoku”/„Wróć z mapy”)."""
+    global _MESH_MAP_TIMER
     target = (not OVR.mesh_map) if on is None else bool(on)
+    with _MESH_MAP_TIMER_LOCK:
+        if _MESH_MAP_TIMER:
+            _MESH_MAP_TIMER.cancel()
+            _MESH_MAP_TIMER = None
+        if target:
+            mins = read_mesh_conf()["map_minutes"] if minutes is None else minutes
+            mins = to_int(mins, 0, 1440, "minutes")
+            if mins > 0:
+                _MESH_MAP_TIMER = threading.Timer(mins * 60, lambda: set_mesh_map(False))
+                _MESH_MAP_TIMER.daemon = True
+                _MESH_MAP_TIMER.start()
     if target:
         try:
             power("screen", "on")
@@ -6516,6 +6537,7 @@ class MeshtasticBridge:
         try:
             if cfg["conn_type"] == "tcp":
                 self.iface = meshtastic.tcp_interface.TCPInterface(hostname=cfg["tcp_host"])
+                self._tune_tcp_keepalive(self.iface)
             else:
                 self.iface = meshtastic.serial_interface.SerialInterface(devPath=cfg["serial_port"] or None)
             self.connected = True
@@ -6525,6 +6547,27 @@ class MeshtasticBridge:
             self.connected = False
             self.last_error = str(e)
             log("meshtastic: nie udało się połączyć: %s" % e)
+
+    @staticmethod
+    def _tune_tcp_keepalive(iface):
+        """Włącza agresywny TCP keepalive na gnieździe TCPInterface. Biblioteka meshtastic
+        nie ustawia go sama, a jej recv() blokuje się bez limitu czasu i wysyła heartbeat
+        tylko co 5 min — gdy węzeł zgubi Wi-Fi bez czystego zamknięcia TCP (FIN/RST), kiosk
+        może trzymać „zombie" połączenie przez wiele minut, zanim je wykryje. Z keepalive
+        system wykrywa martwe łącze w ~30-60 s zamiast dopiero po retransmisjach TCP."""
+        sock = getattr(iface, "socket", None)
+        if sock is None:
+            return
+        try:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+            if hasattr(socket, "TCP_KEEPIDLE"):
+                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPIDLE, 15)
+            if hasattr(socket, "TCP_KEEPINTVL"):
+                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, 5)
+            if hasattr(socket, "TCP_KEEPCNT"):
+                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPCNT, 4)
+        except OSError as e:
+            log("meshtastic: nie udało się ustawić TCP keepalive: %s" % e)
 
     def _on_receive(self, packet=None, interface=None):
         try:
@@ -7366,9 +7409,10 @@ class Handler(BaseHTTPRequestHandler):
             cfg.update(BRIDGE.info() if BRIDGE else {"connected": False, "error": ""})
             return self.send(200, cfg)
         if path == "/api/meshtastic/map":
+            mins = to_int(body["minutes"], 0, 1440, "minutes") if "minutes" in body else None
             if body.get("toggle"):
-                return set_mesh_map(None)
-            return set_mesh_map(bool(body.get("on", not OVR.mesh_map)))
+                return set_mesh_map(None, minutes=mins)
+            return set_mesh_map(bool(body.get("on", not OVR.mesh_map)), minutes=mins)
         if path == "/api/meshtastic":
             cfg = read_mesh_conf()
             cfg.update(MESH.info() if MESH else {"connected": False, "error": ""})
@@ -8716,9 +8760,10 @@ class Handler(BaseHTTPRequestHandler):
                 BRIDGE.start()
             return "MQTT " + ("włączone: %s:%s, prefiks %s" % (cfg["host"], cfg["port"], cfg["prefix"]) if cfg["enabled"] else "wyłączone")
         if path == "/api/meshtastic/map":
+            mins = to_int(body["minutes"], 0, 1440, "minutes") if "minutes" in body else None
             if body.get("toggle"):
-                return set_mesh_map(None)
-            return set_mesh_map(bool(body.get("on", not OVR.mesh_map)))
+                return set_mesh_map(None, minutes=mins)
+            return set_mesh_map(bool(body.get("on", not OVR.mesh_map)), minutes=mins)
         if path == "/api/meshtastic":
             cfg = validate_mesh(body, read_mesh_conf())
             write_mesh_conf(cfg)
@@ -9680,6 +9725,9 @@ img.shot{display:block;width:100%;border-radius:var(--r);border:1px solid var(--
 <label class="check"><input type="checkbox" id="mhprivb"> Pokaż dymkiem</label>
 <label class="check"><input type="checkbox" id="mhprivs"> Czytaj na głos</label></div>
 </div>
+<div class="field"><label for="mhmapmin">Mapa na ekranie — automatyczny powrót po (minuty)</label>
+<input type="number" id="mhmapmin" min="0" max="1440" value="0" style="max-width:120px">
+<span class="hint">0 = bez limitu (tylko ręczny powrót przyciskiem)</span></div>
 <div class="row"><button type="submit" class="primary">Zapisz Meshtastic</button></div>
 </form>
 <p class="hint">Przy pierwszym włączeniu kiosk sam doinstaluje bibliotekę <code>meshtastic</code> (pip) — może to chwilę potrwać. Połączenie sieciowe: w aplikacji Meshtastic włącz na urządzeniu „Wi-Fi/API” i podaj tu jego adres IP. USB: podłącz węzeł kablem — pole portu możesz zostawić puste.</p>
@@ -9968,6 +10016,7 @@ async function loadMesh(){
   $('mhhost').value=m.tcp_host||''; $('mhport').value=m.serial_port||'';
   $('mhgen').checked=m.general.enabled; $('mhgenb').checked=m.general.bubble; $('mhgens').checked=m.general.say;
   $('mhpriv').checked=m.private.enabled; $('mhprivb').checked=m.private.bubble; $('mhprivs').checked=m.private.say;
+  $('mhmapmin').value=m.map_minutes||0;
   $('mhst').replaceChildren(m.enabled ? okDot(m.connected, m.connected?'Połączono'+(m.my_short?' ('+m.my_short+')':''):('Brak połączenia'+(m.error?' — '+m.error:''))) : document.createTextNode('Meshtastic wyłączony.'));
   const stBox=$('mhstats');
   if(m.enabled){
@@ -9997,7 +10046,7 @@ document.querySelectorAll('input[name=mhconn]').forEach(r=>r.onchange=()=>{ $('m
 $('mhf').addEventListener('submit', e=>{ e.preventDefault(); act(()=>post('api/meshtastic',{
   enabled:$('mhen').checked, conn_type:$('mhconnser').checked?'serial':'tcp', tcp_host:$('mhhost').value.trim(), serial_port:$('mhport').value.trim(),
   general:{enabled:$('mhgen').checked, bubble:$('mhgenb').checked, say:$('mhgens').checked},
-  private:{enabled:$('mhpriv').checked, bubble:$('mhprivb').checked, say:$('mhprivs').checked}})).then(()=>setTimeout(loadMesh, 2500)); });
+  private:{enabled:$('mhpriv').checked, bubble:$('mhprivb').checked, say:$('mhprivs').checked}, map_minutes:Number($('mhmapmin').value)||0})).then(()=>setTimeout(loadMesh, 2500)); });
 document.querySelectorAll('input[name=mode]').forEach(r=>r.addEventListener('change', showFields));
 $('pct').addEventListener('input', ()=>{ $('pctv').textContent=$('pct').value; });
 $('clk').addEventListener('change', showClock);
