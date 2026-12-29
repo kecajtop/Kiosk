@@ -10,14 +10,29 @@ export interface ResolvedFont {
 }
 
 const loadedLinks = new Set<string>();
+const loadedFaces = new Set<string>();
 
 function injectLink(href: string) {
-  if (loadedLinks.has(href)) return;
+  if (typeof document === 'undefined' || loadedLinks.has(href)) return;
   loadedLinks.add(href);
   const link = document.createElement('link');
   link.rel = 'stylesheet';
   link.href = href;
   document.head.appendChild(link);
+}
+
+/** Register a local TTF/OTF/WOFF font served from /homeassistant/esphome via our add-on backend */
+function injectLocalFontFace(familyName: string, relPath: string): void {
+  if (typeof document === 'undefined') return;
+  const clean = relPath.replace(/^\/+/, '').replace(/\\/g, '/');
+  if (!/\.(ttf|otf|woff2?)$/i.test(clean)) return;
+  const key = `${familyName}::${clean}`;
+  if (loadedFaces.has(key)) return;
+  loadedFaces.add(key);
+  const encoded = clean.split('/').map(encodeURIComponent).join('/');
+  const style = document.createElement('style');
+  style.textContent = `@font-face { font-family: '${familyName}'; src: url('api/esphome/asset/${encoded}'); font-display: swap; }`;
+  document.head.appendChild(style);
 }
 
 /** Convert a gfonts:// family name to a Google Fonts CSS2 URL */
@@ -80,6 +95,11 @@ export function buildFontRegistry(fonts: FontDefinition[]): Map<string, Resolved
       baseFamilies.push(`'${familyName}'`, 'sans-serif');
     } else if (isIconFont(fileStr)) {
       hasIcons = true;
+      if (/\.(ttf|otf|woff2?)$/i.test(fileStr)) {
+        const localFam = `esphome_font_${font.id.replace(/[^a-zA-Z0-9_]/g, '_')}`;
+        injectLocalFontFace(localFam, fileStr);
+        baseFamilies.push(`'${localFam}'`);
+      }
       if (fileStr.toLowerCase().includes('mdi') || fileStr.toLowerCase().includes('materialdesignicons')) {
         injectLink('https://cdn.jsdelivr.net/npm/@mdi/font@7.4.47/css/materialdesignicons.min.css');
         baseFamilies.push("'Material Design Icons'", "'Material Icons'", 'sans-serif');
@@ -88,6 +108,11 @@ export function buildFontRegistry(fonts: FontDefinition[]): Map<string, Resolved
         baseFamilies.push("'Material Icons'", 'sans-serif');
       }
     } else {
+      if (/\.(ttf|otf|woff2?)$/i.test(fileStr)) {
+        const localFam = `esphome_font_${font.id.replace(/[^a-zA-Z0-9_]/g, '_')}`;
+        injectLocalFontFace(localFam, fileStr);
+        baseFamilies.push(`'${localFam}'`);
+      }
       baseFamilies.push(familyFromFile(fileStr));
     }
 
@@ -99,6 +124,11 @@ export function buildFontRegistry(fonts: FontDefinition[]): Map<string, Resolved
         if (isIconFont(extraFile)) {
           hasIcons = true;
           const lowerExtra = extraFile.toLowerCase();
+          if (/\.(ttf|otf|woff2?)$/i.test(extraFile)) {
+            const localExtraFam = `esphome_extra_${font.id.replace(/[^a-zA-Z0-9_]/g, '_')}`;
+            injectLocalFontFace(localExtraFam, extraFile);
+            baseFamilies = [`'${localExtraFam}'`, ...baseFamilies];
+          }
           if (lowerExtra.includes('mdi') || lowerExtra.includes('materialdesignicons')) {
             injectLink('https://cdn.jsdelivr.net/npm/@mdi/font@7.4.47/css/materialdesignicons.min.css');
             baseFamilies = ["'Material Design Icons'", ...baseFamilies];

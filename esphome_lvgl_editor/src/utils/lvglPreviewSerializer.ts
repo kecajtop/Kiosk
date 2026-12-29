@@ -10,6 +10,7 @@ import { getFontRegistry } from './fontRegistry';
 import { parseHexColor, parseOpacity } from './colorUtils';
 import { normalizeStyleNames } from './yamlConverter';
 import { parseLayoutInfo, resolveDimPx } from './lvglLayout';
+import { isWidgetInitiallyChecked } from '../emulator/lvglEmulator';
 
 const SUPPORTED_FONT_SIZES = [12, 14, 16, 20, 24, 28, 32, 36, 40, 48];
 
@@ -386,10 +387,10 @@ function serializeWidget(
     }
     case 'checkbox':
       node.text = w.text || '';
-      node.checked = Boolean(w.checked);
+      node.checked = isWidgetInitiallyChecked(w);
       break;
     case 'switch':
-      node.checked = Boolean(w.checked);
+      node.checked = isWidgetInitiallyChecked(w);
       break;
     case 'bar':
     case 'slider':

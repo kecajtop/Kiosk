@@ -92,11 +92,13 @@ const widgetToYaml = (widget: Widget): any => {
   if (widget.width !== undefined && !skip('width') && (widget.width === 'SIZE_CONTENT' || (typeof widget.width === 'string' && widget.width.includes('%')) || (typeof widget.width === 'number' && (widget as any)._explicitWidth))) baseProps.width = widget.width;
   if (widget.height !== undefined && !skip('height') && (widget.height === 'SIZE_CONTENT' || (typeof widget.height === 'string' && widget.height.includes('%')) || (typeof widget.height === 'number' && (widget as any)._explicitHeight))) baseProps.height = widget.height;
   if (widget.bg_color      && !skip('bg_color'))      baseProps.bg_color      = formatColor(widget.bg_color);
+  if ((widget as any).bg_image_src !== undefined && !skip('bg_image_src')) baseProps.bg_image_src = (widget as any).bg_image_src;
   if ((widget as any).bg_grad_color && !skip('bg_grad_color')) baseProps.bg_grad_color = formatColor((widget as any).bg_grad_color);
   if ((widget as any).bg_grad_dir   && !skip('bg_grad_dir'))   baseProps.bg_grad_dir   = (widget as any).bg_grad_dir;
   if ((widget as any).bg_opa !== undefined && !skip('bg_opa')) baseProps.bg_opa        = (widget as any).bg_opa;
   if (widget.border_color  && !skip('border_color'))  baseProps.border_color  = formatColor(widget.border_color);
   if (widget.border_width !== undefined && !skip('border_width')) baseProps.border_width = widget.border_width;
+  if ((widget as any).border_side !== undefined && !skip('border_side')) baseProps.border_side = (widget as any).border_side;
   if ((widget as any).border_opa !== undefined && !skip('border_opa')) baseProps.border_opa = (widget as any).border_opa;
   if (widget.radius !== undefined   && !skip('radius'))        baseProps.radius        = widget.radius;
   if ((widget as any).pad_all !== undefined && !skip('pad_all'))   baseProps.pad_all   = (widget as any).pad_all;
@@ -142,6 +144,12 @@ const widgetToYaml = (widget: Widget): any => {
   if ((widget as any).grid_cell_y_align !== undefined) baseProps.grid_cell_y_align = (widget as any).grid_cell_y_align;
   if ((widget as any).indicator !== undefined)  baseProps.indicator  = fixColorsDeep((widget as any).indicator);
   if ((widget as any).knob !== undefined)       baseProps.knob       = fixColorsDeep((widget as any).knob);
+  if ((widget as any).checked !== undefined && typeof (widget as any).checked === 'object') {
+    baseProps.checked = fixColorsDeep((widget as any).checked);
+  }
+  if ((widget as any).pressed !== undefined && typeof (widget as any).pressed === 'object') {
+    baseProps.pressed = fixColorsDeep((widget as any).pressed);
+  }
   if ((widget as any).recolor !== undefined)    baseProps.recolor    = (widget as any).recolor;
   if ((widget as any).state !== undefined)      baseProps.state      = (widget as any).state;
 
@@ -259,6 +267,11 @@ const widgetToYaml = (widget: Widget): any => {
         ...baseProps
       };
       if (widget.src) result.image.src = widget.src;
+      if (widget.scale !== undefined) result.image.scale = widget.scale;
+      if (widget.zoom !== undefined) result.image.zoom = widget.zoom;
+      if (widget.angle !== undefined) result.image.angle = widget.angle;
+      if (widget.image_recolor !== undefined) result.image.image_recolor = formatColorAny(widget.image_recolor);
+      if (widget.image_recolor_opa !== undefined) result.image.image_recolor_opa = widget.image_recolor_opa;
       break;
 
     case 'textarea':
@@ -327,7 +340,9 @@ const widgetToYaml = (widget: Widget): any => {
       if ((widget as any).step !== undefined) result.spinbox.step = (widget as any).step;
       if ((widget as any).rollover !== undefined) result.spinbox.rollover = (widget as any).rollover;
       if ((widget as any).digit_count !== undefined) result.spinbox.digit_count = (widget as any).digit_count;
+      if ((widget as any).digits !== undefined) result.spinbox.digits = (widget as any).digits;
       if ((widget as any).decimal_places !== undefined) result.spinbox.decimal_places = (widget as any).decimal_places;
+      if ((widget as any).selected_digit !== undefined) result.spinbox.selected_digit = (widget as any).selected_digit;
       break;
 
     case 'msgbox':
@@ -776,11 +791,13 @@ const parseWidget = (
             baseWidget._styleApplied = [...(baseWidget._styleApplied || []), 'height'];
           }
           if (widgetData.bg_color != null) baseWidget.bg_color = parseColor(widgetData.bg_color, colorMap);
+          if (widgetData.bg_image_src !== undefined) baseWidget.bg_image_src = widgetData.bg_image_src;
           if (widgetData.bg_grad_color != null) baseWidget.bg_grad_color = parseColor(widgetData.bg_grad_color, colorMap);
           if (widgetData.bg_grad_dir) baseWidget.bg_grad_dir = widgetData.bg_grad_dir;
           if (widgetData.bg_opa !== undefined) baseWidget.bg_opa = widgetData.bg_opa;
           if (widgetData.border_color != null) baseWidget.border_color = parseColor(widgetData.border_color, colorMap);
           if (widgetData.border_width !== undefined) baseWidget.border_width = widgetData.border_width;
+          if (widgetData.border_side !== undefined) baseWidget.border_side = widgetData.border_side;
           if (widgetData.border_opa !== undefined) baseWidget.border_opa = widgetData.border_opa;
           if (widgetData.radius !== undefined) baseWidget.radius = widgetData.radius;
           if (widgetData.pad_all !== undefined) baseWidget.pad_all = widgetData.pad_all;
@@ -826,6 +843,12 @@ const parseWidget = (
           if (widgetData.grid_cell_y_align !== undefined) baseWidget.grid_cell_y_align = widgetData.grid_cell_y_align;
           if (widgetData.indicator !== undefined) baseWidget.indicator = fixColorsDeep(widgetData.indicator);
           if (widgetData.knob !== undefined) baseWidget.knob = fixColorsDeep(widgetData.knob);
+          if (widgetData.checked !== undefined && typeof widgetData.checked === 'object') {
+            baseWidget.checked = fixColorsDeep(widgetData.checked);
+          }
+          if (widgetData.pressed !== undefined && typeof widgetData.pressed === 'object') {
+            baseWidget.pressed = fixColorsDeep(widgetData.pressed);
+          }
           if (widgetData.recolor !== undefined) baseWidget.recolor = Boolean(widgetData.recolor);
           if (widgetData.state !== undefined) baseWidget.state = widgetData.state;
 
@@ -931,7 +954,9 @@ const parseWidget = (
               if (widgetData.step !== undefined) baseWidget.step = widgetData.step;
               if (widgetData.rollover !== undefined) baseWidget.rollover = widgetData.rollover;
               if (widgetData.digit_count !== undefined) baseWidget.digit_count = widgetData.digit_count;
+              if (widgetData.digits !== undefined) baseWidget.digits = widgetData.digits;
               if (widgetData.decimal_places !== undefined) baseWidget.decimal_places = widgetData.decimal_places;
+              if (widgetData.selected_digit !== undefined) baseWidget.selected_digit = widgetData.selected_digit;
               break;
             case 'msgbox':
               if (widgetData.title !== undefined) baseWidget.title = widgetData.title;
@@ -949,11 +974,12 @@ const parseWidget = (
               if (widgetData.scales) baseWidget.scales = widgetData.scales;
               break;
             case 'image':
-              // Brakujący case, ten sam wzorzec co wcześniejszy błąd w textarea: `src` z
-              // YAML nigdy nie trafiał do modelu widgetu, więc podgląd zawsze pokazywał
-              // placeholder "image" zamiast ścieżki, a Panel właściwości - puste pole
-              // "Source" mimo wczytanego pliku z prawdziwym obrazkiem.
               if (widgetData.src !== undefined) baseWidget.src = widgetData.src;
+              if (widgetData.scale !== undefined) baseWidget.scale = widgetData.scale;
+              if (widgetData.zoom !== undefined) baseWidget.zoom = widgetData.zoom;
+              if (widgetData.angle !== undefined) baseWidget.angle = widgetData.angle;
+              if (widgetData.image_recolor != null) baseWidget.image_recolor = parseColor(widgetData.image_recolor, colorMap);
+              if (widgetData.image_recolor_opa !== undefined) baseWidget.image_recolor_opa = widgetData.image_recolor_opa;
               break;
             case 'spinner':
               if (widgetData.arc_length !== undefined) baseWidget.arc_length = widgetData.arc_length;
@@ -1379,6 +1405,24 @@ export const detectDisplaySizeFromYaml = (raw: string): { width: number; height:
   return undefined;
 };
 
+const extractTopLevelImages = (raw: string): Record<string, string> => {
+  const images: Record<string, string> = {};
+  const block = extractTopLevelSection(raw, 'image');
+  if (!block) return images;
+  try {
+    const parsed = yaml.load(block, { schema: ESP_HOME_SCHEMA }) as any;
+    const entries = Array.isArray(parsed?.image) ? parsed.image : (parsed?.image ? [parsed.image] : []);
+    for (const img of entries) {
+      if (!img || !img.id || !img.file) continue;
+      const filePath = typeof img.file === 'string'
+        ? img.file
+        : (typeof img.file?.path === 'string' ? img.file.path : '');
+      if (filePath) images[String(img.id)] = filePath;
+    }
+  } catch { /* ignore malformed image section */ }
+  return images;
+};
+
 const extractTopLevelSubstitutions = (raw: string): Record<string, string> => {
   const subs: Record<string, string> = {};
   const block = extractTopLevelSection(raw, 'substitutions');
@@ -1422,6 +1466,7 @@ export const parseFullESPHomeFile = (raw: string): ESPHomeImportResult => {
   const subs = extractTopLevelSubstitutions(raw);
   const resolvedRaw = Object.keys(subs).length > 0 ? applySubstitutions(raw, subs) : raw;
   const colorMap = extractTopLevelColors(resolvedRaw);
+  const imageMap = extractTopLevelImages(resolvedRaw);
   const detectedDisplaySize = detectDisplaySizeFromYaml(resolvedRaw);
   const { lvglYaml } = extractLvglSection(resolvedRaw);
 
@@ -1433,6 +1478,9 @@ export const parseFullESPHomeFile = (raw: string): ESPHomeImportResult => {
       lvglConfig = yamlToConfig(lvglYaml, colorMap);
       if (Object.keys(subs).length > 0) {
         lvglConfig = { ...lvglConfig, substitutions: subs };
+      }
+      if (Object.keys(imageMap).length > 0) {
+        lvglConfig = { ...lvglConfig, images: imageMap };
       }
     } catch (e) {
       console.warn('Could not parse extracted lvgl section:', e);

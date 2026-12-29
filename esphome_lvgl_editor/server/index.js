@@ -30,9 +30,17 @@ const ESPHOME_DIR = path.resolve(
 const MIME = {
   '.html': 'text/html', '.js': 'application/javascript', '.css': 'text/css',
   '.svg': 'image/svg+xml', '.json': 'application/json', '.png': 'image/png',
-  '.ico': 'image/x-icon', '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf',
+  '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif',
+  '.webp': 'image/webp', '.bmp': 'image/bmp',
+  '.ico': 'image/x-icon', '.woff': 'font/woff', '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf', '.otf': 'font/otf',
   '.map': 'application/json'
 };
+
+const ASSET_EXTS = new Set([
+  '.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.bmp',
+  '.ttf', '.otf', '.woff', '.woff2'
+]);
 
 function sendJson(res, status, data) {
   const body = JSON.stringify(data);
@@ -204,7 +212,25 @@ function serveStatic(res, pathname) {
   });
 }
 
+function handleReadAsset(res, relPath) {
+  const full = safeResolve(relPath);
+  const ext = full ? path.extname(full).toLowerCase() : '';
+  if (!full || !ASSET_EXTS.has(ext)) {
+    return sendJson(res, 400, { error: 'Invalid asset path' });
+  }
+  fs.readFile(full, (err, data) => {
+    if (err) return sendJson(res, 404, { error: 'Asset not found: ' + relPath });
+    res.writeHead(200, {
+      'Content-Type': MIME[ext] || 'application/octet-stream',
+      'Content-Length': data.length,
+      'Cache-Control': 'public, max-age=300'
+    });
+    res.end(data);
+  });
+}
+
 const FILE_PREFIX = '/api/esphome/file/';
+const ASSET_PREFIX = '/api/esphome/asset/';
 
 const server = http.createServer((req, res) => {
   let pathname;
@@ -217,6 +243,10 @@ const server = http.createServer((req, res) => {
 
   if (pathname === '/api/esphome/files' && req.method === 'GET') {
     return handleListFiles(res);
+  }
+
+  if (pathname.startsWith(ASSET_PREFIX) && req.method === 'GET') {
+    return handleReadAsset(res, pathname.slice(ASSET_PREFIX.length));
   }
 
   if (pathname.startsWith(FILE_PREFIX) && req.method === 'GET') {

@@ -6,6 +6,7 @@ import { getFontRegistry } from '../utils/fontRegistry';
 import { measurePreviewText, resolvePreviewFont } from '../utils/textMetrics';
 import { normalizeStyleNames } from '../utils/yamlConverter';
 import { LayoutMode, parseLayoutInfo, computeGridCellCss, resolveDimPx } from '../utils/lvglLayout';
+import { resolveImageUrl, isWidgetInitiallyChecked, computeArcGeometry } from '../emulator/lvglEmulator';
 
 interface CanvasWidgetProps {
   widget: Widget;
@@ -63,8 +64,13 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
   const [resizeDirection, setResizeDirection] = useState<string>('');
   const [dragStart, setDragStart] = useState({ x: 0, y: 0, width: 0, height: 0, origX: 0, origY: 0 });
   const [measuredBox, setMeasuredBox] = useState<{ width: number; height: number } | null>(null);
+  const [imgFailed, setImgFailed] = useState(false);
   const widgetRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [(widget as any).src]);
 
   const normalizeOptions = (opts: unknown): string[] => {
     if (Array.isArray(opts)) return opts.map(String);
@@ -857,15 +863,33 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
     const outlinePad = Number((widget as any).outline_pad ?? appliedStyles.outline_pad ?? 0);
     const outlineColor = parseHexColor((widget as any).outline_color ?? appliedStyles.outline_color ?? '#61dafb', config.colors);
 
+    const effectiveBorderSide = (widget as any).border_side ?? appliedStyles.border_side;
+    const buildBorderCss = (): React.CSSProperties => {
+      if (!effectiveBorderWidth) return { border: 'none' };
+      const line = `${effectiveBorderWidth}px solid ${borderColorStr}`;
+      if (!effectiveBorderSide) return { border: line };
+      const tokens = (Array.isArray(effectiveBorderSide) ? effectiveBorderSide : String(effectiveBorderSide).split(/[|,\s]+/))
+        .map((s) => String(s).trim().toUpperCase())
+        .filter(Boolean);
+      if (!tokens.length || tokens.includes('FULL') || tokens.includes('ALL')) return { border: line };
+      if (tokens.includes('NONE')) return { border: 'none' };
+      return {
+        borderTop: tokens.includes('TOP') ? line : 'none',
+        borderRight: tokens.includes('RIGHT') ? line : 'none',
+        borderBottom: tokens.includes('BOTTOM') ? line : 'none',
+        borderLeft: tokens.includes('LEFT') ? line : 'none',
+      };
+    };
+
+    const bgImgUrl = resolveImageUrl((widget as any).bg_image_src ?? appliedStyles.bg_image_src, config.images);
+
     const commonStyle: React.CSSProperties = {
       width: '100%',
       height: '100%',
       backgroundColor: bgColorStr,
-      background: backgroundStyle,
+      background: bgImgUrl ? `url("${bgImgUrl}") center / cover no-repeat, ${backgroundStyle}` : backgroundStyle,
       borderRadius: radiusCss,
-      border: effectiveBorderWidth
-        ? `${effectiveBorderWidth}px solid ${borderColorStr}`
-        : 'none',
+      ...buildBorderCss(),
       boxShadow: boxShadowCss,
       outline: outlineW > 0 ? `${outlineW}px solid ${outlineColor}` : undefined,
       outlineOffset: outlineW > 0 ? `${outlinePad}px` : undefined,
@@ -1104,21 +1128,25 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
       }
 
       case 'switch': {
+        const isOn = isWidgetInitiallyChecked(widget);
         const ind = (widget as any).indicator || {};
+        const indChecked = ind.checked && typeof ind.checked === 'object' ? ind.checked : {};
         const kn = (widget as any).knob || {};
-        const activeColor = ind.bg_color !== undefined ? parseHexColor(ind.bg_color, config.colors) : '#2f95e9';
+        const activeColor = (indChecked.bg_color ?? ind.bg_color) !== undefined
+          ? parseHexColor(indChecked.bg_color ?? ind.bg_color, config.colors)
+          : '#2f95e9';
         const offColor = effectiveBgColor !== undefined ? bgColorStr : '#d5dbe1';
         const knobColor = kn.bg_color !== undefined ? parseHexColor(kn.bg_color, config.colors) : '#ffffff';
         return (
           <div
             onClick={(e) => {
               e.stopPropagation();
-              updateCurrentWidget({ checked: !widget.checked } as any);
+              updateCurrentWidget({ checked: !isOn } as any);
             }}
             style={{
               ...commonStyle,
               position: 'relative',
-              background: widget.checked ? activeColor : offColor,
+              background: isOn ? activeColor : offColor,
               transition: 'background-color 0.2s ease',
               borderRadius: '999px',
               cursor: 'pointer',
@@ -1133,8 +1161,8 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
                 top: '11%',
                 background: knobColor,
                 borderRadius: '50%',
-                left: widget.checked ? 'auto' : '4px',
-                right: widget.checked ? '4px' : 'auto',
+                left: isOn ? 'auto' : '4px',
+                right: isOn ? '4px' : 'auto',
                 boxShadow: '0 1px 2px rgba(0,0,0,0.22)'
               }}
             />
@@ -1142,13 +1170,19 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
         );
       }
       
-      case 'checkbox':
+      case 'checkbox': {
+        const isChecked = isWidgetInitiallyChecked(widget);
+        const ind = (widget as any).indicator || {};
+        const indChecked = ind.checked && typeof ind.checked === 'object' ? ind.checked : {};
+        const activeCbCol = (indChecked.bg_color ?? ind.bg_color) !== undefined
+          ? parseHexColor(indChecked.bg_color ?? ind.bg_color, config.colors)
+          : '#2f95e9';
         const checkboxText = widget.text || '';
         return (
           <div
             onClick={(e) => {
               e.stopPropagation();
-              updateCurrentWidget({ checked: !widget.checked } as any);
+              updateCurrentWidget({ checked: !isChecked } as any);
             }}
             style={{
               ...commonStyle,
@@ -1167,8 +1201,8 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
               width: 20,
               height: 20,
               borderRadius: 4,
-              border: `1px solid ${widget.checked ? '#2f95e9' : '#c8ccd1'}`,
-              background: widget.checked ? '#2f95e9' : '#ffffff',
+              border: `1px solid ${isChecked ? activeCbCol : '#c8ccd1'}`,
+              background: isChecked ? activeCbCol : '#ffffff',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
@@ -1177,11 +1211,12 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
               fontWeight: 700,
               flexShrink: 0
             }}>
-              {widget.checked ? '✓' : ''}
+              {isChecked ? '✓' : ''}
             </div>
             {checkboxText && <span>{checkboxText}</span>}
           </div>
         );
+      }
       
       case 'bar': {
         const bMin = widget.min_value ?? 0;
@@ -1249,15 +1284,11 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
         const valDeg = startDeg + sweep * ratio;
         const ind = (widget as any).indicator || {};
         const kn = (widget as any).knob || {};
-        const arcSizePx = Math.max(40, Math.min(
-          resolveDimPx(getAutoWidgetSize().width, boundsWidth, 100),
-          resolveDimPx(getAutoWidgetSize().height, boundsHeight, 100)
-        ));
-        const rawTrackW = Number(widget.arc_width ?? appliedStyles.arc_width ?? 10);
-        const rawIndW = Number(ind.arc_width ?? rawTrackW);
-        const svgTrackW = Math.max(2, Math.min(28, (rawTrackW / arcSizePx) * 100));
-        const svgIndW = Math.max(2, Math.min(28, (rawIndW / arcSizePx) * 100));
-        const r = Math.max(12, 48 - Math.max(svgTrackW, svgIndW) / 2);
+        const arcW = Math.max(24, resolveDimPx(getAutoWidgetSize().width, boundsWidth, 100));
+        const arcH = Math.max(24, resolveDimPx(getAutoWidgetSize().height, boundsHeight, 100));
+        const rawTrackW = Math.max(1, Number(widget.arc_width ?? appliedStyles.arc_width ?? 10));
+        const rawIndW = Math.max(1, Number(ind.arc_width ?? rawTrackW));
+        const { cx, cy, r } = computeArcGeometry({ x: 0, y: 0, w: arcW, h: arcH }, startDeg, sweep, Math.max(rawTrackW, rawIndW));
         const trackAlpha = widget.arc_opa !== undefined ? parseOpacity(widget.arc_opa) : 1;
         const trackColor = colorWithAlpha(widget.arc_color ?? appliedStyles.arc_color ?? '#d9dee3', trackAlpha, config.colors);
         const indAlpha = ind.arc_opa !== undefined ? parseOpacity(ind.arc_opa) : 1;
@@ -1269,11 +1300,11 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
 
         const pt = (deg: number) => {
           const rad = (deg * Math.PI) / 180;
-          return { x: 50 + r * Math.cos(rad), y: 50 + r * Math.sin(rad) };
+          return { x: cx + r * Math.cos(rad), y: cy + r * Math.sin(rad) };
         };
         const arcPath = (a0: number, span: number) => {
           if (span <= 0.1) return '';
-          if (span >= 359.5) return `M ${50 - r} 50 A ${r} ${r} 0 1 1 ${50 + r} 50 A ${r} ${r} 0 1 1 ${50 - r} 50`;
+          if (span >= 359.5) return `M ${cx - r} ${cy} A ${r} ${r} 0 1 1 ${cx + r} ${cy} A ${r} ${r} 0 1 1 ${cx - r} ${cy}`;
           const p0 = pt(a0);
           const p1 = pt(a0 + span);
           return `M ${p0.x} ${p0.y} A ${r} ${r} 0 ${span > 180 ? 1 : 0} 1 ${p1.x} ${p1.y}`;
@@ -1289,15 +1320,15 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
             position: 'relative',
             overflow: 'visible'
           }}>
-            <svg viewBox="0 0 100 100" style={{ width: '100%', height: '100%', overflow: 'visible' }}>
+            <svg viewBox={`0 0 ${arcW} ${arcH}`} style={{ width: '100%', height: '100%', overflow: 'visible' }}>
               {trackAlpha > 0 && (
-                <path d={arcPath(startDeg, sweep)} fill="none" stroke={trackColor} strokeWidth={svgTrackW} strokeLinecap={trackCap} />
+                <path d={arcPath(startDeg, sweep)} fill="none" stroke={trackColor} strokeWidth={rawTrackW} strokeLinecap={trackCap} />
               )}
               {ratio > 0 && indAlpha > 0 && (
-                <path d={arcPath(startDeg, sweep * ratio)} fill="none" stroke={indColor} strokeWidth={svgIndW} strokeLinecap={indCap} />
+                <path d={arcPath(startDeg, sweep * ratio)} fill="none" stroke={indColor} strokeWidth={rawIndW} strokeLinecap={indCap} />
               )}
               {knobOpa > 0 && (
-                <circle cx={knob.x} cy={knob.y} r={Math.max(4, svgIndW * 0.65)} fill={knobColor} fillOpacity={knobOpa} stroke="#ffffff" strokeWidth="1.5" />
+                <circle cx={knob.x} cy={knob.y} r={Math.max(4, rawIndW * 0.6)} fill={knobColor} fillOpacity={knobOpa} stroke="#ffffff" strokeWidth="1.5" />
               )}
             </svg>
             {arcChildren && arcChildren.map((childWidget, idx) => {
@@ -1309,7 +1340,7 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
                   widgetPath={childPath}
                   isTopLayer={isTopLayer}
                   isSelected={!previewMode && Boolean(childPath) && selectedWidgetPath === childPath}
-                  parentBounds={{ width: arcSizePx, height: arcSizePx, offsetX: 0, offsetY: 0 }}
+                  parentBounds={{ width: arcW, height: arcH, offsetX: 0, offsetY: 0 }}
                 />
               );
             })}
@@ -1457,7 +1488,37 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
         );
       }
       
-      case 'image':
+      case 'image': {
+        const imgUrl = !imgFailed ? resolveImageUrl(widget.src, config.images) : null;
+        const rawScale = (widget as any).scale ?? (widget as any).zoom;
+        const scaleRatio = rawScale !== undefined ? Math.max(0.05, Number(rawScale) / 256) : 1;
+        const angleDeg = (widget as any).angle !== undefined ? Number((widget as any).angle) / 10 : 0;
+        const transformStr = (scaleRatio !== 1 || angleDeg !== 0)
+          ? `scale(${scaleRatio}) rotate(${angleDeg}deg)`
+          : undefined;
+        if (imgUrl) {
+          return (
+            <div style={{
+              ...commonStyle,
+              background: effectiveBgColor !== undefined ? backgroundStyle : 'transparent',
+              padding: 0
+            }}>
+              <img
+                src={imgUrl}
+                alt={widget.src || 'image'}
+                onError={() => setImgFailed(true)}
+                draggable={false}
+                style={{
+                  width: '100%',
+                  height: '100%',
+                  objectFit: 'contain',
+                  transform: transformStr,
+                  display: 'block'
+                }}
+              />
+            </div>
+          );
+        }
         return (
           <div style={{
             ...commonStyle,
@@ -1474,6 +1535,7 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
             </span>
           </div>
         );
+      }
       
       case 'textarea':
         return (
@@ -1499,7 +1561,7 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
       case 'spinbox':
         const spinbox = widget as any;
         const spinboxValue = Number(spinbox.value ?? 0);
-        const digitCount = Math.max(1, Number(spinbox.digit_count ?? 3));
+        const digitCount = Math.max(1, Number(spinbox.digits ?? spinbox.digit_count ?? 3));
         const decimalPlaces = Math.max(0, Number(spinbox.decimal_places ?? 0));
         const spinboxWidth = digitCount + (decimalPlaces > 0 ? decimalPlaces + 1 : 0);
         const spinboxDisplay = spinboxValue.toFixed(decimalPlaces).padStart(spinboxWidth, '0');

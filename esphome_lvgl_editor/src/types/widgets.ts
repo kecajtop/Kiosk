@@ -28,8 +28,10 @@ export interface BaseWidget {
   min_width?: number | string;
   min_height?: number | string;
   bg_color?: Color;
+  bg_image_src?: string;
   border_color?: Color;
   border_width?: number;
+  border_side?: string | string[];
   radius?: number | string;
   opacity?: number;
   opa?: number | string;
@@ -68,7 +70,8 @@ export interface BaseWidget {
   grid_cell_y_align?: string;
   indicator?: Record<string, any>;
   knob?: Record<string, any>;
-  checked?: boolean;
+  checked?: boolean | Record<string, any>;
+  pressed?: Record<string, any>;
   state?: Record<string, any> | string;
   recolor?: boolean;
   pad_all?: number;
@@ -149,7 +152,7 @@ export interface BarWidget extends BaseWidget {
 export interface SpinnerWidget extends BaseWidget {
   type: 'spinner';
   arc_length?: number;
-  spin_time?: number;
+  spin_time?: number | string;
 }
 
 export interface LineWidget extends BaseWidget {
@@ -175,6 +178,11 @@ export interface ObjWidget extends BaseWidget {
 export interface ImageWidget extends BaseWidget {
   type: 'image';
   src?: string;
+  scale?: number;
+  zoom?: number;
+  angle?: number;
+  image_recolor?: Color | string | number;
+  image_recolor_opa?: number | string;
 }
 
 export interface TextAreaWidget extends BaseWidget {
@@ -235,7 +243,9 @@ export interface SpinboxWidget extends BaseWidget {
   step?: number;
   rollover?: boolean;
   digit_count?: number;
+  digits?: number;
   decimal_places?: number;
+  selected_digit?: number;
 }
 
 export interface MsgBoxWidget extends BaseWidget {
@@ -380,6 +390,8 @@ export interface LVGLConfig {
   theme?: Record<string, Record<string, any>>;
   /** Named colors from top-level ESPHome `color:` section (id -> #rrggbb) */
   colors?: Record<string, string>;
+  /** Local image assets from top-level ESPHome `image:` section (id -> relative path) */
+  images?: Record<string, string>;
   /** Resolved ESPHome top-level `substitutions:` map (for previewing ${var} placeholders) */
   substitutions?: Record<string, string>;
 }

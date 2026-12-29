@@ -6,10 +6,417 @@ import { parseHexColor } from '../utils/colorUtils';
 import {
   renderEmulatedScreen,
   EmulatorRuntimeState,
-  HitRegion
+  HitRegion,
+  computeArcGeometry,
+  isWidgetInitiallyChecked
 } from '../emulator/lvglEmulator';
+import { parseFullESPHomeFile } from '../utils/yamlConverter';
 
 type EngineMode = 'emulator' | 'wasm';
+
+interface OfficialExample {
+  id: string;
+  label: string;
+  width: number;
+  height: number;
+  yaml: string;
+}
+
+const OFFICIAL_ESPHOME_EXAMPLES: OfficialExample[] = [
+  {
+    id: 'thermostat',
+    label: 'Termostat (półokrągły arc + spinbox)',
+    width: 320,
+    height: 240,
+    yaml: `lvgl:
+  bg_color: 0x0f172a
+  pages:
+    - id: thermostat_page
+      bg_color: 0x0f172a
+      pad_all: 12
+      widgets:
+        - label:
+            id: title_lbl
+            text: "SALON · TERMOSTAT"
+            align: TOP_MID
+            y: 2
+            text_color: 0x94a3b8
+            text_font: montserrat_14
+        - arc:
+            id: temp_arc
+            align: CENTER
+            y: -14
+            width: 220
+            height: 110
+            start_angle: 180
+            end_angle: 360
+            min_value: 15
+            max_value: 30
+            value: 22
+            arc_width: 16
+            arc_color: 0x1e293b
+            indicator:
+              arc_color: 0xf97316
+              arc_width: 16
+            knob:
+              bg_color: 0xffffff
+            widgets:
+              - label:
+                  text: "22.5°C"
+                  align: BOTTOM_MID
+                  y: -12
+                  text_color: 0xf8fafc
+                  text_font: montserrat_32
+        - obj:
+            align: BOTTOM_MID
+            width: 100%
+            height: 62
+            bg_color: 0x1e293b
+            radius: 12
+            pad_all: 8
+            layout:
+              type: FLEX
+              flex_flow: ROW
+              flex_align_main: SPACE_BETWEEN
+              flex_align_cross: CENTER
+            widgets:
+              - spinbox:
+                  id: target_spinbox
+                  width: 112
+                  height: 40
+                  value: 225
+                  digits: 3
+                  decimal_places: 1
+                  selected_digit: 1
+                  bg_color: 0x0f172a
+                  border_color: 0x334155
+                  text_color: 0x38bdf8
+              - label:
+                  text: "Grzanie"
+                  text_color: 0xe2e8f0
+                  text_font: montserrat_14
+              - switch:
+                  id: heat_switch
+                  state:
+                    checked: true
+                  indicator:
+                    checked:
+                      bg_color: 0x22c55e
+`
+  },
+  {
+    id: 'meter_round',
+    label: 'Miernik + Zegar (meter 240×240)',
+    width: 240,
+    height: 240,
+    yaml: `lvgl:
+  bg_color: 0x0b1016
+  pages:
+    - id: gauge_page
+      bg_color: 0x0b1016
+      widgets:
+        - meter:
+            id: speed_meter
+            align: CENTER
+            width: 224
+            height: 224
+            bg_color: 0x131a24
+            border_color: 0x2b3648
+            border_width: 2
+            text_color: 0xcbd5e1
+            scales:
+              - range_from: 0
+                range_to: 100
+                angle_range: 270
+                rotation: 135
+                ticks:
+                  count: 41
+                  width: 2
+                  length: 8
+                  color: 0x475569
+                  major:
+                    stride: 8
+                    width: 3
+                    length: 14
+                    color: 0xf8fafc
+                    label_gap: 12
+                indicators:
+                  - tick_style:
+                      start_value: 0
+                      end_value: 60
+                      color_start: 0x22c55e
+                      color_end: 0xeab308
+                      width: 6
+                  - tick_style:
+                      start_value: 60
+                      end_value: 100
+                      color_start: 0xeab308
+                      color_end: 0xef4444
+                      width: 6
+                  - line:
+                      value: 68
+                      width: 4
+                      color: 0xf97316
+                      r_mod: -14
+                      rounded: true
+        - label:
+            text: "68%"
+            align: BOTTOM_MID
+            y: -30
+            text_color: 0xf8fafc
+            text_font: montserrat_22
+        - label:
+            text: "MOC"
+            align: BOTTOM_MID
+            y: -12
+            text_color: 0x94a3b8
+            text_font: montserrat_12
+`
+  },
+  {
+    id: 'grid_flex',
+    label: 'Dashboard GRID [CONTENT, FR(1)] + FLEX WRAP',
+    width: 480,
+    height: 320,
+    yaml: `lvgl:
+  bg_color: 0x0d1117
+  pages:
+    - id: dashboard_page
+      bg_color: 0x0d1117
+      pad_all: 10
+      layout:
+        type: GRID
+        grid_columns: [FR(1), FR(1)]
+        grid_rows: [CONTENT, FR(1), CONTENT]
+        pad_row: 10
+        pad_column: 10
+      widgets:
+        - obj:
+            grid_cell_column_pos: 0
+            grid_cell_row_pos: 0
+            grid_cell_column_span: 2
+            height: 40
+            bg_color: 0x161b22
+            border_color: 0x30363d
+            border_width: 1
+            border_side: BOTTOM
+            radius: 8
+            pad_left: 12
+            pad_right: 12
+            layout:
+              type: FLEX
+              flex_flow: ROW
+              flex_align_main: SPACE_BETWEEN
+              flex_align_cross: CENTER
+            widgets:
+              - label:
+                  text: "Dom Inteligentny · Parter"
+                  text_color: 0xf0f6fc
+                  text_font: montserrat_16
+              - label:
+                  text: "14:32"
+                  text_color: 0x58a6ff
+                  text_font: montserrat_16
+        - obj:
+            grid_cell_column_pos: 0
+            grid_cell_row_pos: 1
+            bg_color: 0x161b22
+            border_color: 0x30363d
+            border_width: 1
+            radius: 10
+            pad_all: 12
+            layout:
+              type: FLEX
+              flex_flow: COLUMN
+              flex_align_main: SPACE_BETWEEN
+            widgets:
+              - label:
+                  text: "Klimat"
+                  text_color: 0x8b949e
+                  text_font: montserrat_14
+              - label:
+                  text: "21.8°C"
+                  text_color: 0x3fb950
+                  text_font: montserrat_32
+              - bar:
+                  width: 100%
+                  height: 12
+                  value: 54
+                  bg_color: 0x21262d
+                  indicator:
+                    bg_color: 0x3fb950
+                    bg_grad_color: 0x58a6ff
+                    bg_grad_dir: HOR
+              - label:
+                  text: "Wilgotność: 54%"
+                  text_color: 0xc9d1d9
+                  text_font: montserrat_14
+        - obj:
+            grid_cell_column_pos: 1
+            grid_cell_row_pos: 1
+            bg_color: 0x161b22
+            border_color: 0x30363d
+            border_width: 1
+            radius: 10
+            pad_all: 10
+            layout:
+              type: FLEX
+              flex_flow: ROW_WRAP
+              flex_align_main: START
+              flex_align_cross: START
+              pad_row: 8
+              pad_column: 8
+            widgets:
+              - button:
+                  width: 96
+                  height: 52
+                  bg_color: 0x238636
+                  radius: 8
+                  widgets:
+                    - label:
+                        text: "Salon"
+              - button:
+                  width: 96
+                  height: 52
+                  bg_color: 0x1f6feb
+                  radius: 8
+                  widgets:
+                    - label:
+                        text: "Kuchnia"
+              - button:
+                  width: 96
+                  height: 52
+                  bg_color: 0x30363d
+                  radius: 8
+                  widgets:
+                    - label:
+                        text: "Brama"
+              - button:
+                  width: 96
+                  height: 52
+                  bg_color: 0x8957e5
+                  radius: 8
+                  widgets:
+                    - label:
+                        text: "Scena Noc"
+        - obj:
+            grid_cell_column_pos: 0
+            grid_cell_row_pos: 2
+            grid_cell_column_span: 2
+            height: 44
+            bg_color: 0x161b22
+            radius: 8
+            pad_left: 14
+            pad_right: 14
+            layout:
+              type: FLEX
+              flex_flow: ROW
+              flex_align_main: SPACE_BETWEEN
+              flex_align_cross: CENTER
+            widgets:
+              - label:
+                  text: "Jasność ekranu"
+                  text_color: 0xc9d1d9
+                  text_font: montserrat_14
+              - slider:
+                  width: 220
+                  height: 14
+                  value: 75
+                  indicator:
+                    bg_color: 0x58a6ff
+              - led:
+                  color: 0x3fb950
+                  width: 18
+                  height: 18
+`
+  },
+  {
+    id: 'tabview_controls',
+    label: 'Zakładki Tabview + Buttonmatrix + QR',
+    width: 480,
+    height: 320,
+    yaml: `lvgl:
+  bg_color: 0x111827
+  pages:
+    - id: tabs_page
+      bg_color: 0x111827
+      widgets:
+        - tabview:
+            id: main_tabs
+            width: 100%
+            height: 100%
+            position: TOP
+            size: 42
+            bg_color: 0x111827
+            text_color: 0xf1f5f9
+            tabs:
+              - id: tab_pad
+                name: "Klawiatura"
+                widgets:
+                  - buttonmatrix:
+                      align: CENTER
+                      width: 92%
+                      height: 86%
+                      bg_opa: TRANSP
+                      pad_row: 8
+                      pad_column: 8
+                      items:
+                        bg_color: 0x1f2937
+                        text_color: 0xf9fafb
+                        border_color: 0x374151
+                        radius: 8
+                      rows:
+                        - buttons:
+                            - text: "1"
+                            - text: "2"
+                            - text: "3"
+                        - buttons:
+                            - text: "4"
+                            - text: "5"
+                            - text: "6"
+                        - buttons:
+                            - text: "7"
+                            - text: "8"
+                            - text: "9"
+                        - buttons:
+                            - text: "Anuluj"
+                            - text: "0"
+                            - text: "OK"
+              - id: tab_status
+                name: "Status"
+                widgets:
+                  - spinner:
+                      align: LEFT_MID
+                      x: 42
+                      width: 64
+                      height: 64
+                      spin_time: "2s"
+                      arc_length: 90
+                      indicator:
+                        arc_color: 0x38bdf8
+                  - roller:
+                      align: CENTER
+                      width: 140
+                      height: 130
+                      visible_row_count: 3
+                      selected: 1
+                      bg_color: 0x1f2937
+                      text_color: 0xf1f5f9
+                      options:
+                        - "Auto"
+                        - "Komfort"
+                        - "Eko"
+                        - "Urlop"
+                  - qrcode:
+                      align: RIGHT_MID
+                      x: -28
+                      size: 116
+                      text: "https://esphome.io/components/lvgl/"
+                      dark_color: 0x0f172a
+                      light_color: 0xf8fafc
+`
+  }
+];
 
 const INITIAL_RUNTIME: EmulatorRuntimeState = {
   values: {},
@@ -26,7 +433,7 @@ const INITIAL_RUNTIME: EmulatorRuntimeState = {
 // meter z wieloma skalami i gradientowym tick_style, buttonmatrix, tabview, tileview, qrcode,
 // spinner, polskie znaki i ikony MDI/Material, FLEX/GRID, theme, top_layer) oraz obsługuje dotyk.
 export const RealLvglPreview: React.FC = () => {
-  const { displaySize, previewScale, config, currentPageId, setCurrentPage } = useEditorStore();
+  const { displaySize, previewScale, config, currentPageId, setCurrentPage, loadConfig, setDisplaySize, setRawEsphomeYaml } = useEditorStore();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const hitsRef = useRef<HitRegion[]>([]);
   const draggingRef = useRef<HitRegion | null>(null);
@@ -42,6 +449,7 @@ export const RealLvglPreview: React.FC = () => {
   const [skippedTypes, setSkippedTypes] = useState<string[]>([]);
   const [rendering, setRendering] = useState(false);
   const [fontTick, setFontTick] = useState(0);
+  const [assetTick, setAssetTick] = useState(0);
 
   const scaleFactor = previewScale / 100;
   const pages = config.pages || [];
@@ -97,7 +505,8 @@ export const RealLvglPreview: React.FC = () => {
         displaySize.height,
         config,
         currentPageId,
-        { ...runtime, animTimeMs: nowTs - startTs }
+        { ...runtime, animTimeMs: nowTs - startTs },
+        { onAssetLoaded: () => { if (alive) setAssetTick((t) => t + 1); } }
       );
       hitsRef.current = frame.hits;
       setWidgetCount(frame.widgetCount);
@@ -123,7 +532,7 @@ export const RealLvglPreview: React.FC = () => {
       alive = false;
       if (rafId) cancelAnimationFrame(rafId);
     };
-  }, [engine, config, currentPageId, displaySize.width, displaySize.height, runtime, inspectorOn, hoverInfo, fontTick]);
+  }, [engine, config, currentPageId, displaySize.width, displaySize.height, runtime, inspectorOn, hoverInfo, fontTick, assetTick]);
 
   // Render in WASM LVGL v9 mode
   useEffect(() => {
@@ -221,14 +630,16 @@ export const RealLvglPreview: React.FC = () => {
       const val = Math.round(minV + clamped * (maxV - minV));
       setRuntime((prev) => ({ ...prev, values: { ...prev.values, [hit.key]: val } }));
     } else if (hit.widget.type === 'arc' && w.adjustable !== false) {
-      const cx = hit.x + hit.w / 2;
-      const cy = hit.y + hit.h / 2;
+      const rot = typeof w.rotation === 'number' ? w.rotation : 0;
+      const startDegRaw = (typeof w.start_angle === 'number' ? w.start_angle : 135) + rot;
+      const endDegRaw = (typeof w.end_angle === 'number' ? w.end_angle : 45) + rot;
+      const startDeg = ((startDegRaw % 360) + 360) % 360;
+      const endDeg = ((endDegRaw % 360) + 360) % 360;
+      const sweep = ((endDeg - startDeg) % 360 + 360) % 360 || 360;
+      const strokeW = typeof w.arc_width === 'number' ? w.arc_width : 10;
+      const { cx, cy } = computeArcGeometry({ x: hit.x, y: hit.y, w: hit.w, h: hit.h }, startDegRaw, sweep, strokeW);
       let deg = (Math.atan2(py - cy, px - cx) * 180) / Math.PI;
       if (deg < 0) deg += 360;
-      const rot = typeof w.rotation === 'number' ? w.rotation : 0;
-      const startDeg = ((typeof w.start_angle === 'number' ? w.start_angle : 135) + rot + 360) % 360;
-      const endDeg = ((typeof w.end_angle === 'number' ? w.end_angle : 45) + rot + 360) % 360;
-      const sweep = ((endDeg - startDeg) % 360 + 360) % 360 || 360;
       const rel = ((deg - startDeg) % 360 + 360) % 360;
       const ratio = rel <= sweep ? rel / sweep : (rel - sweep < (360 - sweep) / 2 ? 1 : 0);
       const val = Math.round(minV + Math.max(0, Math.min(1, ratio)) * (maxV - minV));
@@ -267,7 +678,7 @@ export const RealLvglPreview: React.FC = () => {
       if (then) executePageAction(then);
     } else if (hit.widget.type === 'switch' || hit.widget.type === 'checkbox') {
       setRuntime((prev) => {
-        const cur = hit.key in prev.checked ? prev.checked[hit.key] : Boolean(w.checked);
+        const cur = hit.key in prev.checked ? prev.checked[hit.key] : isWidgetInitiallyChecked(w);
         return { ...prev, checked: { ...prev.checked, [hit.key]: !cur } };
       });
     } else if (hit.widget.type === 'slider' || hit.widget.type === 'arc') {
@@ -310,6 +721,21 @@ export const RealLvglPreview: React.FC = () => {
     a.href = canvas.toDataURL('image/png');
     a.download = `lvgl-${currentPageId || 'screen'}-${displaySize.width}x${displaySize.height}.png`;
     a.click();
+  };
+
+  const handleLoadExample = (exampleId: string) => {
+    const ex = OFFICIAL_ESPHOME_EXAMPLES.find((e) => e.id === exampleId);
+    if (!ex) return;
+    try {
+      const parsed = parseFullESPHomeFile(ex.yaml);
+      setRawEsphomeYaml(null);
+      setDisplaySize({ width: ex.width, height: ex.height });
+      loadConfig(parsed.lvglConfig);
+      setRuntime(INITIAL_RUNTIME);
+      setError(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
   };
 
   return (
@@ -414,6 +840,23 @@ export const RealLvglPreview: React.FC = () => {
               </button>
             </div>
           )}
+
+          <select
+            className="tb-select"
+            value=""
+            onChange={(e) => {
+              if (e.target.value) handleLoadExample(e.target.value);
+            }}
+            title="Załaduj oficjalny przykład ESPHome LVGL (esphome.io/components/lvgl/)"
+            style={{ maxWidth: '175px' }}
+          >
+            <option value="">Przykłady ESPHome…</option>
+            {OFFICIAL_ESPHOME_EXAMPLES.map((ex) => (
+              <option key={ex.id} value={ex.id}>
+                {ex.label}
+              </option>
+            ))}
+          </select>
 
           <button
             className={showBezel ? 'tb-btn tb-btn-active' : 'tb-btn'}

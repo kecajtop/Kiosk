@@ -1,3 +1,19 @@
+## 1.10.0
+Zgodność emulatora i edytora wizualnego z oficjalnymi przykładami z dokumentacji `esphome.io/components/lvgl/`:
+
+- **Prawdziwy dwuprzebiegowy układ `GRID` z torami `CONTENT`:** tory `grid_rows: [CONTENT, FR(1)]` i `grid_columns: [CONTENT, ...]` mierzą teraz rzeczywistą wysokość/szerokość swoich dzieci (z uwzględnieniem zawijanego tekstu) przed podziałem reszty miejsca na `FR(n)` zamiast traktować `CONTENT` jak `FR(1)`.
+- **Wieloliniowe zawijanie `FLEX ROW_WRAP` / `COLUMN_WRAP`:** dzieci przekraczające szerokość/wysokość kontenera zawijają się teraz poprawnie do kolejnych wierszy/kolumn z obsługą `alignContent` (`flex_align_track`), `alignItems` i `pad_row`/`pad_column`, a skróty `layout: vertical` / `horizontal` dziedziczą `pad_all` jako domyślny odstęp.
+- **Poprawna geometria półokrągłego `arc`:** łuki niekwadratowe (np. oficjalny przykład `width: 200, height: 100, start_angle: 180, end_angle: 360`) wypełniają teraz pełną szerokość ramki zarówno w Emulatorze, w edytorze wizualnym, jak i podczas przeciągania dotykiem.
+- **Lokalne grafiki i czcionki z folderu `/homeassistant/esphome`:**
+  - Nowy bezpieczny endpoint `GET /api/esphome/asset/<ścieżka>` (tylko odczyt, whitelista rozszerzeń obrazków i fontów `.png/.jpg/.svg/.webp/.ttf/.otf/.woff2`).
+  - Renderowanie prawdziwych obrazków w widgecie `image` (ze wsparciem `image:` top-level, `scale`/`zoom`, `angle` oraz `image_recolor`/`image_recolor_opa`) oraz tła obrazkowego `bg_image_src`.
+  - Ładowanie lokalnych plików czcionek `.ttf`/`.otf`/`.woff2` z sekcji `font:` przez `@font-face` (z zachowaniem fallbacków CDN dla fontów z sieci i ikon).
+- **Wierniejsza obsługa składni ESPHome LVGL:**
+  - `spinner.spin_time` obsługuje zapisy czasowe jak `"2s"` / `"500ms"` zamiast interpretować je jako 2 ms.
+  - `spinbox` obsługuje `digits` (obok `digit_count`) i wizualnie zaznacza aktywną cyfrę `selected_digit`.
+  - Obsługa stanów `state: { checked: true }`, bloków stylów `checked: { ... }` i `pressed: { ... }`, `indicator.checked.bg_color` na `switch`/`checkbox`, selektywnych krawędzi `border_side` (`TOP`/`BOTTOM`/`LEFT`/`RIGHT`) oraz czytelnego kontrastu domyślnej wskazówki `meter` na ciemnym ekranie.
+- **Wbudowane „Przykłady ESPHome…” w Emulatorze:** menu szybkiego ładowania 4 oficjalnych wzorców (Termostat z półokrągłym `arc` i `spinbox`, Miernik `meter` 240×240, Dashboard `GRID [CONTENT, FR(1)]` + `FLEX ROW_WRAP`, Panel `tabview` + `buttonmatrix` + `spinner` + `qrcode`).
+
 ## 1.9.0
 - **Nowy, interaktywny Emulator ekranu ESPHome LVGL (Canvas 2D, 1:1)** — zastępuje dotychczasowy ograniczony podgląd jako domyślny silnik pod przyciskiem **„Emulator ekranu”** (z możliwością przełączenia 1 kliknięciem na oryginalny silnik **WASM LVGL v9** do porównania):
   - **Dwuprzebiegowy silnik układów LVGL:** dokładne obliczanie `SIZE_CONTENT`, wymiarów procentowych `%`, wyrównań `align` (w tym `OUT_*`), `FLEX` (`ROW`/`COLUMN`/`WRAP`/`REVERSE`, `flex_grow`, wyrównania) oraz `GRID` (`FR()`, `CONTENT`, `grid_cell_*`), z warstwą `top_layer` zawsze na wierzchu.

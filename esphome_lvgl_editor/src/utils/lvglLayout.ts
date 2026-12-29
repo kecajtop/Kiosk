@@ -79,8 +79,12 @@ export const parseLayoutInfo = (source: any, fallbackStyles?: Record<string, any
     ? rawLayout.toUpperCase()
     : String(layoutObj?.type || '').toUpperCase();
 
-  const rowGap = Number(source?.pad_row ?? layoutObj?.pad_row ?? fallbackStyles?.pad_row ?? 4);
-  const columnGap = Number(source?.pad_column ?? layoutObj?.pad_column ?? fallbackStyles?.pad_column ?? 4);
+  const isShorthandFlex = layoutType === 'VERTICAL' || layoutType === 'HORIZONTAL';
+  const defaultGap = isShorthandFlex
+    ? Number(source?.pad_all ?? fallbackStyles?.pad_all ?? 4)
+    : 4;
+  const rowGap = Number(source?.pad_row ?? layoutObj?.pad_row ?? fallbackStyles?.pad_row ?? defaultGap);
+  const columnGap = Number(source?.pad_column ?? layoutObj?.pad_column ?? fallbackStyles?.pad_column ?? defaultGap);
 
   const gridCols = layoutObj?.grid_columns ?? layoutObj?.grid_cols ?? source?.grid_columns ?? source?.grid_cols;
   const gridRows = layoutObj?.grid_rows ?? source?.grid_rows;

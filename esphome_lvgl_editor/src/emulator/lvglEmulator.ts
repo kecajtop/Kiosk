@@ -61,6 +61,140 @@ interface DrawEnv {
   isDark: boolean;
   hasAnimations: boolean;
   widgetCount: number;
+  onAssetLoaded?: () => void;
+}
+
+// ------------------------------------------------------------------ image asset cache & helpers
+
+interface CachedImageEntry {
+  status: 'loading' | 'loaded' | 'error';
+  img: HTMLImageElement;
+  callbacks: Set<() => void>;
+}
+
+const IMAGE_CACHE = new Map<string, CachedImageEntry>();
+const IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp|svg|bmp)$/i;
+
+export function resolveImageUrl(src: unknown, imagesMap?: Record<string, string>): string | null {
+  if (typeof src !== 'string' || !src.trim()) return null;
+  const raw = src.trim();
+  const mapped = imagesMap?.[raw] ?? raw;
+  if (/^(https?:\/\/|data:|blob:|\/)/i.test(mapped)) return mapped;
+  // Local relative path from ESPHome config dir (e.g. "images/logo.png" or mapped from image: file:)
+  if (imagesMap?.[raw] || IMAGE_EXT_RE.test(mapped)) {
+    const clean = mapped.replace(/^\.?\//, '').replace(/\\/g, '/');
+    const encoded = clean.split('/').filter(Boolean).map(encodeURIComponent).join('/');
+    if (encoded) return `api/esphome/asset/${encoded}`;
+  }
+  return null;
+}
+
+function getCachedImage(src: unknown, imagesMap: Record<string, string> | undefined, onLoaded?: () => void): HTMLImageElement | null {
+  const url = resolveImageUrl(src, imagesMap);
+  if (!url || typeof Image === 'undefined') return null;
+
+  const existing = IMAGE_CACHE.get(url);
+  if (existing) {
+    if (existing.status === 'loaded') return existing.img;
+    if (existing.status === 'loading' && onLoaded) existing.callbacks.add(onLoaded);
+    return null;
+  }
+
+  const img = new Image();
+  img.crossOrigin = 'anonymous';
+  const entry: CachedImageEntry = {
+    status: 'loading',
+    img,
+    callbacks: new Set(onLoaded ? [onLoaded] : []),
+  };
+  IMAGE_CACHE.set(url, entry);
+
+  const notify = () => {
+    const cbs = Array.from(entry.callbacks);
+    entry.callbacks.clear();
+    cbs.forEach((cb) => cb());
+  };
+  img.onload = () => {
+    entry.status = 'loaded';
+    notify();
+  };
+  img.onerror = () => {
+    entry.status = 'error';
+    entry.callbacks.clear();
+  };
+  img.src = url;
+  return null;
+}
+
+export function isWidgetInitiallyChecked(w: any): boolean {
+  if (!w) return false;
+  if (w.checked === true) return true;
+  if (w.state && typeof w.state === 'object' && w.state.checked === true) return true;
+  if (typeof w.state === 'string' && w.state.toUpperCase().includes('CHECKED')) return true;
+  return false;
+}
+
+export interface ArcGeometry {
+  cx: number;
+  cy: number;
+  r: number;
+}
+
+export function computeArcGeometry(
+  rect: { x: number; y: number; w: number; h: number },
+  startDeg: number,
+  sweep: number,
+  strokeW: number
+): ArcGeometry {
+  const s = ((startDeg % 360) + 360) % 360;
+  const pad = strokeW / 2 + 2;
+  // Semicircle horizontal (e.g. width: 200, height: 100, start_angle: 180, end_angle: 360)
+  if (rect.w > rect.h * 1.25 && sweep <= 205) {
+    // Upper half (180..360)
+    if (s >= 150 && s + sweep <= 390) {
+      const r = Math.max(4, Math.min(rect.w / 2, rect.h) - pad);
+      return { cx: rect.x + rect.w / 2, cy: rect.y + rect.h - pad, r };
+    }
+    // Lower half (0..180)
+    if ((s <= 30 || s >= 330) && ((s >= 330 ? s - 360 : s) + sweep) <= 210) {
+      const r = Math.max(4, Math.min(rect.w / 2, rect.h) - pad);
+      return { cx: rect.x + rect.w / 2, cy: rect.y + pad, r };
+    }
+  }
+  // Semicircle vertical (e.g. width: 100, height: 200)
+  if (rect.h > rect.w * 1.25 && sweep <= 205) {
+    // Left half (90..270)
+    if (s >= 65 && s + sweep <= 295) {
+      const r = Math.max(4, Math.min(rect.w, rect.h / 2) - pad);
+      return { cx: rect.x + rect.w - pad, cy: rect.y + rect.h / 2, r };
+    }
+    // Right half (270..90)
+    if (s >= 245 && s + sweep <= 475) {
+      const r = Math.max(4, Math.min(rect.w, rect.h / 2) - pad);
+      return { cx: rect.x + pad, cy: rect.y + rect.h / 2, r };
+    }
+  }
+  return {
+    cx: rect.x + rect.w / 2,
+    cy: rect.y + rect.h / 2,
+    r: Math.max(4, Math.min(rect.w, rect.h) / 2 - pad),
+  };
+}
+
+function parseDurationMs(v: unknown, fallback: number): number {
+  if (typeof v === 'number' && Number.isFinite(v)) return v;
+  if (typeof v === 'string') {
+    const s = v.trim().toLowerCase();
+    const m = /^(\d+(?:\.\d+)?)\s*(ms|s|min|m)?$/.exec(s);
+    if (m) {
+      const n = parseFloat(m[1]);
+      const unit = m[2] || 'ms';
+      if (unit === 's') return n * 1000;
+      if (unit === 'min' || unit === 'm') return n * 60000;
+      return n;
+    }
+  }
+  return fallback;
 }
 
 // ------------------------------------------------------------------ helpers
@@ -345,8 +479,8 @@ function intrinsicSize(widget: Widget, parentW: number, parentH: number, env: Dr
       break;
     }
     case 'arc':
-      defW = 120;
-      defH = 120;
+      defW = 100;
+      defH = 100;
       break;
     case 'meter':
       defW = Math.min(parentW, parentH, 200);
@@ -411,28 +545,73 @@ function intrinsicSize(widget: Widget, parentW: number, parentH: number, env: Dr
         defH = 100;
       } else {
         const layout = parseLayoutInfo(w, styles);
+        const availW = explicitW >= 0 ? Math.max(0, explicitW - padL - padR) : Math.max(0, parentW - padL - padR);
+        const availH = explicitH >= 0 ? Math.max(0, explicitH - padT - padB) : Math.max(0, parentH - padT - padB);
         if (layout.mode === 'flex') {
           const isCol = layout.flexDirection === 'column' || layout.flexDirection === 'column-reverse';
-          let sumMain = 0;
-          let maxCross = 0;
-          children.filter(c => !c.hidden).forEach((c, i) => {
-            const cs = intrinsicSize(c, parentW - padL - padR, parentH - padT - padB, env);
-            if (isCol) {
-              sumMain += cs.h + (i > 0 ? layout.rowGap : 0);
-              maxCross = Math.max(maxCross, cs.w);
-            } else {
-              sumMain += cs.w + (i > 0 ? layout.columnGap : 0);
-              maxCross = Math.max(maxCross, cs.h);
+          const isWrap = layout.flexWrap === 'wrap' || layout.flexWrap === 'wrap-reverse';
+          const vis = children.filter(c => !c.hidden);
+          if (isWrap && !isCol && availW > 0) {
+            let lineW = 0;
+            let lineH = 0;
+            let totalH = 0;
+            let maxLineW = 0;
+            for (const c of vis) {
+              const cs = intrinsicSize(c, availW, availH, env);
+              if (lineW > 0 && lineW + layout.columnGap + cs.w > availW) {
+                maxLineW = Math.max(maxLineW, lineW);
+                totalH += (totalH > 0 ? layout.rowGap : 0) + lineH;
+                lineW = cs.w;
+                lineH = cs.h;
+              } else {
+                lineW += (lineW > 0 ? layout.columnGap : 0) + cs.w;
+                lineH = Math.max(lineH, cs.h);
+              }
             }
+            if (lineW > 0) {
+              maxLineW = Math.max(maxLineW, lineW);
+              totalH += (totalH > 0 ? layout.rowGap : 0) + lineH;
+            }
+            defW = maxLineW + padL + padR;
+            defH = totalH + padT + padB;
+          } else {
+            let sumMain = 0;
+            let maxCross = 0;
+            vis.forEach((c, i) => {
+              const cs = intrinsicSize(c, availW, availH, env);
+              if (isCol) {
+                sumMain += cs.h + (i > 0 ? layout.rowGap : 0);
+                maxCross = Math.max(maxCross, cs.w);
+              } else {
+                sumMain += cs.w + (i > 0 ? layout.columnGap : 0);
+                maxCross = Math.max(maxCross, cs.h);
+              }
+            });
+            defW = (isCol ? maxCross : sumMain) + padL + padR;
+            defH = (isCol ? sumMain : maxCross) + padT + padB;
+          }
+        } else if (layout.mode === 'grid') {
+          const vis = children.filter(c => !c.hidden);
+          const colCount = Math.max(1, layout.gridColsRaw?.length || vis.length);
+          const rowCount = Math.max(1, layout.gridRowsRaw?.length || Math.ceil(vis.length / colCount));
+          const colMax = new Array(colCount).fill(0);
+          const rowMax = new Array(rowCount).fill(0);
+          vis.forEach((c, idx) => {
+            const cw = c as any;
+            const colPos = typeof cw.grid_cell_column_pos === 'number' ? cw.grid_cell_column_pos : (idx % colCount);
+            const rowPos = typeof cw.grid_cell_row_pos === 'number' ? cw.grid_cell_row_pos : Math.floor(idx / colCount);
+            const cs = intrinsicSize(c, availW, availH, env);
+            if (colPos < colCount) colMax[colPos] = Math.max(colMax[colPos], cs.w);
+            if (rowPos < rowCount) rowMax[rowPos] = Math.max(rowMax[rowPos], cs.h);
           });
-          defW = (isCol ? maxCross : sumMain) + padL + padR;
-          defH = (isCol ? sumMain : maxCross) + padT + padB;
+          defW = colMax.reduce((a, b) => a + b, 0) + Math.max(0, colCount - 1) * layout.columnGap + padL + padR;
+          defH = rowMax.reduce((a, b) => a + b, 0) + Math.max(0, rowCount - 1) * layout.rowGap + padT + padB;
         } else {
           let maxX = 0;
           let maxY = 0;
           for (const c of children) {
             if (c.hidden) continue;
-            const cs = intrinsicSize(c, parentW - padL - padR, parentH - padT - padB, env);
+            const cs = intrinsicSize(c, availW, availH, env);
             maxX = Math.max(maxX, numOr(c.x, 0) + cs.w);
             maxY = Math.max(maxY, numOr(c.y, 0) + cs.h);
           }
@@ -489,19 +668,30 @@ function alignRect(parent: Rect, w: number, h: number, widget: Widget): Rect {
   return { x: parent.x + left, y: parent.y + top, w, h };
 }
 
-function resolveGridTracks(tracks: any[], totalPx: number, gapPx: number, countFallback: number): number[] {
+function resolveGridTracks(
+  tracks: any[],
+  totalPx: number,
+  gapPx: number,
+  countFallback: number,
+  contentSizes?: number[]
+): number[] {
   const list = tracks.length > 0 ? tracks : Array.from({ length: Math.max(1, countFallback) }, () => 'FR(1)');
   const totalGaps = Math.max(0, list.length - 1) * gapPx;
   const avail = Math.max(0, totalPx - totalGaps);
   let fixedSum = 0;
   let frSum = 0;
-  const parsed = list.map((tr) => {
+  const parsed = list.map((tr, idx) => {
     if (typeof tr === 'number' && Number.isFinite(tr)) {
       fixedSum += tr;
       return { kind: 'px' as const, val: tr };
     }
     const s = String(tr ?? '').trim();
     const up = s.toUpperCase();
+    if (up === 'CONTENT' || up === 'LV_GRID_CONTENT' || up === 'AUTO') {
+      const px = Math.max(0, contentSizes?.[idx] ?? 0);
+      fixedSum += px;
+      return { kind: 'px' as const, val: px };
+    }
     const fr = /^FR\(\s*(\d+(?:\.\d+)?)\s*\)$/.exec(up);
     if (fr) {
       const v = parseFloat(fr[1]);
@@ -542,13 +732,50 @@ function layoutAndDrawChildren(
   const layout = parseLayoutInfo(containerSource, containerStyles);
 
   if (layout.mode === 'grid') {
-    const colSizes = resolveGridTracks(layout.gridColsRaw || [], innerRect.w, layout.columnGap, visible.length);
-    const rowSizes = resolveGridTracks(
-      layout.gridRowsRaw || [],
-      innerRect.h,
-      layout.rowGap,
-      Math.ceil(visible.length / Math.max(1, colSizes.length))
-    );
+    const rawCols = layout.gridColsRaw || [];
+    const rawRows = layout.gridRowsRaw || [];
+    const colCount = Math.max(1, rawCols.length || visible.length);
+    const rowCount = Math.max(1, rawRows.length || Math.ceil(visible.length / colCount));
+
+    const placed = visible.map(({ child, idx }, vIdx) => {
+      const cw = child as any;
+      const colPos = typeof cw.grid_cell_column_pos === 'number' ? cw.grid_cell_column_pos : (vIdx % colCount);
+      const rowPos = typeof cw.grid_cell_row_pos === 'number' ? cw.grid_cell_row_pos : Math.floor(vIdx / colCount);
+      const colSpan = Math.max(1, numOr(cw.grid_cell_column_span, 1));
+      const rowSpan = Math.max(1, numOr(cw.grid_cell_row_span, 1));
+      return { child, idx, colPos, rowPos, colSpan, rowSpan };
+    });
+
+    // Pass 1: measure CONTENT columns from single-span children
+    const colContentMax = new Array(colCount).fill(0);
+    for (const p of placed) {
+      if (p.colSpan === 1 && p.colPos >= 0 && p.colPos < colCount) {
+        const tr = String(rawCols[p.colPos] ?? '').trim().toUpperCase();
+        if (tr === 'CONTENT' || tr === 'LV_GRID_CONTENT' || tr === 'AUTO') {
+          const sz = intrinsicSize(p.child, innerRect.w, innerRect.h, env);
+          colContentMax[p.colPos] = Math.max(colContentMax[p.colPos], sz.w);
+        }
+      }
+    }
+    const colSizes = resolveGridTracks(rawCols, innerRect.w, layout.columnGap, colCount, colContentMax);
+
+    // Pass 2: measure CONTENT rows using resolved column widths (handles text wrapping accurately!)
+    const rowContentMax = new Array(rowCount).fill(0);
+    for (const p of placed) {
+      if (p.rowSpan === 1 && p.rowPos >= 0 && p.rowPos < rowCount) {
+        const tr = String(rawRows[p.rowPos] ?? '').trim().toUpperCase();
+        if (tr === 'CONTENT' || tr === 'LV_GRID_CONTENT' || tr === 'AUTO') {
+          let spanW = 0;
+          for (let c = p.colPos; c < Math.min(colSizes.length, p.colPos + p.colSpan); c++) {
+            spanW += colSizes[c] + (c > p.colPos ? layout.columnGap : 0);
+          }
+          const sz = intrinsicSize(p.child, Math.max(1, spanW), innerRect.h, env);
+          rowContentMax[p.rowPos] = Math.max(rowContentMax[p.rowPos], sz.h);
+        }
+      }
+    }
+    const rowSizes = resolveGridTracks(rawRows, innerRect.h, layout.rowGap, rowCount, rowContentMax);
+
     const colOffsets: number[] = [];
     let cx = innerRect.x;
     for (const cw of colSizes) { colOffsets.push(cx); cx += cw + layout.columnGap; }
@@ -556,12 +783,8 @@ function layoutAndDrawChildren(
     let cy = innerRect.y;
     for (const rh of rowSizes) { rowOffsets.push(cy); cy += rh + layout.rowGap; }
 
-    visible.forEach(({ child, idx }, vIdx) => {
+    for (const { child, idx, colPos, rowPos, colSpan, rowSpan } of placed) {
       const cw = child as any;
-      const colPos = typeof cw.grid_cell_column_pos === 'number' ? cw.grid_cell_column_pos : (vIdx % Math.max(1, colSizes.length));
-      const rowPos = typeof cw.grid_cell_row_pos === 'number' ? cw.grid_cell_row_pos : Math.floor(vIdx / Math.max(1, colSizes.length));
-      const colSpan = Math.max(1, numOr(cw.grid_cell_column_span, 1));
-      const rowSpan = Math.max(1, numOr(cw.grid_cell_row_span, 1));
       let cellW = 0;
       for (let c = colPos; c < Math.min(colSizes.length, colPos + colSpan); c++) {
         cellW += colSizes[c] + (c > colPos ? layout.columnGap : 0);
@@ -590,17 +813,19 @@ function layoutAndDrawChildren(
       else if (yAlign === 'END') y = cellY + (cellH - h);
 
       drawWidget(child, { x, y, w, h }, `${pathPrefix}.${idx}`, env, inheritedTextColor);
-    });
+    }
     return;
   }
 
   if (layout.mode === 'flex') {
     const isCol = layout.flexDirection === 'column' || layout.flexDirection === 'column-reverse';
     const isReverse = layout.flexDirection === 'column-reverse' || layout.flexDirection === 'row-reverse';
+    const isWrap = layout.flexWrap === 'wrap' || layout.flexWrap === 'wrap-reverse';
     const ordered = isReverse ? [...visible].reverse() : visible;
-    const gap = isCol ? layout.rowGap : layout.columnGap;
-    const totalGap = Math.max(0, ordered.length - 1) * gap;
-    const totalGrow = ordered.reduce((s, { child }) => s + (typeof (child as any).flex_grow === 'number' ? (child as any).flex_grow : 0), 0);
+    const mainGap = isCol ? layout.rowGap : layout.columnGap;
+    const crossGap = isCol ? layout.columnGap : layout.rowGap;
+    const containerMain = isCol ? innerRect.h : innerRect.w;
+    const containerCross = isCol ? innerRect.w : innerRect.h;
 
     const measured = ordered.map(({ child, idx }) => {
       const grow = typeof (child as any).flex_grow === 'number' ? (child as any).flex_grow : 0;
@@ -608,46 +833,99 @@ function layoutAndDrawChildren(
       return { child, idx, grow, sz };
     });
 
-    const usedMain = measured.reduce((s, m) => s + (m.grow > 0 ? 0 : (isCol ? m.sz.h : m.sz.w)), 0) + totalGap;
-    const remMain = Math.max(0, (isCol ? innerRect.h : innerRect.w) - usedMain);
-    const totalPlaced = measured.reduce((s, m) => s + (m.grow > 0 && totalGrow > 0 ? (m.grow / totalGrow) * remMain : (isCol ? m.sz.h : m.sz.w)), 0) + totalGap;
-    const freeSpace = Math.max(0, (isCol ? innerRect.h : innerRect.w) - totalPlaced);
-
-    let cursor = isCol ? innerRect.y : innerRect.x;
-    let stepGap = gap;
-    if (layout.justifyContent === 'center') cursor += freeSpace / 2;
-    else if (layout.justifyContent === 'flex-end') cursor += freeSpace;
-    else if (layout.justifyContent === 'space-between' && measured.length > 1) stepGap = gap + freeSpace / (measured.length - 1);
-    else if (layout.justifyContent === 'space-evenly') {
-      const s = freeSpace / (measured.length + 1);
-      cursor += s;
-      stepGap = gap + s;
-    } else if (layout.justifyContent === 'space-around' && measured.length > 0) {
-      const s = freeSpace / measured.length;
-      cursor += s / 2;
-      stepGap = gap + s;
+    // Partition into lines (1 line when nowrap; multi-line when ROW_WRAP / COLUMN_WRAP)
+    type FlexItem = typeof measured[number];
+    const lines: FlexItem[][] = [];
+    if (!isWrap) {
+      lines.push(measured);
+    } else {
+      let curLine: FlexItem[] = [];
+      let curMain = 0;
+      for (const item of measured) {
+        const itemMain = isCol ? item.sz.h : item.sz.w;
+        const needed = curLine.length > 0 ? mainGap + itemMain : itemMain;
+        if (curLine.length > 0 && curMain + needed > containerMain + 0.5) {
+          lines.push(curLine);
+          curLine = [item];
+          curMain = itemMain;
+        } else {
+          curLine.push(item);
+          curMain += needed;
+        }
+      }
+      if (curLine.length > 0) lines.push(curLine);
     }
 
-    for (const item of measured) {
-      const mainSize = item.grow > 0 && totalGrow > 0
-        ? (item.grow / totalGrow) * remMain
-        : (isCol ? item.sz.h : item.sz.w);
-      const w = isCol ? item.sz.w : mainSize;
-      const h = isCol ? mainSize : item.sz.h;
-      let x = isCol ? innerRect.x : cursor;
-      let y = isCol ? cursor : innerRect.y;
+    const lineCrossSizes = lines.map((line) => {
+      if (lines.length === 1) return containerCross;
+      return line.reduce((m, it) => Math.max(m, isCol ? it.sz.w : it.sz.h), 0);
+    });
+    const totalCrossUsed = lineCrossSizes.reduce((a, b) => a + b, 0) + Math.max(0, lines.length - 1) * crossGap;
+    const freeCross = Math.max(0, containerCross - totalCrossUsed);
 
-      if (isCol) {
-        if (layout.alignItems === 'center') x = innerRect.x + (innerRect.w - w) / 2;
-        else if (layout.alignItems === 'flex-end') x = innerRect.x + (innerRect.w - w);
-      } else {
-        if (layout.alignItems === 'center') y = innerRect.y + (innerRect.h - h) / 2;
-        else if (layout.alignItems === 'flex-end') y = innerRect.y + (innerRect.h - h);
+    let crossCursor = isCol ? innerRect.x : innerRect.y;
+    let stepCrossGap = crossGap;
+    if (lines.length > 1) {
+      if (layout.alignContent === 'center') crossCursor += freeCross / 2;
+      else if (layout.alignContent === 'flex-end') crossCursor += freeCross;
+      else if (layout.alignContent === 'space-between') stepCrossGap = crossGap + freeCross / (lines.length - 1);
+      else if (layout.alignContent === 'space-evenly') {
+        const s = freeCross / (lines.length + 1);
+        crossCursor += s;
+        stepCrossGap = crossGap + s;
+      } else if (layout.alignContent === 'space-around') {
+        const s = freeCross / lines.length;
+        crossCursor += s / 2;
+        stepCrossGap = crossGap + s;
+      }
+    }
+
+    lines.forEach((line, lIdx) => {
+      const lineCross = lineCrossSizes[lIdx];
+      const totalGap = Math.max(0, line.length - 1) * mainGap;
+      const totalGrow = line.reduce((s, it) => s + it.grow, 0);
+      const usedMain = line.reduce((s, it) => s + (it.grow > 0 ? 0 : (isCol ? it.sz.h : it.sz.w)), 0) + totalGap;
+      const remMain = Math.max(0, containerMain - usedMain);
+      const totalPlaced = line.reduce((s, it) => s + (it.grow > 0 && totalGrow > 0 ? (it.grow / totalGrow) * remMain : (isCol ? it.sz.h : it.sz.w)), 0) + totalGap;
+      const freeSpace = Math.max(0, containerMain - totalPlaced);
+
+      let cursor = isCol ? innerRect.y : innerRect.x;
+      let stepGap = mainGap;
+      if (layout.justifyContent === 'center') cursor += freeSpace / 2;
+      else if (layout.justifyContent === 'flex-end') cursor += freeSpace;
+      else if (layout.justifyContent === 'space-between' && line.length > 1) stepGap = mainGap + freeSpace / (line.length - 1);
+      else if (layout.justifyContent === 'space-evenly') {
+        const s = freeSpace / (line.length + 1);
+        cursor += s;
+        stepGap = mainGap + s;
+      } else if (layout.justifyContent === 'space-around' && line.length > 0) {
+        const s = freeSpace / line.length;
+        cursor += s / 2;
+        stepGap = mainGap + s;
       }
 
-      drawWidget(item.child, { x, y, w, h }, `${pathPrefix}.${item.idx}`, env, inheritedTextColor);
-      cursor += mainSize + stepGap;
-    }
+      for (const item of line) {
+        const mainSize = item.grow > 0 && totalGrow > 0
+          ? (item.grow / totalGrow) * remMain
+          : (isCol ? item.sz.h : item.sz.w);
+        const w = isCol ? item.sz.w : mainSize;
+        const h = isCol ? mainSize : item.sz.h;
+        let x = isCol ? crossCursor : cursor;
+        let y = isCol ? cursor : crossCursor;
+
+        if (isCol) {
+          if (layout.alignItems === 'center') x = crossCursor + (lineCross - w) / 2;
+          else if (layout.alignItems === 'flex-end') x = crossCursor + (lineCross - w);
+        } else {
+          if (layout.alignItems === 'center') y = crossCursor + (lineCross - h) / 2;
+          else if (layout.alignItems === 'flex-end') y = crossCursor + (lineCross - h);
+        }
+
+        drawWidget(item.child, { x, y, w, h }, `${pathPrefix}.${item.idx}`, env, inheritedTextColor);
+        cursor += mainSize + stepGap;
+      }
+      crossCursor += lineCross + stepCrossGap;
+    });
     return;
   }
 
@@ -661,6 +939,26 @@ function layoutAndDrawChildren(
 
 // ------------------------------------------------------------------ widget renderers
 
+function parseBorderSides(side: unknown): { top: boolean; right: boolean; bottom: boolean; left: boolean; all: boolean } {
+  if (side === undefined || side === null || side === '') {
+    return { top: true, right: true, bottom: true, left: true, all: true };
+  }
+  const tokens = (Array.isArray(side) ? side : String(side).split(/[|,\s]+/))
+    .map((s) => String(s).trim().toUpperCase())
+    .filter(Boolean);
+  if (!tokens.length || tokens.includes('FULL') || tokens.includes('ALL')) {
+    return { top: true, right: true, bottom: true, left: true, all: true };
+  }
+  if (tokens.includes('NONE')) {
+    return { top: false, right: false, bottom: false, left: false, all: false };
+  }
+  const top = tokens.includes('TOP');
+  const right = tokens.includes('RIGHT');
+  const bottom = tokens.includes('BOTTOM');
+  const left = tokens.includes('LEFT');
+  return { top, right, bottom, left, all: top && right && bottom && left };
+}
+
 function drawBoxChrome(
   ctx: CanvasRenderingContext2D,
   rect: Rect,
@@ -671,7 +969,9 @@ function drawBoxChrome(
   borderWidth: number,
   borderColor: string,
   shadow: { blur: number; color: string; ofsX: number; ofsY: number } | null,
-  outline: { width: number; color: string; pad: number } | null
+  outline: { width: number; color: string; pad: number } | null,
+  borderSide?: unknown,
+  bgImage?: HTMLImageElement | null
 ): void {
   const { x, y, w, h } = rect;
 
@@ -698,14 +998,40 @@ function drawBoxChrome(
     ctx.restore();
   }
 
-  if (borderWidth > 0 && borderColor !== 'transparent') {
+  if (bgImage && bgImage.naturalWidth > 0 && bgImage.naturalHeight > 0) {
     ctx.save();
-    const inset = borderWidth / 2;
-    roundedRectPath(ctx, x + inset, y + inset, Math.max(0, w - borderWidth), Math.max(0, h - borderWidth), Math.max(0, radius - inset));
-    ctx.strokeStyle = borderColor;
-    ctx.lineWidth = borderWidth;
-    ctx.stroke();
+    roundedRectPath(ctx, x, y, w, h, radius);
+    ctx.clip();
+    const scale = Math.max(w / bgImage.naturalWidth, h / bgImage.naturalHeight);
+    const dw = bgImage.naturalWidth * scale;
+    const dh = bgImage.naturalHeight * scale;
+    ctx.drawImage(bgImage, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
     ctx.restore();
+  }
+
+  if (borderWidth > 0 && borderColor !== 'transparent') {
+    const sides = parseBorderSides(borderSide);
+    if (sides.all) {
+      ctx.save();
+      const inset = borderWidth / 2;
+      roundedRectPath(ctx, x + inset, y + inset, Math.max(0, w - borderWidth), Math.max(0, h - borderWidth), Math.max(0, radius - inset));
+      ctx.strokeStyle = borderColor;
+      ctx.lineWidth = borderWidth;
+      ctx.stroke();
+      ctx.restore();
+    } else if (sides.top || sides.right || sides.bottom || sides.left) {
+      ctx.save();
+      const inset = borderWidth / 2;
+      ctx.strokeStyle = borderColor;
+      ctx.lineWidth = borderWidth;
+      ctx.beginPath();
+      if (sides.top) { ctx.moveTo(x, y + inset); ctx.lineTo(x + w, y + inset); }
+      if (sides.right) { ctx.moveTo(x + w - inset, y); ctx.lineTo(x + w - inset, y + h); }
+      if (sides.bottom) { ctx.moveTo(x, y + h - inset); ctx.lineTo(x + w, y + h - inset); }
+      if (sides.left) { ctx.moveTo(x + inset, y); ctx.lineTo(x + inset, y + h); }
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
   if (outline && outline.width > 0 && outline.color !== 'transparent') {
@@ -905,7 +1231,7 @@ function drawMeterWidget(widget: Widget, rect: Rect, styles: any, env: DrawEnv, 
       ctx.beginPath();
       ctx.moveTo(cx + Math.cos(rad) * innerR, cy + Math.sin(rad) * innerR);
       ctx.lineTo(cx + Math.cos(rad) * outerR, cy + Math.sin(rad) * outerR);
-      ctx.strokeStyle = parseHexColor(line.color || '#000000', env.config.colors);
+      ctx.strokeStyle = parseHexColor(line.color || (env.isDark ? '#ffffff' : '#111111'), env.config.colors);
       ctx.lineWidth = Math.max(1, numOr(line.width, 3));
       ctx.lineCap = line.rounded === false ? 'butt' : 'round';
       ctx.stroke();
@@ -990,24 +1316,45 @@ function drawWidget(
   const colorMap = config.colors;
   const widgetKey = widget.id || pathKey;
 
+  // Apply ESPHome state style overrides (`checked: { ... }` and `pressed: { ... }`)
+  const isWidgetChecked = widgetKey in runtime.checked
+    ? runtime.checked[widgetKey]
+    : isWidgetInitiallyChecked(w);
+  const isWidgetPressed = runtime.pressedKey === widgetKey;
+  if (isWidgetChecked && w.checked && typeof w.checked === 'object') {
+    Object.assign(styles, w.checked);
+  }
+  if (isWidgetPressed && w.pressed && typeof w.pressed === 'object') {
+    Object.assign(styles, w.pressed);
+  }
+
   // Record hit region for interactive touch & hover pixel inspector
   env.hits.push({ key: widgetKey, widget, x: rect.x, y: rect.y, w: rect.w, h: rect.h });
 
   const BOX_LIKE = new Set(['obj', 'msgbox', 'tabview', 'tileview']);
   const ROUNDED_DEFAULT = new Set(['obj', 'msgbox', 'button', 'bar', 'dropdown', 'textarea', 'spinbox', 'roller']);
 
-  const effectiveBgColor = w.bg_color ?? styles.bg_color;
-  const effectiveBgGradColor = w.bg_grad_color ?? styles.bg_grad_color;
-  const effectiveBgGradDir = w.bg_grad_dir ?? styles.bg_grad_dir;
-  const effectiveBgOpa = w.bg_opa !== undefined ? w.bg_opa : styles.bg_opa;
-  const effectiveBorderColor = w.border_color ?? styles.border_color;
-  const effectiveBorderWidth = w.border_width !== undefined ? w.border_width : styles.border_width;
-  const effectiveBorderOpa = w.border_opa !== undefined ? w.border_opa : styles.border_opa;
-  const effectiveRadius = w.radius !== undefined ? w.radius : styles.radius;
-  const effectiveTextColor = w.text_color ?? styles.text_color;
-  const effectiveTextOpa = w.text_opa !== undefined ? w.text_opa : styles.text_opa;
+  const stateStyle = (key: string) => {
+    if (isWidgetPressed && w.pressed && typeof w.pressed === 'object' && w.pressed[key] !== undefined) return w.pressed[key];
+    if (isWidgetChecked && w.checked && typeof w.checked === 'object' && w.checked[key] !== undefined) return w.checked[key];
+    return w[key] !== undefined ? w[key] : styles[key];
+  };
+
+  const effectiveBgColor = stateStyle('bg_color');
+  const effectiveBgGradColor = stateStyle('bg_grad_color');
+  const effectiveBgGradDir = stateStyle('bg_grad_dir');
+  const effectiveBgOpa = stateStyle('bg_opa');
+  const effectiveBorderColor = stateStyle('border_color');
+  const effectiveBorderWidth = stateStyle('border_width');
+  const effectiveBorderOpa = stateStyle('border_opa');
+  const effectiveBorderSide = stateStyle('border_side');
+  const effectiveRadius = stateStyle('radius');
+  const effectiveTextColor = stateStyle('text_color');
+  const effectiveTextOpa = stateStyle('text_opa');
   const effectiveWholeOpa = w.opa !== undefined ? w.opa : (w.opacity !== undefined ? w.opacity : styles.opa);
-  const effectiveFontId = w.text_font || styles.text_font;
+  const effectiveFontId = stateStyle('text_font');
+  const effectiveBgImageSrc = stateStyle('bg_image_src');
+  const effectiveBgImg = effectiveBgImageSrc ? getCachedImage(effectiveBgImageSrc, config.images, env.onAssetLoaded) : null;
 
   const bgAlpha = effectiveBgOpa !== undefined
     ? parseOpacity(effectiveBgOpa)
@@ -1066,7 +1413,7 @@ function drawWidget(
 
   switch (widget.type) {
     case 'obj': {
-      drawBoxChrome(ctx, rect, radius, bgColor, bgGradColor, effectiveBgGradDir, borderWidth, borderColor, shadow, outline);
+      drawBoxChrome(ctx, rect, radius, bgColor, bgGradColor, effectiveBgGradDir, borderWidth, borderColor, shadow, outline, effectiveBorderSide, effectiveBgImg);
       if (Array.isArray(w.widgets) && w.widgets.length > 0) {
         ctx.save();
         roundedRectPath(ctx, rect.x, rect.y, rect.w, rect.h, radius);
@@ -1078,9 +1425,9 @@ function drawWidget(
     }
 
     case 'label': {
-      const hasBg = effectiveBgColor !== undefined && bgAlpha > 0;
+      const hasBg = (effectiveBgColor !== undefined && bgAlpha > 0) || Boolean(effectiveBgImg);
       if (hasBg || borderWidth > 0 || outline) {
-        drawBoxChrome(ctx, rect, radius, hasBg ? bgColor : null, hasBg ? bgGradColor : null, effectiveBgGradDir, borderWidth, borderColor, shadow, outline);
+        drawBoxChrome(ctx, rect, radius, hasBg ? bgColor : null, hasBg ? bgGradColor : null, effectiveBgGradDir, borderWidth, borderColor, shadow, outline, effectiveBorderSide, effectiveBgImg);
       }
       const font = resolveCanvasFont(effectiveFontId, env);
       const letterSpace = numOr(w.text_letter_space ?? styles.text_letter_space, 0);
@@ -1139,12 +1486,12 @@ function drawWidget(
     }
 
     case 'button': {
-      const isPressed = runtime.pressedKey === widgetKey;
+      const isPressed = isWidgetPressed;
       const baseBtnBg = effectiveBgColor !== undefined
         ? bgColor
         : (bgAlpha > 0 ? colorWithAlpha('#2196f3', bgAlpha, colorMap) : 'transparent');
       const btnShadow = shadow ?? (bgAlpha > 0 ? { blur: 6, color: 'rgba(0,0,0,0.28)', ofsX: 0, ofsY: 2 } : null);
-      drawBoxChrome(ctx, rect, radius, baseBtnBg, bgGradColor, effectiveBgGradDir, borderWidth, borderColor, btnShadow, outline);
+      drawBoxChrome(ctx, rect, radius, baseBtnBg, bgGradColor, effectiveBgGradDir, borderWidth, borderColor, btnShadow, outline, effectiveBorderSide, effectiveBgImg);
       if (isPressed && bgAlpha > 0) {
         ctx.save();
         roundedRectPath(ctx, rect.x, rect.y, rect.w, rect.h, radius);
@@ -1221,11 +1568,12 @@ function drawWidget(
     }
 
     case 'switch': {
-      const isChecked = widgetKey in runtime.checked ? runtime.checked[widgetKey] : Boolean(w.checked);
+      const isChecked = isWidgetChecked;
       const ind = w.indicator || {};
+      const indChecked = ind.checked && typeof ind.checked === 'object' ? ind.checked : {};
       const kn = w.knob || {};
       const trackR = Math.min(rect.w, rect.h) / 2;
-      const onBg = parseHexColor(ind.bg_color ?? '#2196f3', colorMap);
+      const onBg = parseHexColor(indChecked.bg_color ?? ind.bg_color ?? '#2196f3', colorMap);
       const offBg = effectiveBgColor !== undefined ? bgColor : (env.isDark ? '#3a424d' : '#cfd6de');
       drawBoxChrome(ctx, rect, trackR, isChecked ? onBg : offBg, null, undefined, borderWidth, borderColor, shadow, outline);
 
@@ -1246,12 +1594,13 @@ function drawWidget(
     }
 
     case 'checkbox': {
-      const isChecked = widgetKey in runtime.checked ? runtime.checked[widgetKey] : Boolean(w.checked);
+      const isChecked = isWidgetChecked;
       const ind = w.indicator || {};
+      const indChecked = ind.checked && typeof ind.checked === 'object' ? ind.checked : {};
       const boxSize = Math.min(22, Math.max(16, rect.h - 4));
       const bx = rect.x;
       const by = rect.y + (rect.h - boxSize) / 2;
-      const activeCol = parseHexColor(ind.bg_color ?? '#2196f3', colorMap);
+      const activeCol = parseHexColor(indChecked.bg_color ?? ind.bg_color ?? '#2196f3', colorMap);
       drawBoxChrome(
         ctx,
         { x: bx, y: by, w: boxSize, h: boxSize },
@@ -1308,9 +1657,7 @@ function drawWidget(
       const kn = w.knob || {};
       const trackW = Math.max(1, numOr(w.arc_width ?? styles.arc_width, 10));
       const indW = Math.max(1, numOr(ind.arc_width, trackW));
-      const cx = rect.x + rect.w / 2;
-      const cy = rect.y + rect.h / 2;
-      const r = Math.max(4, Math.min(rect.w, rect.h) / 2 - Math.max(trackW, indW) / 2 - 2);
+      const { cx, cy, r } = computeArcGeometry(rect, startDeg, sweep, Math.max(trackW, indW));
 
       const trackAlpha = w.arc_opa !== undefined ? parseOpacity(w.arc_opa) : 1;
       const trackColor = colorWithAlpha(w.arc_color ?? styles.arc_color ?? (env.isDark ? '#2c3540' : '#d9dee3'), trackAlpha, colorMap);
@@ -1440,7 +1787,7 @@ function drawWidget(
       env.hasAnimations = true;
       const ind = w.indicator || {};
       const arcLenDeg = numOr(w.arc_length, 60);
-      const spinTimeMs = Math.max(200, numOr(w.spin_time, 1000));
+      const spinTimeMs = Math.max(200, parseDurationMs(w.spin_time, 1000));
       const angleDeg = ((runtime.animTimeMs % spinTimeMs) / spinTimeMs) * 360 - 90;
       const cx = rect.x + rect.w / 2;
       const cy = rect.y + rect.h / 2;
@@ -1559,19 +1906,44 @@ function drawWidget(
     case 'spinbox': {
       const sbBg = effectiveBgColor !== undefined ? bgColor : defaultBoxBg;
       const sbBorderW = effectiveBorderWidth !== undefined ? borderWidth : 1;
-      drawBoxChrome(ctx, rect, radius, sbBg, bgGradColor, effectiveBgGradDir, sbBorderW, borderColor, shadow, outline);
+      drawBoxChrome(ctx, rect, radius, sbBg, bgGradColor, effectiveBgGradDir, sbBorderW, borderColor, shadow, outline, effectiveBorderSide);
       const val = widgetKey in runtime.values ? runtime.values[widgetKey] : numOr(w.value, 0);
-      const digits = Math.max(1, numOr(w.digit_count, 3));
+      const digits = Math.max(1, numOr(w.digits ?? w.digit_count, 3));
       const dec = Math.max(0, numOr(w.decimal_places, 0));
       const totalChars = digits + (dec > 0 ? dec + 1 : 0);
       const formatted = val.toFixed(dec).padStart(totalChars, '0');
       const font = resolveCanvasFont(effectiveFontId, env);
+      const fontPx = Math.max(14, font.sizePx);
       ctx.save();
-      ctx.font = `600 ${Math.max(14, font.sizePx)}px monospace`;
-      ctx.fillStyle = textColor;
-      ctx.textAlign = 'center';
+      ctx.font = `600 ${fontPx}px monospace`;
+      ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      ctx.fillText(formatted, rect.x + rect.w / 2, rect.y + rect.h / 2);
+      const totalW = ctx.measureText(formatted).width;
+      const startX = rect.x + (rect.w - totalW) / 2;
+      const midY = rect.y + rect.h / 2;
+      // Highlight active selected_digit (0 = rightmost digit in ESPHome LVGL)
+      const selDigit = numOr(w.selected_digit, 0);
+      const digitIndices: number[] = [];
+      for (let i = 0; i < formatted.length; i++) {
+        if (formatted[i] >= '0' && formatted[i] <= '9') digitIndices.push(i);
+      }
+      const highlightIdx = digitIndices.length > 0
+        ? digitIndices[Math.max(0, digitIndices.length - 1 - selDigit)]
+        : -1;
+      let cx = startX;
+      for (let i = 0; i < formatted.length; i++) {
+        const ch = formatted[i];
+        const cw = ctx.measureText(ch).width;
+        if (i === highlightIdx) {
+          ctx.fillStyle = 'rgba(33, 150, 243, 0.22)';
+          ctx.fillRect(cx - 1, midY - fontPx * 0.62, cw + 2, fontPx * 1.24);
+          ctx.fillStyle = '#2196f3';
+          ctx.fillRect(cx - 1, midY + fontPx * 0.56, cw + 2, 2);
+        }
+        ctx.fillStyle = textColor;
+        ctx.fillText(ch, cx, midY);
+        cx += cw;
+      }
       ctx.restore();
       break;
     }
@@ -1804,26 +2176,76 @@ function drawWidget(
     }
 
     case 'image': {
-      drawBoxChrome(ctx, rect, radius, env.isDark ? '#1a1e24' : '#eef1f5', null, undefined, Math.max(1, borderWidth), defaultBorderCol, shadow, outline);
-      ctx.save();
-      ctx.strokeStyle = '#6b7280';
-      ctx.lineWidth = 1.5;
-      const cx = rect.x + rect.w / 2;
-      const cy = rect.y + rect.h / 2 - 6;
-      ctx.strokeRect(cx - 14, cy - 10, 28, 20);
-      ctx.beginPath();
-      ctx.moveTo(cx - 12, cy + 8);
-      ctx.lineTo(cx - 3, cy - 2);
-      ctx.lineTo(cx + 4, cy + 5);
-      ctx.lineTo(cx + 8, cy + 1);
-      ctx.lineTo(cx + 12, cy + 8);
-      ctx.stroke();
-      ctx.font = '10px monospace';
-      ctx.fillStyle = '#9aa3af';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'top';
-      ctx.fillText(String(w.src || 'image'), cx, cy + 14);
-      ctx.restore();
+      const img = getCachedImage(w.src, config.images, env.onAssetLoaded);
+      if (effectiveBgColor !== undefined && bgAlpha > 0) {
+        drawBoxChrome(ctx, rect, radius, bgColor, bgGradColor, effectiveBgGradDir, borderWidth, borderColor, shadow, outline, effectiveBorderSide);
+      }
+      if (img && img.naturalWidth > 0 && img.naturalHeight > 0) {
+        ctx.save();
+        if (radius > 0) {
+          roundedRectPath(ctx, rect.x, rect.y, rect.w, rect.h, radius);
+          ctx.clip();
+        }
+        const rawScale = w.scale ?? w.zoom;
+        const lvglScale = rawScale !== undefined ? Math.max(0.05, numOr(rawScale, 256) / 256) : 1;
+        const angleDeg = w.angle !== undefined ? numOr(w.angle, 0) / 10 : 0;
+        const fit = Math.min(rect.w / img.naturalWidth, rect.h / img.naturalHeight);
+        const drawW = img.naturalWidth * fit * lvglScale;
+        const drawH = img.naturalHeight * fit * lvglScale;
+        const cx = rect.x + rect.w / 2;
+        const cy = rect.y + rect.h / 2;
+
+        ctx.translate(cx, cy);
+        if (angleDeg) ctx.rotate((angleDeg * Math.PI) / 180);
+
+        const recolor = w.image_recolor ?? styles.image_recolor;
+        const recolorOpa = w.image_recolor_opa !== undefined
+          ? parseOpacity(w.image_recolor_opa)
+          : (recolor !== undefined ? 1 : 0);
+
+        if (recolor !== undefined && recolorOpa > 0 && typeof document !== 'undefined') {
+          const off = document.createElement('canvas');
+          off.width = Math.max(1, Math.round(drawW));
+          off.height = Math.max(1, Math.round(drawH));
+          const octx = off.getContext('2d');
+          if (octx) {
+            octx.drawImage(img, 0, 0, off.width, off.height);
+            octx.globalCompositeOperation = 'source-atop';
+            octx.fillStyle = colorWithAlpha(recolor, recolorOpa, colorMap);
+            octx.fillRect(0, 0, off.width, off.height);
+            ctx.drawImage(off, -drawW / 2, -drawH / 2, drawW, drawH);
+          } else {
+            ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
+          }
+        } else {
+          ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
+        }
+        ctx.restore();
+        if (borderWidth > 0 && borderColor !== 'transparent') {
+          drawBoxChrome(ctx, rect, radius, null, null, undefined, borderWidth, borderColor, null, outline, effectiveBorderSide);
+        }
+      } else {
+        drawBoxChrome(ctx, rect, radius, env.isDark ? '#1a1e24' : '#eef1f5', null, undefined, Math.max(1, borderWidth), defaultBorderCol, shadow, outline, effectiveBorderSide);
+        ctx.save();
+        ctx.strokeStyle = '#6b7280';
+        ctx.lineWidth = 1.5;
+        const cx = rect.x + rect.w / 2;
+        const cy = rect.y + rect.h / 2 - 6;
+        ctx.strokeRect(cx - 14, cy - 10, 28, 20);
+        ctx.beginPath();
+        ctx.moveTo(cx - 12, cy + 8);
+        ctx.lineTo(cx - 3, cy - 2);
+        ctx.lineTo(cx + 4, cy + 5);
+        ctx.lineTo(cx + 8, cy + 1);
+        ctx.lineTo(cx + 12, cy + 8);
+        ctx.stroke();
+        ctx.font = '10px monospace';
+        ctx.fillStyle = '#9aa3af';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        ctx.fillText(String(w.src || 'image'), cx, cy + 14);
+        ctx.restore();
+      }
       break;
     }
 
@@ -1851,7 +2273,8 @@ export function renderEmulatedScreen(
   height: number,
   config: LVGLConfig,
   pageId: string,
-  runtime: EmulatorRuntimeState
+  runtime: EmulatorRuntimeState,
+  options?: { onAssetLoaded?: () => void }
 ): EmulatorFrameResult {
   const page = config.pages.find((p) => p.id === pageId) || config.pages[0];
   const rawScreenBg = page?.bg_color !== undefined
@@ -1876,6 +2299,7 @@ export function renderEmulatedScreen(
     isDark,
     hasAnimations: false,
     widgetCount: 0,
+    onAssetLoaded: options?.onAssetLoaded,
   };
 
   if (page && Array.isArray(page.widgets)) {
