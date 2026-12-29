@@ -1,3 +1,6 @@
+## 1.6.2
+- **Naprawa: „Najnowsze wydanie” w panelu potrafiło pokazywać wersję sprzed kilku poprzednich aktualizacji kiosk-setup (np. 1.0.59, gdy kiosk już miał 1.0.62).** Dwie przyczyny naraz: panel w przeglądarce wczytywał tę informację tylko raz, przy otwarciu strony, i trzymał ją bez odświeżania choćby karta stała otwarta cały dzień; a serwer dodatku cache'ował odpowiedź z GitHuba na całą godzinę i mógł też dostać starszą wersję pliku z CDN-a (`raw.githubusercontent.com`). Teraz: przeglądarka odświeża tę informację co 5 min (nie tylko przy starcie), serwer skraca cache do 10 min i dokleja znacznik czasu do adresu, żeby ominąć cache CDN-a, a chwilowy błąd pobierania nie zamazuje już poprzednich, dobrych danych.
+
 ## 1.6.1
 - **Naprawa: dodatek sam nękał fałszywym powiadomieniem „Nowa wersja dodatku Kioski: 1.6.0 (masz 1.5.1)”, mimo że 1.6.0 był już zainstalowany.** Stała `ADDON_VERSION` w `server.py` nie została zaktualizowana przy wydaniu 1.6.0 (zostawała przy 1.5.1), więc panel porównywał najnowszą wersję z GitHuba z własną, nieaktualną stałą zamiast z faktycznie zainstalowaną wersją. Teraz dodatek pyta Supervisora HA (`/addons/self/info`) o naprawdę zainstalowaną wersję zamiast polegać na ręcznie synchronizowanej stałej — ten rodzaj rozjazdu nie powtórzy się przy kolejnych wydaniach.
 

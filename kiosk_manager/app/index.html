@@ -395,4 +395,8 @@ async function doScan(){ $('sinfo').textContent='Szukam… (do kilkunastu sekund
     if(r.found.some(f=>f.paired)){ toast(r.found.filter(f=>f.paired).map(f=>f.paired).join('\n'),'good'); load(); } }
   catch(e){ $('sinfo').textContent=e.message; } }
 load(); setInterval(async()=>{ try{ KIOSKS=(await api('api/kiosks')).kiosks; }catch(e){} await Promise.all(KIOSKS.map(refresh)); render(); }, 20000);
+// Najnowsze wydania z GitHuba osobno, co 5 min — inaczej karta zostaje z tym, co było
+// wczytane przy otwarciu panelu (nawet sprzed kilku poprzednich aktualizacji, gdy panel
+// zostaje otwarty w przeglądarce na dłużej).
+setInterval(()=>{ loadLatest().then(render).catch(()=>{}); }, 300000);
 </script></body></html>

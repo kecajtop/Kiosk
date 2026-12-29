@@ -20,6 +20,7 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -38,7 +39,7 @@ ENTITY_RE = re.compile(r"^(switch|light|input_boolean|button|script)\.[a-z0-9_]{
 SCHED_TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 DAY_KEYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]   # kolejność wg time.struct_time.tm_wday (0=pon)
 LOCK = threading.Lock()
-ADDON_VERSION = "1.6.1"          # = version w config.yaml
+ADDON_VERSION = "1.6.2"          # = version w config.yaml (tylko zapasowe, gdy brak SUPERVISOR_TOKEN)
 RAW = "https://raw.githubusercontent.com/kecajtop/Kiosk/main/"
 _LATEST = {"t": 0, "data": None}
 
@@ -60,21 +61,30 @@ def installed_addon_version():
     return ADDON_VERSION
 
 
-def latest_versions():
-    """Najnowsze wydania z GitHuba: kiosk-setup (pełna/light) i ten dodatek — pamiętane 1 h."""
-    if _LATEST["data"] and time.time() - _LATEST["t"] < 3600:
+def latest_versions(force=False):
+    """Najnowsze wydania z GitHuba: kiosk-setup (pełna/light) i ten dodatek — pamiętane 10 min.
+    Zapytania mają dociekliwy nagłówek i znacznik czasu w adresie, żeby CDN GitHuba
+    (raw.githubusercontent.com) nie oddawał starszej wersji pliku z cache'a — inaczej panel
+    potrafił pokazywać wydanie sprzed kilku poprzednich aktualizacji ("dane rozjechane")."""
+    if not force and _LATEST["data"] and time.time() - _LATEST["t"] < 600:
         return _LATEST["data"]
-    out = {"addon_installed": installed_addon_version()}
+    prev = _LATEST["data"] or {}
+    out = dict(prev)
+    out["addon_installed"] = installed_addon_version()
+    bust = "?t=%d" % int(time.time())
+    headers = {"Cache-Control": "no-cache", "Pragma": "no-cache"}
     for key, f in (("full", "update.json"), ("light", "update-light.json")):
         try:
-            with urllib.request.urlopen(RAW + f, timeout=10) as r:
+            req = urllib.request.Request(RAW + f + bust, headers=headers)
+            with urllib.request.urlopen(req, timeout=10) as r:
                 j = json.load(r)
             out[key] = j.get("version", "")
             out[key + "_notes"] = j.get("notes", "")
         except Exception as e:
             log("najnowsza wersja (%s): %s" % (f, e))
     try:
-        with urllib.request.urlopen(RAW + "kiosk_manager/config.yaml", timeout=10) as r:
+        req = urllib.request.Request(RAW + "kiosk_manager/config.yaml" + bust, headers=headers)
+        with urllib.request.urlopen(req, timeout=10) as r:
             m = re.search(r'^version:\s*"?([^"\s]+)', r.read().decode("utf-8", "replace"), re.M)
         out["addon"] = m.group(1) if m else ""
     except Exception as e:
@@ -864,7 +874,8 @@ class Handler(BaseHTTPRequestHandler):
                 with open(os.path.join(APP_DIR, "index.html"), "rb") as f:
                     return self.send(200, f.read(), "text/html; charset=utf-8")
             if self.command == "GET" and path == "/api/latest":
-                return self.send(200, latest_versions())
+                qs = urllib.parse.parse_qs(self.path.split("?", 1)[1]) if "?" in self.path else {}
+                return self.send(200, latest_versions(force=bool(qs.get("force"))))
             if self.command == "GET" and path == "/api/kiosks":
                 return self.send(200, {"kiosks": [{"id": k["id"], "host": k["host"], "port": k.get("port", 8088),
                                                    "power": k.get("power") or {},
