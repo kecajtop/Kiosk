@@ -1,3 +1,6 @@
+## 1.6.0
+- **Nowoczesny interfejs WWW (Obsidian Glass):** spójny, elegancki wygląd z panelem kiosku i pozostałymi dodatkami — półprzezroczyste zaokrąglone karty, czytelna typografia bezszeryfowa, dopracowana lista filmów z efektem podświetlenia, nowoczesne pigułki prędkości, okno „Na ekran” i pełnoekranowy odtwarzacz z rozmytym paskiem górnym.
+
 ## 1.5.0
 - **Wyświetlanie timelapse'ów na ekranach kiosków (`kiosk-setup`) i telewizorów z Android TV / Google TV / Chromecast:**
   - Przy każdym gotowym filmie (oraz wewnątrz pełnoekranowego odtwarzacza) pojawił się przycisk **„📺 Na ekran”**.

@@ -1,5 +1,11 @@
 # Zmiany
 
+## 1.0.57 (2026-12-29)
+- **Nowoczesny, odświeżony interfejs WWW wszystkich paneli (`kiosk-setup`, `Kioski`, `Dashboard RTSP`, `Timelapse RTSP`):**
+  - Zastąpiono toporny, kanciasty styl oliwkowo-terminalowy (`4px`, wszędzie czcionka maszynowa i WIELKIE LITERY) nowoczesnym ciemnym motywem **Obsidian Glass** (`#0B0F17` z subtelną poświatą błękitno-bursztynową, półprzezroczyste karty `backdrop-filter: blur`, wyraźna głębia i cienie, zaokrąglone komponenty `10–16px`).
+  - Nowoczesna typografia bezszeryfowa (`Inter` / system-ui) dla etykiet, nawigacji i przycisków, przy zachowaniu `IBM Plex Mono` dla adresów IP/URL, kodu i liczb telemetrii.
+  - Gradientowe przyciski główne z subtelną poświatą i mikro-animacjami kliknięcia, segmentowane pigułki podsekcji (`.subnav`), zmodernizowana karta odtwarzacza w Pilocie (`.pnow`), zaokrąglone chipy statusu w nagłówku, szklany dolny pasek na telefonach oraz równie dopracowany **tryb jasny** w panelu kiosku.
+
 ## 1.0.56 (2026-12-29)
 - **YouTube (live + VOD): całkowite usunięcie problemów z firewallem kiosku, `ffmpeg` na Ubuntu, Pythonem 3.8 i buforowaniem MPD:**
   - **Automatyczne przepuszczanie YouTube i radia przez zaporę (`kiosk-firewall allow-host`):** domyślnie włączony firewall kiosku blokował połączenia wychodzące do `youtube.com` i serwerów CDN `*.googlevideo.com` (w tym przekierowania). Nowa komenda `kiosk-firewall allow-host` (z pamięcią w RAM `/run/kiosk-fw-extra` przetrwającą godzinne `refresh`) automatycznie dopuszcza hosty YouTube/CDN i radia w momencie odtwarzania.

@@ -1,9 +1,9 @@
 {
     "package": "kiosk-setup-light",
-    "version": "1:1.0.56",
-    "url": "https://raw.githubusercontent.com/kecajtop/Kiosk/main/releases/kiosk-setup-light_1.0.56_amd64.deb",
-    "sha256": "d5c8432e0e39d93f92d75fa3e3f3c3d8560113e127a5f059650d34062bb15343",
-    "size": 484486,
+    "version": "1:1.0.57",
+    "url": "https://raw.githubusercontent.com/kecajtop/Kiosk/main/releases/kiosk-setup-light_1.0.57_amd64.deb",
+    "sha256": "e0c8276f9c0796d01de9008aa3503764b354b1887747e21ecac5bfc0644d9141",
+    "size": 485700,
     "date": "2026-12-29",
-    "notes": "YouTube (live + VOD): automatyczne przepuszczanie przez kiosk-firewall (allow-host), pobieranie segmentow HLS w Pythonie bez -rw_timeout w ffmpeg, zgodnosc z Pythonem 3.8, czysty strumien MP3 dla MPD bez zrywania po 30 s i potok awaryjny yt-dlp -> ffmpeg."
+    "notes": "Nowoczesny interfejs WWW panelu kiosku (Obsidian Glass): polprzezroczyste zaokraglone karty, czytelna typografia bezszeryfowa, gradientowe przyciski, segmentowana nawigacja, odswiezony Pilot oraz dopracowany tryb jasny i widok mobilny."
 }

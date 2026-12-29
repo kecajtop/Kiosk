@@ -1,3 +1,6 @@
+## 1.6.0
+- **Nowoczesny interfejs WWW (Obsidian Glass):** odświeżony, spójny wygląd z panelem kiosku i dodatkiem Kioski — zaokrąglone półprzezroczyste karty z subtelną głębią, czytelna typografia bezszeryfowa, powiększane miniatury z efektem hover, gradientowe przyciski akcji i dopracowany podgląd pełnoekranowy.
+
 ## 1.5.1
 - **Nowa kolorowa ikona i logo dodatku (`icon.png` 256×256, `logo.png` 512×512)** zamiast domyślnej szarej ikony Home Assistant.
 

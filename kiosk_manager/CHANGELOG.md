@@ -1,3 +1,6 @@
+## 1.6.0
+- **Nowoczesny interfejs WWW (Obsidian Glass):** zastąpiono toporny styl oliwkowo-terminalowy zaokrąglonymi, półprzezroczystymi kartami z subtelną poświatą, czytelną typografią bezszeryfową (monospace tylko dla adresów/wersji), kafelkami telemetrii z paskiem statusu online/offline, gradientowymi przyciskami z mikro-animacjami oraz nowoczesnymi oknami dialogowymi z rozmytym tłem.
+
 ## 1.5.1
 - **Nowa kolorowa ikona i logo dodatku (`icon.png` 256×256, `logo.png` 512×512)** — spójny, wyrazisty styl wizualny ze wszystkimi dodatkami z repozytorium Kiosk.
 

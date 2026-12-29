@@ -32,17 +32,17 @@ Dokumentacja pakietu: [kiosk-setup/rootfs/usr/share/doc/kiosk-setup/README.md](k
 
 ## Instalacja na kiosku
 
-Gotowy pakiet: [`releases/kiosk-setup_1.0.56_amd64.deb`](releases/).
+Gotowy pakiet: [`releases/kiosk-setup_1.0.57_amd64.deb`](releases/).
 
 ```bash
-sudo apt install ./kiosk-setup_1.0.56_amd64.deb
+sudo apt install ./kiosk-setup_1.0.57_amd64.deb
 # aktualizacja istniejącego kiosku (działa też przy dysku tylko do odczytu):
-sudo kiosk-update file ./kiosk-setup_1.0.56_amd64.deb
+sudo kiosk-update file ./kiosk-setup_1.0.57_amd64.deb
 ```
 
 ### Wersja light
 
-`releases/kiosk-setup-light_1.0.56_amd64.deb` (ok. 0,3 MB) — ekran (Chromium, kamery RTSP), zegary, panel WWW,
+`releases/kiosk-setup-light_1.0.57_amd64.deb` (ok. 0,3 MB) — ekran (Chromium, kamery RTSP), zegary, panel WWW,
 MQTT/Home Assistant i muzyka, bez mowy, interkomu i asystenta głosowego. Instalacja jak wyżej; zastępuje
 pełny pakiet i odwrotnie. Aktualizacje: `update-light.json` zamiast `update.json`. Budowanie: `./build.sh --light`.
 Przełączanie edycji: **System → Aktualizacje → „Przełącz na wersję light/pełną”** albo `sudo kiosk-update switch light|full`.
