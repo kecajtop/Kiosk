@@ -1,3 +1,26 @@
+## 1.11.0
+Duży skok wierności odwzorowania LVGL — zarówno w **Emulatorze ekranu (Canvas 2D)**, w **edytorze wizualnym (Canvas)**, jak i w trybie **WASM LVGL v9**:
+
+- **Prawdziwa kaskada i dziedziczenie stylów LVGL (`theme`, `page`, kontenery):**
+  - Dziedziczenie `text_color`, `text_font`, `text_align`, `text_letter_space` i `text_line_space` od `lvgl:` → `theme.page` / `page` → `obj` / `button` / `arc` / `tabview` / `tileview` → dzieci (zamiast resetować kolor i font w zagnieżdżonych kontenerach).
+  - Pełne scalanie części stylów z globalnego `theme:` i `style_definitions:` (`items` w `buttonmatrix`, `indicator` i `knob` w `arc`/`bar`/`slider`/`switch`/`checkbox`/`spinner`).
+  - Pełna obsługa `pad_ver` i `pad_hor` na stronach, stylach i wszystkich widgetach oraz obsługa `ignore_layout: true` / `floating: true` (wyłączenie z przepływu `FLEX`/`GRID`) i procentowych przesunięć `x`/`y`.
+- **Koniec ze sztucznymi wymiarami w parserze YAML (`obj`, `GRID STRETCH`, `SIZE_CONTENT`):**
+  - `parseWidget` nie wpisuje już fałszywych domyślnych rozmiarów (`200×100` / `100×50`) na widgety bez jawnego `width`/`height` — dzięki temu `GRID STRETCH`, `SIZE_CONTENT`, `theme.*.width/height` i pełnoekranowe `tabview`/`tileview` działają zgodnie z LVGL (i nie powodują dryftu round-trip).
+  - Dodano parsowanie i eksport dzieci `arc.widgets` (np. etykieta temperatury w środku łuku) oraz `label.long_mode` (`WRAP`, `DOT`, `CLIP`, `SCROLL`).
+- **Dokładniejsze czcionki, wagi i ikony (Montserrat, MDI, symbole LVGL):**
+  - Wbudowane czcionki LVGL (`montserrat_10`–`montserrat_48`) ładują teraz prawdziwego **Montserrata** zamiast Ariala, a `gfonts://Rodzina@700` poprawnie rozdziela nazwę i wagę.
+  - Usunięto sztuczne pogrubianie (`fontWeight: 600`) wszystkich czcionek ≥22 px — waga (`300`–`900`) i kursywa są odczytywane z definicji fontu.
+  - Automatyczne doładowywanie fontów **Material Design Icons** (`\U000Fxxxx`) oraz **FontAwesome Solid** dla wbudowanych symboli LVGL (`\uF000`–`\uF8FF`, np. Wi-Fi, bateria, domek) + natychmiastowe przerysowanie Emulatora po zdarzeniu `document.fonts` `loadingdone` (koniec z pustymi kwadracikami `□`).
+  - Usunięto sztuczny margines szerokości (`+38 px` przy dużych zegarach) z `measurePreviewText`, dzięki czemu wyśrodkowane i wyrównane do prawej etykiety nie uciekają w lewo na płótnie.
+- **Wierny `label` i `buttonmatrix` (paski nawigacji w `top_layer`):**
+  - Usunięto sztuczny limit `16 px` na rozmiar czcionki/ikon w `buttonmatrix` w edytorze wizualnym oraz naprawiono ignorowanie `widget.pad_all`.
+  - Pełna obsługa `buttonmatrix`: wieloliniowe etykiety `\n` (np. ikona + podpis), `recolor` (`#RRGGBB tekst#`), stany `items.checked` / `items.pressed` / `items.disabled`, flagi przycisków `control` (`checked`, `hidden`, `disabled`, `checkable`, `recolor`), `one_checked`, `selected_button`, gradienty, cienie i przezroczyste tło `bg_opa: TRANSP` bez narzuconych ramek.
+  - `label`: `text_align` domyślnie `LEFT` (nie jest już mylnie zgadywany z `align` widgetu), tekst startuje od górnej krawędzi pola jak w LVGL, dodano `recolor` także w edytorze wizualnym oraz obsługę `long_mode: DOT/CLIP`.
+- **Spójny ciemny motyw i brakujące widgety w edytorze wizualnym (`CanvasWidget`):**
+  - Edytor wizualny rozpoznaje ciemne tło ekranu (np. `bg_color: 0x000000`) i nie wymusza już białych pól i ciemnego tekstu na `textarea`, `dropdown`, `roller`, `spinbox`, `msgbox` ani niebiesko-szarego `spinner`.
+  - Dodano wizualny render `tabview` (wszystkie 4 krawędzie `TOP`/`BOTTOM`/`LEFT`/`RIGHT`), `tileview` i `qrcode` także na głównym płótnie edycji, poprawiono marginesy tarczy `meter` i naprawiono błąd przeciągania widgetów z `TOP_MID`/`BOTTOM_MID`.
+
 ## 1.10.1
 - **Naprawa niezgodności testu round-trip YAML (`obj`, `buttonmatrix`, `meter`, zagnieżdżone style i wymiary):**
   - Symetryczna normalizacja kolorów szesnastkowych (`0xRRGGBB`) w obu kierunkach (`parseWidget` i `widgetToYaml`) dla `buttonmatrix.items`, `buttonmatrix.rows`, `meter.scales`, `indicator`, `knob`, `checked` i `pressed` — eliminuje rozjazd między cytowanym `"0x..."` a liczbą/małymi literami po eksporcie.

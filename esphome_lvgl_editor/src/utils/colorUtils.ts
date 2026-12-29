@@ -152,19 +152,19 @@ export const parseOpacity = (opa: string | number | undefined): number => {
   if (opa === undefined || opa === null || opa === '') return 1;
 
   if (typeof opa === 'string') {
-    const upper = opa.trim().toUpperCase();
+    const upper = opa.trim().toUpperCase().replace(/^LV_/, '');
     if (upper.endsWith('%')) {
       const pct = parseFloat(upper.slice(0, -1));
       if (!Number.isNaN(pct)) return Math.min(1, Math.max(0, pct / 100));
     }
     switch (upper) {
       case 'TRANSP':
-      case 'LV_OPA_TRANSP':
+      case 'OPA_TRANSP':
       case 'OPA_0':
       case '0':
         return 0;
       case 'COVER':
-      case 'LV_OPA_COVER':
+      case 'OPA_COVER':
       case 'OPA_100':
         return 1;
       case 'OPA_10': return 0.1;

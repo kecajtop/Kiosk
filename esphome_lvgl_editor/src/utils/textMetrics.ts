@@ -1,10 +1,19 @@
 import { FontDefinition } from '../types/widgets';
-import { resolveFontFileString } from './fontRegistry';
+import {
+  resolveFontFileString,
+  parseFontStyleFromSpec,
+  ensureMontserratLoaded,
+  ensureGlyphFontsForText,
+  getFontRegistry,
+} from './fontRegistry';
 
 export interface ResolvedPreviewFont {
   fontSizePx: number;
   fontSize: string;
   fontFamily: string;
+  fontWeight: string;
+  fontStyle: 'normal' | 'italic';
+  hasIcons: boolean;
 }
 
 export interface PreviewTextMeasureOptions {
@@ -14,6 +23,8 @@ export interface PreviewTextMeasureOptions {
   textLetterSpace?: number;
   textLineSpace?: number;
   padAll?: number;
+  padVer?: number;
+  padHor?: number;
   padTop?: number;
   padRight?: number;
   padBottom?: number;
@@ -37,68 +48,123 @@ export interface PreviewTextMetrics extends ResolvedPreviewFont {
   paddingLeft: number;
 }
 
+const DEFAULT_LVGL_FAMILY = "'Montserrat', 'Font Awesome 6 Free', 'Material Design Icons', 'Material Icons', sans-serif";
+
 const resolveFontFamilyFromFile = (filePath: string): string => {
   const name = filePath.split('/').pop()?.toLowerCase() || '';
-  if (name.includes('arial')) return "'Arial', sans-serif";
-  if (name.includes('roboto')) return "'Roboto', sans-serif";
-  if (name.includes('open_sans') || name.includes('opensans')) return "'Open Sans', sans-serif";
-  if (name.includes('noto')) return "'Noto Sans', sans-serif";
-  if (name.includes('ubuntu')) return "'Ubuntu', sans-serif";
-  if (name.includes('lato')) return "'Lato', sans-serif";
-  if (name.includes('montserrat')) return "'Montserrat', sans-serif";
+  if (name.includes('arial')) return "'Arial', 'Font Awesome 6 Free', 'Material Design Icons', sans-serif";
+  if (name.includes('roboto')) return "'Roboto', 'Font Awesome 6 Free', 'Material Design Icons', sans-serif";
+  if (name.includes('open_sans') || name.includes('opensans')) return "'Open Sans', 'Font Awesome 6 Free', 'Material Design Icons', sans-serif";
+  if (name.includes('noto')) return "'Noto Sans', 'Font Awesome 6 Free', 'Material Design Icons', sans-serif";
+  if (name.includes('ubuntu')) return "'Ubuntu', 'Font Awesome 6 Free', 'Material Design Icons', sans-serif";
+  if (name.includes('lato')) return "'Lato', 'Font Awesome 6 Free', 'Material Design Icons', sans-serif";
+  if (name.includes('inter')) return "'Inter', 'Font Awesome 6 Free', 'Material Design Icons', sans-serif";
+  if (name.includes('montserrat')) {
+    ensureMontserratLoaded();
+    return DEFAULT_LVGL_FAMILY;
+  }
+  if (name.includes('materialdesignicons') || name.includes('mdi')) return "'Material Design Icons', 'Material Icons', sans-serif";
   if (name.includes('material')) return "'Material Icons', sans-serif";
-  return 'Arial, sans-serif';
+  return DEFAULT_LVGL_FAMILY;
 };
 
 export const resolvePreviewFont = (fontId: string | undefined, fonts?: FontDefinition[]): ResolvedPreviewFont => {
   if (fontId && fonts && fonts.length > 0) {
+    const registry = getFontRegistry(fonts);
+    const regEntry = registry.get(fontId);
+    if (regEntry) {
+      return {
+        fontSizePx: regEntry.size,
+        fontSize: `${regEntry.size}px`,
+        fontFamily: regEntry.fontFamily,
+        fontWeight: regEntry.weight,
+        fontStyle: regEntry.italic ? 'italic' : 'normal',
+        hasIcons: regEntry.hasIcons,
+      };
+    }
+
     const font = fonts.find(entry => entry.id === fontId);
     if (font) {
       const fileStr = resolveFontFileString(font.file);
+      const { weight, italic } = parseFontStyleFromSpec(font.file);
+      const cleanGfont = fileStr.startsWith('gfonts://')
+        ? fileStr.replace('gfonts://', '').split('@')[0].trim()
+        : '';
       return {
         fontSizePx: font.size || 14,
         fontSize: `${font.size || 14}px`,
-        fontFamily: fileStr.startsWith('gfonts://')
-          ? `'${fileStr.replace('gfonts://', '')}', sans-serif`
+        fontFamily: cleanGfont
+          ? `'${cleanGfont}', 'Font Awesome 6 Free', 'Material Design Icons', sans-serif`
           : resolveFontFamilyFromFile(fileStr),
+        fontWeight: weight,
+        fontStyle: italic ? 'italic' : 'normal',
+        hasIcons: false,
       };
     }
   }
 
+  // Built-in ESPHome LVGL fonts (`montserrat_10`..`montserrat_48`, `unscii_8`, `unscii_16`, `simsun_16_cjk`, etc.)
   let size = 14;
+  let family = DEFAULT_LVGL_FAMILY;
+  let weight = '400';
+
   if (fontId) {
-    if (fontId.includes('large') || fontId.includes('big')) size = 32;
-    else if (fontId.includes('small') || fontId.includes('tiny') || fontId.includes('_sm')) size = 14;
-    else if (fontId.includes('medium')) size = 20;
-    else {
-      const match = fontId.match(/(\d+)$/);
-      if (match) size = parseInt(match[1], 10);
+    const lower = fontId.trim().toLowerCase();
+    if (lower.startsWith('unscii')) {
+      family = "'Courier New', monospace";
+    } else if (lower.startsWith('montserrat') || !lower) {
+      ensureMontserratLoaded();
+      family = DEFAULT_LVGL_FAMILY;
+    } else {
+      ensureMontserratLoaded();
     }
+    if (lower.includes('bold')) weight = '700';
+    else if (lower.includes('semibold')) weight = '600';
+    else if (lower.includes('medium')) weight = '500';
+    else if (lower.includes('light')) weight = '300';
+
+    const match = lower.match(/(\d+)$/);
+    if (match) {
+      size = parseInt(match[1], 10);
+    } else if (lower.includes('large') || lower.includes('big')) {
+      size = 32;
+    } else if (lower.includes('medium')) {
+      size = 20;
+    } else if (lower.includes('small') || lower.includes('tiny') || lower.includes('_sm')) {
+      size = 12;
+    }
+  } else {
+    // LVGL default font is lv_font_montserrat_14
+    ensureMontserratLoaded();
   }
 
   return {
     fontSizePx: size,
     fontSize: `${size}px`,
-    fontFamily: 'Arial, sans-serif',
+    fontFamily: family,
+    fontWeight: weight,
+    fontStyle: 'normal',
+    hasIcons: false,
   };
 };
 
-const getPaddingValue = (specific: number | undefined, all: number | undefined) => specific ?? all ?? 0;
+const getPaddingValue = (specific: number | undefined, axis: number | undefined, all: number | undefined) =>
+  specific ?? axis ?? all ?? 0;
 
 export const measurePreviewText = (options: PreviewTextMeasureOptions): PreviewTextMetrics => {
   const rawText = String(options.text ?? '');
   const text = options.forceUppercase ? rawText.toUpperCase() : rawText;
+  ensureGlyphFontsForText(text);
   const font = resolvePreviewFont(options.fontId, options.fonts);
   const letterSpace = options.textLetterSpace ?? 0;
   const lineSpace = options.textLineSpace ?? 0;
-  const paddingTop = getPaddingValue(options.padTop, options.padAll);
-  const paddingRight = getPaddingValue(options.padRight, options.padAll);
-  const paddingBottom = getPaddingValue(options.padBottom, options.padAll);
-  const paddingLeft = getPaddingValue(options.padLeft, options.padAll);
+  const paddingTop = getPaddingValue(options.padTop, options.padVer, options.padAll);
+  const paddingRight = getPaddingValue(options.padRight, options.padHor, options.padAll);
+  const paddingBottom = getPaddingValue(options.padBottom, options.padVer, options.padAll);
+  const paddingLeft = getPaddingValue(options.padLeft, options.padHor, options.padAll);
   const lines = String(text || ' ').split('\n');
-  const estimatedLineHeight = Math.ceil(font.fontSizePx * 1.32);
-  const averageCharWidth = Math.ceil(font.fontSizePx * 0.74);
-  const safetyWidth = Math.max(10, Math.ceil(font.fontSizePx * 0.8));
+  const estimatedLineHeight = Math.ceil(font.fontSizePx * (font.hasIcons ? 1.05 : 1.24));
+  const averageCharWidth = Math.ceil(font.fontSizePx * 0.62);
   const extraHorizontalPadding = options.extraHorizontalPadding ?? 0;
   const extraVerticalPadding = options.extraVerticalPadding ?? 0;
 
@@ -110,8 +176,7 @@ export const measurePreviewText = (options: PreviewTextMeasureOptions): PreviewT
     }, 0);
     return Math.max(
       options.minWidth ?? 0,
-      widestLine + paddingLeft + paddingRight + safetyWidth + extraHorizontalPadding,
-      lines.some(line => line.length > 0) ? font.fontSizePx * 2 : 0,
+      widestLine + paddingLeft + paddingRight + extraHorizontalPadding + 2,
     );
   };
 
@@ -153,14 +218,14 @@ export const measurePreviewText = (options: PreviewTextMeasureOptions): PreviewT
     };
   }
 
-  context.font = `${font.fontSizePx}px ${font.fontFamily}`;
+  context.font = `${font.fontStyle} ${font.fontWeight} ${font.fontSizePx}px ${font.fontFamily}`;
   const measuredLines = lines.map(line => {
     const metrics = context.measureText(line || ' ');
     return {
       width: Math.ceil(metrics.width + Math.max(0, line.length - 1) * letterSpace),
       height: Math.ceil(
-        (metrics.actualBoundingBoxAscent || font.fontSizePx) +
-        (metrics.actualBoundingBoxDescent || Math.ceil(font.fontSizePx * 0.24)),
+        (metrics.actualBoundingBoxAscent || font.fontSizePx * 0.85) +
+        (metrics.actualBoundingBoxDescent || font.fontSizePx * 0.22),
       ),
     };
   });
@@ -170,7 +235,7 @@ export const measurePreviewText = (options: PreviewTextMeasureOptions): PreviewT
 
   return {
     ...font,
-    width: Math.max(options.minWidth ?? 0, textWidth + paddingLeft + paddingRight + extraHorizontalPadding + safetyWidth),
+    width: Math.max(options.minWidth ?? 0, textWidth + paddingLeft + paddingRight + extraHorizontalPadding + 2),
     height: Math.max(options.minHeight ?? 0, textHeight + paddingTop + paddingBottom + extraVerticalPadding),
     lineHeight,
     letterSpace,

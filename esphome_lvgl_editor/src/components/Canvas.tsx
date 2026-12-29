@@ -4,7 +4,7 @@ import { useEditorStore } from '../store/editorStore';
 import { Widget, WidgetType } from '../types/widgets';
 import { WidgetConfig } from '../types/widgets';
 import { CanvasWidget } from './CanvasWidget';
-import { parseOpacity, colorWithAlpha } from '../utils/colorUtils';
+import { parseOpacity, colorWithAlpha, parseHexColor, hexToRgb } from '../utils/colorUtils';
 import { parseLayoutInfo } from '../utils/lvglLayout';
 
 export const Canvas: React.FC = () => {
@@ -85,20 +85,36 @@ export const Canvas: React.FC = () => {
     }
   };
 
-  // Get LVGL background color from current page, bg_color, or legacy disp_bg_color
+  // Get LVGL background color from current page, theme.page, bg_color, or legacy disp_bg_color
+  const pageTheme = config.theme?.page || {};
   const rawScreenBg = currentPage?.bg_color !== undefined
     ? currentPage.bg_color
-    : (config.bg_color !== undefined ? config.bg_color : config.disp_bg_color);
+    : (pageTheme.bg_color !== undefined
+      ? pageTheme.bg_color
+      : (config.bg_color !== undefined ? config.bg_color : config.disp_bg_color));
   const screenBgAlpha = currentPage?.bg_opa !== undefined ? parseOpacity(currentPage.bg_opa) : 1;
+  const screenBgHex = rawScreenBg !== undefined ? parseHexColor(rawScreenBg, config.colors) : '#ffffff';
+  const screenRgb = hexToRgb(screenBgHex);
+  const isDarkScreen = (0.299 * screenRgb.r + 0.587 * screenRgb.g + 0.114 * screenRgb.b) < 128;
   const bgColor = rawScreenBg !== undefined
     ? colorWithAlpha(rawScreenBg, screenBgAlpha, config.colors)
     : '#ffffff';
 
-  const pageLayout = parseLayoutInfo(currentPage);
-  const pagePadTop = currentPage?.pad_top ?? currentPage?.pad_all ?? 0;
-  const pagePadRight = currentPage?.pad_right ?? currentPage?.pad_all ?? 0;
-  const pagePadBottom = currentPage?.pad_bottom ?? currentPage?.pad_all ?? 0;
-  const pagePadLeft = currentPage?.pad_left ?? currentPage?.pad_all ?? 0;
+  const rawPageTextColor = currentPage?.text_color ?? pageTheme.text_color ?? config.text_color;
+  const pageDefaultTextColor = rawPageTextColor !== undefined
+    ? parseHexColor(rawPageTextColor, config.colors)
+    : (isDarkScreen ? '#e6ebf2' : '#1a1a2e');
+  const pageDefaultTextFont = currentPage?.text_font ?? pageTheme.text_font ?? config.text_font;
+  const pageDefaultTextAlign = currentPage?.text_align ?? pageTheme.text_align;
+  const topLayerTextColor = config.text_color !== undefined
+    ? parseHexColor(config.text_color, config.colors)
+    : (isDarkScreen ? '#e6ebf2' : '#1a1a2e');
+
+  const pageLayout = parseLayoutInfo(currentPage, pageTheme);
+  const pagePadTop = Number(currentPage?.pad_top ?? pageTheme.pad_top ?? currentPage?.pad_ver ?? pageTheme.pad_ver ?? currentPage?.pad_all ?? pageTheme.pad_all ?? 0);
+  const pagePadRight = Number(currentPage?.pad_right ?? pageTheme.pad_right ?? currentPage?.pad_hor ?? pageTheme.pad_hor ?? currentPage?.pad_all ?? pageTheme.pad_all ?? 0);
+  const pagePadBottom = Number(currentPage?.pad_bottom ?? pageTheme.pad_bottom ?? currentPage?.pad_ver ?? pageTheme.pad_ver ?? currentPage?.pad_all ?? pageTheme.pad_all ?? 0);
+  const pagePadLeft = Number(currentPage?.pad_left ?? pageTheme.pad_left ?? currentPage?.pad_hor ?? pageTheme.pad_hor ?? currentPage?.pad_all ?? pageTheme.pad_all ?? 0);
   const pageInnerW = Math.max(0, displaySize.width - pagePadLeft - pagePadRight);
   const pageInnerH = Math.max(0, displaySize.height - pagePadTop - pagePadBottom);
   const navButtonStyle: React.CSSProperties = {
@@ -259,6 +275,10 @@ export const Canvas: React.FC = () => {
                 widget={widget}
                 widgetPath={`${index}`}
                 inLayoutMode={pageLayout.mode}
+                isDark={isDarkScreen}
+                defaultTextColor={pageDefaultTextColor}
+                defaultTextFont={pageDefaultTextFont}
+                defaultTextAlign={pageDefaultTextAlign}
                 parentBounds={{
                   width: pageInnerW,
                   height: pageInnerH,
@@ -278,6 +298,9 @@ export const Canvas: React.FC = () => {
             widget={widget}
             isSelected={!previewMode && editMode === 'top_layer' && widget.id === selectedWidgetId}
             isTopLayer={true}
+            isDark={isDarkScreen}
+            defaultTextColor={topLayerTextColor}
+            defaultTextFont={config.text_font}
           />
         ))}
 

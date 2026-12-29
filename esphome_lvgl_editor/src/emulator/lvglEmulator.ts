@@ -9,7 +9,7 @@
 
 import { LVGLConfig, Widget } from '../types/widgets';
 import { parseHexColor, hexToRgb, colorWithAlpha, parseOpacity } from '../utils/colorUtils';
-import { getFontRegistry } from '../utils/fontRegistry';
+import { getFontRegistry, ensureGlyphFontsForText } from '../utils/fontRegistry';
 import { resolvePreviewFont } from '../utils/textMetrics';
 import { normalizeStyleNames } from '../utils/yamlConverter';
 import { parseLayoutInfo, resolveDimPx } from '../utils/lvglLayout';
@@ -50,6 +50,14 @@ interface Rect {
   y: number;
   w: number;
   h: number;
+}
+
+interface InheritedTextStyle {
+  color?: string;
+  fontId?: string;
+  align?: string;
+  letterSpace?: number;
+  lineSpace?: number;
 }
 
 interface DrawEnv {
@@ -275,30 +283,86 @@ function getMergedStyles(widget: Widget, config: LVGLConfig): Record<string, any
 
 function getSidePad(w: any, styles: any, side: 'top' | 'right' | 'bottom' | 'left', defPad = 0): number {
   const k = `pad_${side}`;
-  const val = w[k] ?? styles[k] ?? w.pad_all ?? styles.pad_all;
+  const axisKey = (side === 'top' || side === 'bottom') ? 'pad_ver' : 'pad_hor';
+  const val = w?.[k] ?? styles?.[k] ?? w?.[axisKey] ?? styles?.[axisKey] ?? w?.pad_all ?? styles?.pad_all;
   return val !== undefined ? numOr(val, defPad) : defPad;
 }
 
-function resolveCanvasFont(fontId: string | undefined, env: DrawEnv): { sizePx: number; family: string; hasIcons: boolean; cssFont: string } {
+function resolveOffsetPx(val: unknown, parentDim: number): number {
+  if (typeof val === 'number' && Number.isFinite(val)) return val;
+  if (typeof val === 'string') {
+    const s = val.trim();
+    if (s.endsWith('%')) {
+      const pct = parseFloat(s.slice(0, -1));
+      if (Number.isFinite(pct)) return (pct / 100) * parentDim;
+    }
+    const n = parseFloat(s);
+    if (Number.isFinite(n)) return n;
+  }
+  return 0;
+}
+
+function getMergedPart(w: any, styles: Record<string, any>, partKey: string, config: LVGLConfig): Record<string, any> {
+  const merged: Record<string, any> = {};
+  const fromStyle = styles?.[partKey];
+  if (fromStyle && typeof fromStyle === 'object') {
+    if (fromStyle.styles && config.style_definitions) {
+      for (const sn of normalizeStyleNames(fromStyle.styles)) {
+        const def = config.style_definitions.find((s) => s.id === sn);
+        if (def) Object.assign(merged, def);
+      }
+    }
+    Object.assign(merged, fromStyle);
+  }
+  const fromWidget = w?.[partKey];
+  if (fromWidget && typeof fromWidget === 'object') {
+    if (fromWidget.styles && config.style_definitions) {
+      for (const sn of normalizeStyleNames(fromWidget.styles)) {
+        const def = config.style_definitions.find((s) => s.id === sn);
+        if (def) Object.assign(merged, def);
+      }
+    }
+    Object.assign(merged, fromWidget);
+  }
+  return merged;
+}
+
+function hasButtonControlFlag(control: unknown, flag: string): boolean {
+  if (!control) return false;
+  const target = flag.toLowerCase();
+  if (typeof control === 'object' && !Array.isArray(control)) {
+    const obj = control as Record<string, any>;
+    return obj[target] === true || obj[target.toUpperCase()] === true;
+  }
+  const items = Array.isArray(control) ? control : String(control).split(/[|,\s]+/);
+  return items.some((tok) => String(tok).trim().toLowerCase() === target);
+}
+
+function resolveCanvasFont(fontId: string | undefined, env: DrawEnv, sampleText?: string): { sizePx: number; family: string; weight: string; italic: boolean; hasIcons: boolean; cssFont: string } {
+  if (sampleText) ensureGlyphFontsForText(sampleText);
   if (fontId) {
     const entry = env.fontRegistry.get(fontId);
     if (entry) {
-      const weight = !entry.hasIcons && entry.size >= 22 ? '600' : '400';
+      const stylePrefix = entry.italic ? 'italic ' : '';
       return {
         sizePx: entry.size,
         family: entry.fontFamily,
+        weight: entry.weight,
+        italic: entry.italic,
         hasIcons: entry.hasIcons,
-        cssFont: `${weight} ${entry.size}px ${entry.fontFamily}`,
+        cssFont: `${stylePrefix}${entry.weight} ${entry.size}px ${entry.fontFamily}`,
       };
     }
   }
   const fb = resolvePreviewFont(fontId, env.config.fonts);
-  const weight = fb.fontSizePx >= 22 ? '600' : '400';
+  const stylePrefix = fb.fontStyle === 'italic' ? 'italic ' : '';
   return {
     sizePx: fb.fontSizePx,
     family: fb.fontFamily,
-    hasIcons: false,
-    cssFont: `${weight} ${fb.fontSizePx}px ${fb.fontFamily}`,
+    weight: fb.fontWeight,
+    italic: fb.fontStyle === 'italic',
+    hasIcons: fb.hasIcons,
+    cssFont: `${stylePrefix}${fb.fontWeight} ${fb.fontSizePx}px ${fb.fontFamily}`,
   };
 }
 
@@ -409,7 +473,26 @@ function drawTextWithLetterSpace(
 
 // ------------------------------------------------------------------ sizing & layout
 
-function intrinsicSize(widget: Widget, parentW: number, parentH: number, env: DrawEnv): { w: number; h: number } {
+function clampDim(val: number, minRaw: unknown, maxRaw: unknown, parentDim: number): number {
+  let out = val;
+  if (minRaw !== undefined && minRaw !== 'SIZE_CONTENT') {
+    const mn = resolveDimPx(minRaw as any, parentDim, -1);
+    if (mn >= 0) out = Math.max(out, mn);
+  }
+  if (maxRaw !== undefined && maxRaw !== 'SIZE_CONTENT') {
+    const mx = resolveDimPx(maxRaw as any, parentDim, -1);
+    if (mx >= 0) out = Math.min(out, mx);
+  }
+  return out;
+}
+
+function intrinsicSize(
+  widget: Widget,
+  parentW: number,
+  parentH: number,
+  env: DrawEnv,
+  inherited?: InheritedTextStyle
+): { w: number; h: number } {
   const w = widget as any;
   const styles = getMergedStyles(widget, env.config);
   const rawW = w.width !== undefined ? w.width : styles.width;
@@ -417,39 +500,56 @@ function intrinsicSize(widget: Widget, parentW: number, parentH: number, env: Dr
   const explicitW = rawW !== undefined && rawW !== 'SIZE_CONTENT' ? resolveDimPx(rawW, parentW, -1) : -1;
   const explicitH = rawH !== undefined && rawH !== 'SIZE_CONTENT' ? resolveDimPx(rawH, parentH, -1) : -1;
 
-  if (explicitW >= 0 && explicitH >= 0) return { w: explicitW, h: explicitH };
+  const minW = w.min_width ?? styles.min_width;
+  const maxW = w.max_width ?? styles.max_width;
+  const minH = w.min_height ?? styles.min_height;
+  const maxH = w.max_height ?? styles.max_height;
+
+  if (explicitW >= 0 && explicitH >= 0) {
+    return {
+      w: clampDim(explicitW, minW, maxW, parentW),
+      h: clampDim(explicitH, minH, maxH, parentH),
+    };
+  }
 
   const padL = getSidePad(w, styles, 'left', 0);
   const padR = getSidePad(w, styles, 'right', 0);
   const padT = getSidePad(w, styles, 'top', 0);
   const padB = getSidePad(w, styles, 'bottom', 0);
+  const borderW = numOr(w.border_width ?? styles.border_width, 0);
 
   let defW = 100;
   let defH = 44;
 
   switch (widget.type) {
     case 'label': {
-      const font = resolveCanvasFont(w.text_font || styles.text_font, env);
-      const letterSpace = numOr(w.text_letter_space ?? styles.text_letter_space, 0);
-      const lineSpace = numOr(w.text_line_space ?? styles.text_line_space, 0);
+      const fontId = w.text_font || styles.text_font || inherited?.fontId;
+      const rawText = String(w.text ?? '');
+      const font = resolveCanvasFont(fontId, env, rawText);
+      const letterSpace = numOr(w.text_letter_space ?? styles.text_letter_space ?? inherited?.letterSpace, 0);
+      const lineSpace = numOr(w.text_line_space ?? styles.text_line_space ?? inherited?.lineSpace, 0);
       env.ctx.save();
       env.ctx.font = font.cssFont;
-      const cleanText = w.recolor ? String(w.text || '').replace(/#[0-9a-fA-F]{6}\s+([^#]*)#/g, '$1') : String(w.text || '');
-      const wrapMax = explicitW >= 0 ? Math.max(8, explicitW - padL - padR) : null;
+      const cleanText = (w.recolor || styles.recolor) ? rawText.replace(/#[0-9a-fA-F]{6}\s+([^#]*)#/g, '$1') : rawText;
+      const wrapMax = explicitW >= 0 ? Math.max(8, explicitW - padL - padR - borderW * 2) : null;
       const lines = wrapTextLines(env.ctx, cleanText || ' ', wrapMax, letterSpace);
       const maxLineW = lines.reduce((m, ln) => Math.max(m, measureRunWidth(env.ctx, ln, letterSpace)), 0);
       env.ctx.restore();
       const lineH = Math.ceil(font.sizePx * (font.hasIcons ? 1.05 : 1.24));
-      defW = Math.ceil(maxLineW) + padL + padR + 2;
-      defH = lines.length * lineH + Math.max(0, lines.length - 1) * lineSpace + padT + padB;
+      defW = Math.ceil(maxLineW) + padL + padR + borderW * 2 + 2;
+      defH = lines.length * lineH + Math.max(0, lines.length - 1) * lineSpace + padT + padB + borderW * 2;
       break;
     }
     case 'button': {
       const children = (w.widgets || []) as Widget[];
+      const childInh: InheritedTextStyle = {
+        ...inherited,
+        fontId: w.text_font || styles.text_font || inherited?.fontId,
+      };
       if (children.length === 1 && children[0].type === 'label') {
-        const ls = intrinsicSize(children[0], parentW, parentH, env);
-        defW = Math.max(64, ls.w + Math.max(padL, 12) + Math.max(padR, 12));
-        defH = Math.max(36, ls.h + Math.max(padT, 8) + Math.max(padB, 8));
+        const ls = intrinsicSize(children[0], parentW, parentH, env, childInh);
+        defW = Math.max(64, ls.w + Math.max(padL, 12) + Math.max(padR, 12) + borderW * 2);
+        defH = Math.max(36, ls.h + Math.max(padT, 8) + Math.max(padB, 8) + borderW * 2);
       } else {
         defW = 110;
         defH = 42;
@@ -469,7 +569,7 @@ function intrinsicSize(widget: Widget, parentW: number, parentH: number, env: Dr
       defH = 28;
       break;
     case 'checkbox': {
-      const font = resolveCanvasFont(w.text_font || styles.text_font, env);
+      const font = resolveCanvasFont(w.text_font || styles.text_font || inherited?.fontId, env, String(w.text || ''));
       env.ctx.save();
       env.ctx.font = font.cssFont;
       const tw = w.text ? Math.ceil(env.ctx.measureText(String(w.text)).width) : 0;
@@ -544,20 +644,27 @@ function intrinsicSize(widget: Widget, parentW: number, parentH: number, env: Dr
         defW = 160;
         defH = 100;
       } else {
+        const objChildInh: InheritedTextStyle = {
+          ...inherited,
+          fontId: w.text_font || styles.text_font || inherited?.fontId,
+          align: w.text_align || styles.text_align || inherited?.align,
+          letterSpace: w.text_letter_space ?? styles.text_letter_space ?? inherited?.letterSpace,
+          lineSpace: w.text_line_space ?? styles.text_line_space ?? inherited?.lineSpace,
+        };
         const layout = parseLayoutInfo(w, styles);
-        const availW = explicitW >= 0 ? Math.max(0, explicitW - padL - padR) : Math.max(0, parentW - padL - padR);
-        const availH = explicitH >= 0 ? Math.max(0, explicitH - padT - padB) : Math.max(0, parentH - padT - padB);
+        const availW = explicitW >= 0 ? Math.max(0, explicitW - padL - padR - borderW * 2) : Math.max(0, parentW - padL - padR - borderW * 2);
+        const availH = explicitH >= 0 ? Math.max(0, explicitH - padT - padB - borderW * 2) : Math.max(0, parentH - padT - padB - borderW * 2);
         if (layout.mode === 'flex') {
           const isCol = layout.flexDirection === 'column' || layout.flexDirection === 'column-reverse';
           const isWrap = layout.flexWrap === 'wrap' || layout.flexWrap === 'wrap-reverse';
-          const vis = children.filter(c => !c.hidden);
+          const vis = children.filter(c => !c.hidden && !(c as any).ignore_layout && !(c as any).floating);
           if (isWrap && !isCol && availW > 0) {
             let lineW = 0;
             let lineH = 0;
             let totalH = 0;
             let maxLineW = 0;
             for (const c of vis) {
-              const cs = intrinsicSize(c, availW, availH, env);
+              const cs = intrinsicSize(c, availW, availH, env, objChildInh);
               if (lineW > 0 && lineW + layout.columnGap + cs.w > availW) {
                 maxLineW = Math.max(maxLineW, lineW);
                 totalH += (totalH > 0 ? layout.rowGap : 0) + lineH;
@@ -572,13 +679,13 @@ function intrinsicSize(widget: Widget, parentW: number, parentH: number, env: Dr
               maxLineW = Math.max(maxLineW, lineW);
               totalH += (totalH > 0 ? layout.rowGap : 0) + lineH;
             }
-            defW = maxLineW + padL + padR;
-            defH = totalH + padT + padB;
+            defW = maxLineW + padL + padR + borderW * 2;
+            defH = totalH + padT + padB + borderW * 2;
           } else {
             let sumMain = 0;
             let maxCross = 0;
             vis.forEach((c, i) => {
-              const cs = intrinsicSize(c, availW, availH, env);
+              const cs = intrinsicSize(c, availW, availH, env, objChildInh);
               if (isCol) {
                 sumMain += cs.h + (i > 0 ? layout.rowGap : 0);
                 maxCross = Math.max(maxCross, cs.w);
@@ -587,36 +694,36 @@ function intrinsicSize(widget: Widget, parentW: number, parentH: number, env: Dr
                 maxCross = Math.max(maxCross, cs.h);
               }
             });
-            defW = (isCol ? maxCross : sumMain) + padL + padR;
-            defH = (isCol ? sumMain : maxCross) + padT + padB;
+            defW = (isCol ? maxCross : sumMain) + padL + padR + borderW * 2;
+            defH = (isCol ? sumMain : maxCross) + padT + padB + borderW * 2;
           }
         } else if (layout.mode === 'grid') {
-          const vis = children.filter(c => !c.hidden);
-          const colCount = Math.max(1, layout.gridColsRaw?.length || vis.length);
-          const rowCount = Math.max(1, layout.gridRowsRaw?.length || Math.ceil(vis.length / colCount));
+          const vis = children.filter(c => !c.hidden && !(c as any).ignore_layout && !(c as any).floating);
+          const colCount = Math.max(1, layout.gridColsRaw?.length || Math.max(1, vis.length));
+          const rowCount = Math.max(1, layout.gridRowsRaw?.length || Math.ceil(Math.max(1, vis.length) / colCount));
           const colMax = new Array(colCount).fill(0);
           const rowMax = new Array(rowCount).fill(0);
           vis.forEach((c, idx) => {
             const cw = c as any;
             const colPos = typeof cw.grid_cell_column_pos === 'number' ? cw.grid_cell_column_pos : (idx % colCount);
             const rowPos = typeof cw.grid_cell_row_pos === 'number' ? cw.grid_cell_row_pos : Math.floor(idx / colCount);
-            const cs = intrinsicSize(c, availW, availH, env);
+            const cs = intrinsicSize(c, availW, availH, env, objChildInh);
             if (colPos < colCount) colMax[colPos] = Math.max(colMax[colPos], cs.w);
             if (rowPos < rowCount) rowMax[rowPos] = Math.max(rowMax[rowPos], cs.h);
           });
-          defW = colMax.reduce((a, b) => a + b, 0) + Math.max(0, colCount - 1) * layout.columnGap + padL + padR;
-          defH = rowMax.reduce((a, b) => a + b, 0) + Math.max(0, rowCount - 1) * layout.rowGap + padT + padB;
+          defW = colMax.reduce((a, b) => a + b, 0) + Math.max(0, colCount - 1) * layout.columnGap + padL + padR + borderW * 2;
+          defH = rowMax.reduce((a, b) => a + b, 0) + Math.max(0, rowCount - 1) * layout.rowGap + padT + padB + borderW * 2;
         } else {
           let maxX = 0;
           let maxY = 0;
           for (const c of children) {
             if (c.hidden) continue;
-            const cs = intrinsicSize(c, availW, availH, env);
-            maxX = Math.max(maxX, numOr(c.x, 0) + cs.w);
-            maxY = Math.max(maxY, numOr(c.y, 0) + cs.h);
+            const cs = intrinsicSize(c, availW, availH, env, objChildInh);
+            maxX = Math.max(maxX, resolveOffsetPx((c as any).x, availW) + cs.w);
+            maxY = Math.max(maxY, resolveOffsetPx((c as any).y, availH) + cs.h);
           }
-          defW = Math.max(40, maxX + padL + padR);
-          defH = Math.max(24, maxY + padT + padB);
+          defW = Math.max(40, maxX + padL + padR + borderW * 2);
+          defH = Math.max(24, maxY + padT + padB + borderW * 2);
         }
       }
       break;
@@ -624,8 +731,8 @@ function intrinsicSize(widget: Widget, parentW: number, parentH: number, env: Dr
   }
 
   return {
-    w: explicitW >= 0 ? explicitW : defW,
-    h: explicitH >= 0 ? explicitH : defH,
+    w: clampDim(explicitW >= 0 ? explicitW : defW, minW, maxW, parentW),
+    h: clampDim(explicitH >= 0 ? explicitH : defH, minH, maxH, parentH),
   };
 }
 
@@ -633,8 +740,8 @@ function alignRect(parent: Rect, w: number, h: number, widget: Widget): Rect {
   if (widget.type === 'line') {
     return { x: parent.x, y: parent.y, w: parent.w, h: parent.h };
   }
-  const ox = numOr(widget.x, 0);
-  const oy = numOr(widget.y, 0);
+  const ox = resolveOffsetPx((widget as any).x, parent.w);
+  const oy = resolveOffsetPx((widget as any).y, parent.h);
   let left = ox;
   let top = oy;
 
@@ -722,7 +829,7 @@ function layoutAndDrawChildren(
   innerRect: Rect,
   pathPrefix: string,
   env: DrawEnv,
-  inheritedTextColor?: string
+  inherited?: InheritedTextStyle
 ): void {
   const visible = children
     .map((child, idx) => ({ child, idx }))
@@ -730,14 +837,20 @@ function layoutAndDrawChildren(
   if (!visible.length) return;
 
   const layout = parseLayoutInfo(containerSource, containerStyles);
+  const flowVisible = layout.mode
+    ? visible.filter(({ child }) => !(child as any).ignore_layout && !(child as any).floating)
+    : visible;
+  const floatingVisible = layout.mode
+    ? visible.filter(({ child }) => Boolean((child as any).ignore_layout || (child as any).floating))
+    : [];
 
   if (layout.mode === 'grid') {
     const rawCols = layout.gridColsRaw || [];
     const rawRows = layout.gridRowsRaw || [];
-    const colCount = Math.max(1, rawCols.length || visible.length);
-    const rowCount = Math.max(1, rawRows.length || Math.ceil(visible.length / colCount));
+    const colCount = Math.max(1, rawCols.length || Math.max(1, flowVisible.length));
+    const rowCount = Math.max(1, rawRows.length || Math.ceil(Math.max(1, flowVisible.length) / colCount));
 
-    const placed = visible.map(({ child, idx }, vIdx) => {
+    const placed = flowVisible.map(({ child, idx }, vIdx) => {
       const cw = child as any;
       const colPos = typeof cw.grid_cell_column_pos === 'number' ? cw.grid_cell_column_pos : (vIdx % colCount);
       const rowPos = typeof cw.grid_cell_row_pos === 'number' ? cw.grid_cell_row_pos : Math.floor(vIdx / colCount);
@@ -752,7 +865,7 @@ function layoutAndDrawChildren(
       if (p.colSpan === 1 && p.colPos >= 0 && p.colPos < colCount) {
         const tr = String(rawCols[p.colPos] ?? '').trim().toUpperCase();
         if (tr === 'CONTENT' || tr === 'LV_GRID_CONTENT' || tr === 'AUTO') {
-          const sz = intrinsicSize(p.child, innerRect.w, innerRect.h, env);
+          const sz = intrinsicSize(p.child, innerRect.w, innerRect.h, env, inherited);
           colContentMax[p.colPos] = Math.max(colContentMax[p.colPos], sz.w);
         }
       }
@@ -769,7 +882,7 @@ function layoutAndDrawChildren(
           for (let c = p.colPos; c < Math.min(colSizes.length, p.colPos + p.colSpan); c++) {
             spanW += colSizes[c] + (c > p.colPos ? layout.columnGap : 0);
           }
-          const sz = intrinsicSize(p.child, Math.max(1, spanW), innerRect.h, env);
+          const sz = intrinsicSize(p.child, Math.max(1, spanW), innerRect.h, env, inherited);
           rowContentMax[p.rowPos] = Math.max(rowContentMax[p.rowPos], sz.h);
         }
       }
@@ -801,7 +914,7 @@ function layoutAndDrawChildren(
       const rawH = cw.height ?? styles.height;
       const xAlign = String(cw.grid_cell_x_align || 'STRETCH').toUpperCase();
       const yAlign = String(cw.grid_cell_y_align || 'STRETCH').toUpperCase();
-      const sz = intrinsicSize(child, cellW, cellH, env);
+      const sz = intrinsicSize(child, cellW, cellH, env, inherited);
       const w = (rawW === undefined && xAlign === 'STRETCH') ? cellW : sz.w;
       const h = (rawH === undefined && yAlign === 'STRETCH') ? cellH : sz.h;
 
@@ -812,7 +925,12 @@ function layoutAndDrawChildren(
       if (yAlign === 'CENTER') y = cellY + (cellH - h) / 2;
       else if (yAlign === 'END') y = cellY + (cellH - h);
 
-      drawWidget(child, { x, y, w, h }, `${pathPrefix}.${idx}`, env, inheritedTextColor);
+      drawWidget(child, { x, y, w, h }, `${pathPrefix}.${idx}`, env, inherited);
+    }
+    for (const { child, idx } of floatingVisible) {
+      const sz = intrinsicSize(child, innerRect.w, innerRect.h, env, inherited);
+      const r = alignRect(innerRect, sz.w, sz.h, child);
+      drawWidget(child, r, `${pathPrefix}.${idx}`, env, inherited);
     }
     return;
   }
@@ -821,7 +939,7 @@ function layoutAndDrawChildren(
     const isCol = layout.flexDirection === 'column' || layout.flexDirection === 'column-reverse';
     const isReverse = layout.flexDirection === 'column-reverse' || layout.flexDirection === 'row-reverse';
     const isWrap = layout.flexWrap === 'wrap' || layout.flexWrap === 'wrap-reverse';
-    const ordered = isReverse ? [...visible].reverse() : visible;
+    const ordered = isReverse ? [...flowVisible].reverse() : flowVisible;
     const mainGap = isCol ? layout.rowGap : layout.columnGap;
     const crossGap = isCol ? layout.columnGap : layout.rowGap;
     const containerMain = isCol ? innerRect.h : innerRect.w;
@@ -829,7 +947,7 @@ function layoutAndDrawChildren(
 
     const measured = ordered.map(({ child, idx }) => {
       const grow = typeof (child as any).flex_grow === 'number' ? (child as any).flex_grow : 0;
-      const sz = intrinsicSize(child, innerRect.w, innerRect.h, env);
+      const sz = intrinsicSize(child, innerRect.w, innerRect.h, env, inherited);
       return { child, idx, grow, sz };
     });
 
@@ -921,19 +1039,24 @@ function layoutAndDrawChildren(
           else if (layout.alignItems === 'flex-end') y = crossCursor + (lineCross - h);
         }
 
-        drawWidget(item.child, { x, y, w, h }, `${pathPrefix}.${item.idx}`, env, inheritedTextColor);
+        drawWidget(item.child, { x, y, w, h }, `${pathPrefix}.${item.idx}`, env, inherited);
         cursor += mainSize + stepGap;
       }
       crossCursor += lineCross + stepCrossGap;
     });
+    for (const { child, idx } of floatingVisible) {
+      const sz = intrinsicSize(child, innerRect.w, innerRect.h, env, inherited);
+      const r = alignRect(innerRect, sz.w, sz.h, child);
+      drawWidget(child, r, `${pathPrefix}.${idx}`, env, inherited);
+    }
     return;
   }
 
   // Standard absolute / aligned children
   for (const { child, idx } of visible) {
-    const sz = intrinsicSize(child, innerRect.w, innerRect.h, env);
+    const sz = intrinsicSize(child, innerRect.w, innerRect.h, env, inherited);
     const r = alignRect(innerRect, sz.w, sz.h, child);
-    drawWidget(child, r, `${pathPrefix}.${idx}`, env, inheritedTextColor);
+    drawWidget(child, r, `${pathPrefix}.${idx}`, env, inherited);
   }
 }
 
@@ -1305,7 +1428,7 @@ function drawWidget(
   rect: Rect,
   pathKey: string,
   env: DrawEnv,
-  inheritedTextColor?: string
+  inherited?: InheritedTextStyle
 ): void {
   if (widget.hidden) return;
   env.widgetCount += 1;
@@ -1352,7 +1475,10 @@ function drawWidget(
   const effectiveTextColor = stateStyle('text_color');
   const effectiveTextOpa = stateStyle('text_opa');
   const effectiveWholeOpa = w.opa !== undefined ? w.opa : (w.opacity !== undefined ? w.opacity : styles.opa);
-  const effectiveFontId = stateStyle('text_font');
+  const effectiveFontId = stateStyle('text_font') ?? inherited?.fontId;
+  const effectiveTextAlign = stateStyle('text_align') ?? inherited?.align;
+  const effectiveLetterSpace = stateStyle('text_letter_space') ?? inherited?.letterSpace;
+  const effectiveLineSpace = stateStyle('text_line_space') ?? inherited?.lineSpace;
   const effectiveBgImageSrc = stateStyle('bg_image_src');
   const effectiveBgImg = effectiveBgImageSrc ? getCachedImage(effectiveBgImageSrc, config.images, env.onAssetLoaded) : null;
 
@@ -1365,7 +1491,7 @@ function drawWidget(
 
   const defaultBoxBg = env.isDark ? '#1e2228' : '#ffffff';
   const defaultBorderCol = env.isDark ? '#3a414c' : '#d6dae0';
-  const defaultTextCol = inheritedTextColor ?? (widget.type === 'button' ? '#ffffff' : (env.isDark ? '#e6ebf2' : '#1a1a2e'));
+  const defaultTextCol = inherited?.color ?? (widget.type === 'button' ? '#ffffff' : (env.isDark ? '#e6ebf2' : '#1a1a2e'));
 
   const bgColor = effectiveBgColor !== undefined
     ? colorWithAlpha(effectiveBgColor, bgAlpha, colorMap)
@@ -1377,6 +1503,14 @@ function drawWidget(
   const borderWidth = effectiveBorderWidth !== undefined ? numOr(effectiveBorderWidth, 0) : 0;
   const textColor = colorWithAlpha(effectiveTextColor ?? defaultTextCol, textAlpha, colorMap);
   const radius = parseRadiusPx(effectiveRadius, rect.w, rect.h, ROUNDED_DEFAULT.has(widget.type) ? 8 : 0);
+
+  const childInherited: InheritedTextStyle = {
+    color: effectiveTextColor !== undefined ? textColor : (widget.type === 'button' ? textColor : inherited?.color),
+    fontId: effectiveFontId,
+    align: effectiveTextAlign,
+    letterSpace: effectiveLetterSpace !== undefined ? numOr(effectiveLetterSpace, 0) : undefined,
+    lineSpace: effectiveLineSpace !== undefined ? numOr(effectiveLineSpace, 0) : undefined,
+  };
 
   const shadowW = numOr(w.shadow_width ?? styles.shadow_width, 0);
   const shadow = shadowW > 0
@@ -1416,9 +1550,11 @@ function drawWidget(
       drawBoxChrome(ctx, rect, radius, bgColor, bgGradColor, effectiveBgGradDir, borderWidth, borderColor, shadow, outline, effectiveBorderSide, effectiveBgImg);
       if (Array.isArray(w.widgets) && w.widgets.length > 0) {
         ctx.save();
-        roundedRectPath(ctx, rect.x, rect.y, rect.w, rect.h, radius);
-        ctx.clip();
-        layoutAndDrawChildren(w.widgets, w, styles, innerRect, pathKey, env);
+        if (w.clip_corner === true || styles.clip_corner === true || radius > 0) {
+          roundedRectPath(ctx, rect.x, rect.y, rect.w, rect.h, radius);
+          ctx.clip();
+        }
+        layoutAndDrawChildren(w.widgets, w, styles, innerRect, pathKey, env, childInherited);
         ctx.restore();
       }
       break;
@@ -1429,41 +1565,47 @@ function drawWidget(
       if (hasBg || borderWidth > 0 || outline) {
         drawBoxChrome(ctx, rect, radius, hasBg ? bgColor : null, hasBg ? bgGradColor : null, effectiveBgGradDir, borderWidth, borderColor, shadow, outline, effectiveBorderSide, effectiveBgImg);
       }
-      const font = resolveCanvasFont(effectiveFontId, env);
-      const letterSpace = numOr(w.text_letter_space ?? styles.text_letter_space, 0);
-      const lineSpace = numOr(w.text_line_space ?? styles.text_line_space, 0);
-      const recolor = Boolean(w.recolor || styles.recolor);
       const rawText = String(w.text ?? '');
+      const font = resolveCanvasFont(effectiveFontId, env, rawText);
+      const letterSpace = numOr(effectiveLetterSpace, 0);
+      const lineSpace = numOr(effectiveLineSpace, 0);
+      const recolor = Boolean(w.recolor || styles.recolor);
+      const longMode = String(w.long_mode ?? styles.long_mode ?? 'WRAP').toUpperCase();
 
       ctx.save();
       ctx.font = font.cssFont;
       ctx.textBaseline = 'top';
-      const hasExplicitW = w.width !== undefined && w.width !== 'SIZE_CONTENT';
-      const lines = wrapTextLines(ctx, rawText, hasExplicitW ? innerRect.w : null, letterSpace);
+      const hasExplicitW = (w.width !== undefined && w.width !== 'SIZE_CONTENT') || (styles.width !== undefined && styles.width !== 'SIZE_CONTENT');
+      const shouldWrap = hasExplicitW && (longMode === 'WRAP' || longMode === '');
+      let lines = wrapTextLines(ctx, rawText, shouldWrap ? innerRect.w : null, letterSpace);
       const lineH = Math.ceil(font.sizePx * (font.hasIcons ? 1.05 : 1.24));
-      const totalH = lines.length * lineH + Math.max(0, lines.length - 1) * lineSpace;
 
-      const textAlignRaw = String(w.text_align ?? styles.text_align ?? '').toUpperCase();
+      // Handle LVGL long_mode: DOT (truncate with ellipsis)
+      if (hasExplicitW && longMode === 'DOT' && lines.length > 0) {
+        const maxLines = Math.max(1, Math.floor((innerRect.h + lineSpace) / Math.max(1, lineH + lineSpace)));
+        if (lines.length > maxLines) {
+          lines = lines.slice(0, maxLines);
+        }
+        lines = lines.map((ln) => {
+          if (measureRunWidth(ctx, ln, letterSpace) <= innerRect.w) return ln;
+          let cut = ln;
+          while (cut.length > 0 && measureRunWidth(ctx, `${cut}…`, letterSpace) > innerRect.w) {
+            cut = cut.slice(0, -1);
+          }
+          return `${cut}…`;
+        });
+      }
+
+      // True LVGL text_align: defaults to LEFT (AUTO for LTR), NEVER inferred from widget.align!
+      const textAlignRaw = String(effectiveTextAlign ?? '').toUpperCase();
       let hAlign: 'left' | 'center' | 'right' = 'left';
       if (textAlignRaw === 'CENTER') hAlign = 'center';
       else if (textAlignRaw === 'RIGHT') hAlign = 'right';
-      else if (!textAlignRaw && w.align) {
-        const a = String(w.align).toUpperCase();
-        if (a.includes('RIGHT')) hAlign = 'right';
-        else if (a === 'CENTER' || a.includes('_MID')) hAlign = 'center';
-      }
 
-      // Vertical position inside label box
-      let startY = innerRect.y;
-      if (innerRect.h > totalH + 2) {
-        const a = String(w.align || '').toUpperCase();
-        if (a.includes('BOTTOM')) startY = innerRect.y + (innerRect.h - totalH);
-        else if (a === 'CENTER' || (a.includes('MID') && !a.includes('TOP') && !a.includes('BOTTOM')) || hasBg) {
-          startY = innerRect.y + (innerRect.h - totalH) / 2;
-        }
-      }
+      // In LVGL, text starts at the top of the label's content area (innerRect.y)
+      const startY = innerRect.y;
 
-      if (hasExplicitW) {
+      if (hasExplicitW || longMode === 'CLIP' || longMode.startsWith('SCROLL')) {
         ctx.beginPath();
         ctx.rect(rect.x, rect.y, rect.w, rect.h);
         ctx.clip();
@@ -1511,7 +1653,7 @@ function drawWidget(
           }
           return ch;
         });
-        layoutAndDrawChildren(normalizedChildren, w, styles, innerRect, pathKey, env, textColor);
+        layoutAndDrawChildren(normalizedChildren, w, styles, innerRect, pathKey, env, childInherited);
         ctx.restore();
       }
       break;
@@ -1524,30 +1666,33 @@ function drawWidget(
       const curVal = widgetKey in runtime.values ? runtime.values[widgetKey] : numOr(w.value, minVal);
       const ratio = maxVal > minVal ? Math.max(0, Math.min(1, (curVal - minVal) / (maxVal - minVal))) : 0;
       const isVertical = rect.h > rect.w * 1.4;
-      const ind = w.indicator || {};
-      const kn = w.knob || {};
+      const ind = getMergedPart(w, styles, 'indicator', config);
+      const kn = getMergedPart(w, styles, 'knob', config);
 
       const trackBg = effectiveBgColor !== undefined ? bgColor : (env.isDark ? '#2c3540' : '#cfe8f7');
       const trackR = parseRadiusPx(effectiveRadius, rect.w, rect.h, Math.min(rect.w, rect.h) / 2);
       drawBoxChrome(ctx, rect, trackR, trackBg, bgGradColor, effectiveBgGradDir, borderWidth, borderColor, shadow, outline);
 
-      const indColor = parseHexColor(ind.bg_color ?? '#2196f3', colorMap);
-      const indGrad = ind.bg_grad_color ? parseHexColor(ind.bg_grad_color, colorMap) : null;
+      const indOpa = ind.bg_opa !== undefined ? parseOpacity(ind.bg_opa) : 1;
+      const indColor = colorWithAlpha(ind.bg_color ?? '#2196f3', indOpa, colorMap);
+      const indGrad = ind.bg_grad_color ? colorWithAlpha(ind.bg_grad_color, indOpa, colorMap) : null;
+      const indR = parseRadiusPx(ind.radius, rect.w, rect.h, trackR);
       const fillRect: Rect = isVertical
         ? { x: rect.x, y: rect.y + rect.h * (1 - ratio), w: rect.w, h: rect.h * ratio }
         : { x: rect.x, y: rect.y, w: rect.w * ratio, h: rect.h };
-      if (fillRect.w > 0.5 && fillRect.h > 0.5) {
+      if (indOpa > 0 && fillRect.w > 0.5 && fillRect.h > 0.5) {
         ctx.save();
         roundedRectPath(ctx, rect.x, rect.y, rect.w, rect.h, trackR);
         ctx.clip();
-        drawBoxChrome(ctx, fillRect, trackR, indColor, indGrad, ind.bg_grad_dir ?? (isVertical ? 'VER' : 'HOR'), 0, 'transparent', null, null);
+        drawBoxChrome(ctx, fillRect, indR, indColor, indGrad, ind.bg_grad_dir ?? (isVertical ? 'VER' : 'HOR'), 0, 'transparent', null, null);
         ctx.restore();
       }
 
       if (widget.type === 'slider') {
         const knobOpa = kn.bg_opa !== undefined ? parseOpacity(kn.bg_opa) : 1;
         if (knobOpa > 0) {
-          const knobR = Math.max(7, Math.min(rect.w, rect.h) * 0.65);
+          const knobPad = numOr(kn.pad_all, 0);
+          const knobR = Math.max(6, Math.min(rect.w, rect.h) * 0.65 + knobPad);
           const kx = isVertical ? rect.x + rect.w / 2 : rect.x + rect.w * ratio;
           const ky = isVertical ? rect.y + rect.h * (1 - ratio) : rect.y + rect.h / 2;
           ctx.save();
@@ -1556,11 +1701,14 @@ function drawWidget(
           ctx.shadowOffsetY = 1;
           ctx.beginPath();
           ctx.arc(kx, ky, knobR, 0, Math.PI * 2);
-          ctx.fillStyle = colorWithAlpha(kn.bg_color ?? indColor, knobOpa, colorMap);
+          ctx.fillStyle = colorWithAlpha(kn.bg_color ?? ind.bg_color ?? '#2196f3', knobOpa, colorMap);
           ctx.fill();
-          ctx.lineWidth = 2;
-          ctx.strokeStyle = '#ffffff';
-          ctx.stroke();
+          const knBorderW = kn.border_width !== undefined ? numOr(kn.border_width, 0) : 2;
+          if (knBorderW > 0) {
+            ctx.lineWidth = knBorderW;
+            ctx.strokeStyle = parseHexColor(kn.border_color ?? '#ffffff', colorMap);
+            ctx.stroke();
+          }
           ctx.restore();
         }
       }
@@ -1569,9 +1717,9 @@ function drawWidget(
 
     case 'switch': {
       const isChecked = isWidgetChecked;
-      const ind = w.indicator || {};
+      const ind = getMergedPart(w, styles, 'indicator', config);
       const indChecked = ind.checked && typeof ind.checked === 'object' ? ind.checked : {};
-      const kn = w.knob || {};
+      const kn = getMergedPart(w, styles, 'knob', config);
       const trackR = Math.min(rect.w, rect.h) / 2;
       const onBg = parseHexColor(indChecked.bg_color ?? ind.bg_color ?? '#2196f3', colorMap);
       const offBg = effectiveBgColor !== undefined ? bgColor : (env.isDark ? '#3a424d' : '#cfd6de');
@@ -1595,7 +1743,7 @@ function drawWidget(
 
     case 'checkbox': {
       const isChecked = isWidgetChecked;
-      const ind = w.indicator || {};
+      const ind = getMergedPart(w, styles, 'indicator', config);
       const indChecked = ind.checked && typeof ind.checked === 'object' ? ind.checked : {};
       const boxSize = Math.min(22, Math.max(16, rect.h - 4));
       const bx = rect.x;
@@ -1627,7 +1775,7 @@ function drawWidget(
         ctx.restore();
       }
       if (w.text) {
-        const font = resolveCanvasFont(effectiveFontId, env);
+        const font = resolveCanvasFont(effectiveFontId, env, String(w.text));
         ctx.save();
         ctx.font = font.cssFont;
         ctx.fillStyle = textColor;
@@ -1647,23 +1795,24 @@ function drawWidget(
       const aMax = numOr(w.max_value, 100);
       const aVal = widgetKey in runtime.values ? runtime.values[widgetKey] : numOr(w.value, aMin);
       const ratio = aMax > aMin ? Math.max(0, Math.min(1, (aVal - aMin) / (aMax - aMin))) : 0;
-      const rot = numOr(w.rotation, 0);
-      const startDeg = numOr(w.start_angle, 135) + rot;
-      const endDeg = numOr(w.end_angle, 45) + rot;
+      const rot = numOr(w.rotation ?? styles.rotation, 0);
+      const startDeg = numOr(w.start_angle ?? w.bg_start_angle ?? styles.start_angle, 135) + rot;
+      const endDeg = numOr(w.end_angle ?? w.bg_end_angle ?? styles.end_angle, 45) + rot;
       const sweep = ((endDeg - startDeg) % 360 + 360) % 360 || 360;
-      const mode = String(w.mode || 'NORMAL').toUpperCase();
+      const mode = String(w.mode || styles.mode || 'NORMAL').toUpperCase();
 
-      const ind = w.indicator || {};
-      const kn = w.knob || {};
+      const ind = getMergedPart(w, styles, 'indicator', config);
+      const kn = getMergedPart(w, styles, 'knob', config);
       const trackW = Math.max(1, numOr(w.arc_width ?? styles.arc_width, 10));
       const indW = Math.max(1, numOr(ind.arc_width, trackW));
-      const { cx, cy, r } = computeArcGeometry(rect, startDeg, sweep, Math.max(trackW, indW));
+      const arcBounds = (padL || padR || padT || padB) ? innerRect : rect;
+      const { cx, cy, r } = computeArcGeometry(arcBounds, startDeg, sweep, Math.max(trackW, indW));
 
-      const trackAlpha = w.arc_opa !== undefined ? parseOpacity(w.arc_opa) : 1;
+      const trackAlpha = (w.arc_opa ?? styles.arc_opa) !== undefined ? parseOpacity(w.arc_opa ?? styles.arc_opa) : 1;
       const trackColor = colorWithAlpha(w.arc_color ?? styles.arc_color ?? (env.isDark ? '#2c3540' : '#d9dee3'), trackAlpha, colorMap);
       const indAlpha = ind.arc_opa !== undefined ? parseOpacity(ind.arc_opa) : 1;
       const indColor = colorWithAlpha(ind.arc_color ?? ind.bg_color ?? '#2196f3', indAlpha, colorMap);
-      const trackCap: CanvasLineCap = w.arc_rounded === false ? 'butt' : 'round';
+      const trackCap: CanvasLineCap = (w.arc_rounded ?? styles.arc_rounded) === false ? 'butt' : 'round';
       const indCap: CanvasLineCap = ind.arc_rounded === false ? 'butt' : trackCap;
 
       if (trackAlpha > 0) {
@@ -1702,7 +1851,7 @@ function drawWidget(
         ctx.restore();
       }
 
-      const knobOpa = kn.bg_opa !== undefined ? parseOpacity(kn.bg_opa) : (w.adjustable === false ? 0 : 1);
+      const knobOpa = kn.bg_opa !== undefined ? parseOpacity(kn.bg_opa) : ((w.adjustable ?? styles.adjustable) === false ? 0 : 1);
       if (knobOpa > 0) {
         const kRad = (knobDeg * Math.PI) / 180;
         const kx = cx + Math.cos(kRad) * r;
@@ -1722,7 +1871,7 @@ function drawWidget(
       }
 
       if (Array.isArray(w.widgets) && w.widgets.length > 0) {
-        layoutAndDrawChildren(w.widgets, w, styles, innerRect, pathKey, env);
+        layoutAndDrawChildren(w.widgets, w, styles, innerRect, pathKey, env, childInherited);
       }
       break;
     }
@@ -1733,7 +1882,8 @@ function drawWidget(
         : (effectiveBgColor !== undefined ? bgColor : (env.isDark ? '#181c22' : '#ffffff'));
       const meterBorderW = effectiveBorderWidth !== undefined ? numOr(effectiveBorderWidth, 0) : (meterBg === 'transparent' ? 0 : 1);
       const meterBorderC = effectiveBorderColor !== undefined ? borderColor : defaultBorderCol;
-      drawMeterWidget(widget, rect, styles, env, meterBg, meterBorderW, meterBorderC, textColor);
+      const meterRect = (padL || padR || padT || padB) ? innerRect : rect;
+      drawMeterWidget(widget, meterRect, styles, env, meterBg, meterBorderW, meterBorderC, textColor);
       break;
     }
 
@@ -1785,25 +1935,27 @@ function drawWidget(
 
     case 'spinner': {
       env.hasAnimations = true;
-      const ind = w.indicator || {};
-      const arcLenDeg = numOr(w.arc_length, 60);
-      const spinTimeMs = Math.max(200, parseDurationMs(w.spin_time, 1000));
+      const ind = getMergedPart(w, styles, 'indicator', config);
+      const arcLenDeg = numOr(w.arc_length ?? styles.arc_length, 60);
+      const spinTimeMs = Math.max(200, parseDurationMs(w.spin_time ?? styles.spin_time, 1000));
       const angleDeg = ((runtime.animTimeMs % spinTimeMs) / spinTimeMs) * 360 - 90;
       const cx = rect.x + rect.w / 2;
       const cy = rect.y + rect.h / 2;
-      const strokeW = Math.max(3, Math.min(rect.w, rect.h) * 0.14);
-      const r = Math.max(4, Math.min(rect.w, rect.h) / 2 - strokeW / 2 - 1);
+      const strokeW = Math.max(2, numOr(w.arc_width ?? styles.arc_width, Math.min(rect.w, rect.h) * 0.14));
+      const indW = Math.max(2, numOr(ind.arc_width, strokeW));
+      const r = Math.max(4, Math.min(rect.w, rect.h) / 2 - Math.max(strokeW, indW) / 2 - 1);
+      const cap: CanvasLineCap = (w.arc_rounded ?? styles.arc_rounded) === false ? 'butt' : 'round';
       ctx.save();
       ctx.beginPath();
       ctx.arc(cx, cy, r, 0, Math.PI * 2);
-      ctx.strokeStyle = parseHexColor(w.arc_color ?? (env.isDark ? '#2c3540' : '#e4e8ee'), colorMap);
+      ctx.strokeStyle = parseHexColor(w.arc_color ?? styles.arc_color ?? (env.isDark ? '#2c3540' : '#e4e8ee'), colorMap);
       ctx.lineWidth = strokeW;
       ctx.stroke();
       ctx.beginPath();
       ctx.arc(cx, cy, r, (angleDeg * Math.PI) / 180, ((angleDeg + arcLenDeg) * Math.PI) / 180);
       ctx.strokeStyle = parseHexColor(ind.arc_color ?? '#2196f3', colorMap);
-      ctx.lineWidth = strokeW;
-      ctx.lineCap = 'round';
+      ctx.lineWidth = indW;
+      ctx.lineCap = cap;
       ctx.stroke();
       ctx.restore();
       break;
@@ -1854,7 +2006,9 @@ function drawWidget(
       const rowH = rect.h / visCount;
       const centerRow = Math.floor(visCount / 2);
       const selBandY = rect.y + centerRow * rowH;
-      const selBg = parseHexColor(w.selected_bg_color ?? '#2196f3', colorMap);
+      const selPart = (w.selected && typeof w.selected === 'object') ? w.selected : (styles.selected && typeof styles.selected === 'object' ? styles.selected : {});
+      const selBg = parseHexColor(selPart.bg_color ?? w.selected_bg_color ?? '#2196f3', colorMap);
+      const selTextCol = parseHexColor(selPart.text_color ?? '#ffffff', colorMap);
 
       ctx.save();
       roundedRectPath(ctx, rect.x, rect.y, rect.w, rect.h, radius);
@@ -1862,7 +2016,7 @@ function drawWidget(
       ctx.fillStyle = selBg;
       ctx.fillRect(rect.x + 1, selBandY, rect.w - 2, rowH);
 
-      const font = resolveCanvasFont(effectiveFontId, env);
+      const font = resolveCanvasFont(effectiveFontId, env, opts.join(' '));
       ctx.font = font.cssFont;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -1870,7 +2024,7 @@ function drawWidget(
         const optIdx = sel + (slot - centerRow);
         if (optIdx < 0 || optIdx >= opts.length) continue;
         const isMid = slot === centerRow;
-        ctx.fillStyle = isMid ? '#ffffff' : colorWithAlpha(textColor, 0.52, colorMap);
+        ctx.fillStyle = isMid ? selTextCol : colorWithAlpha(textColor, 0.52, colorMap);
         ctx.fillText(opts[optIdx], rect.x + rect.w / 2, rect.y + (slot + 0.5) * rowH);
       }
       ctx.restore();
@@ -1949,30 +2103,18 @@ function drawWidget(
     }
 
     case 'buttonmatrix': {
-      drawBoxChrome(ctx, rect, radius, bgColor, bgGradColor, effectiveBgGradDir, borderWidth, borderColor, shadow, outline);
+      drawBoxChrome(ctx, rect, radius, bgColor, bgGradColor, effectiveBgGradDir, borderWidth, borderColor, shadow, outline, effectiveBorderSide, effectiveBgImg);
       const rows = (w.rows || []) as Array<{ buttons?: any[] }>;
       if (!rows.length) break;
-      const itemsCfg = w.items || {};
-      const itemMerged: any = {};
-      if (itemsCfg.styles && config.style_definitions) {
-        for (const sn of normalizeStyleNames(itemsCfg.styles)) {
-          const def = config.style_definitions.find((s) => s.id === sn);
-          if (def) Object.assign(itemMerged, def);
-        }
-      }
-      Object.assign(itemMerged, itemsCfg);
-      const itemBgOpa = itemMerged.bg_opa !== undefined ? parseOpacity(itemMerged.bg_opa) : 1;
-      const itemBg = itemMerged.bg_color !== undefined
-        ? colorWithAlpha(itemMerged.bg_color, itemBgOpa, colorMap)
-        : (env.isDark ? '#2a313b' : '#eef2f6');
-      const itemText = itemMerged.text_color !== undefined
-        ? parseHexColor(itemMerged.text_color, colorMap)
-        : textColor;
-      const itemBorderW = itemMerged.border_width !== undefined ? numOr(itemMerged.border_width, 0) : 1;
-      const itemBorderC = parseHexColor(itemMerged.border_color ?? defaultBorderCol, colorMap);
-      const rowGap = numOr(w.pad_row ?? styles.pad_row, 4);
-      const colGap = numOr(w.pad_column ?? styles.pad_column, 4);
-      const font = resolveCanvasFont(itemMerged.text_font || effectiveFontId, env);
+      const itemMerged = getMergedPart(w, styles, 'items', config);
+      const itemChecked = (itemMerged.checked && typeof itemMerged.checked === 'object') ? itemMerged.checked : {};
+      const itemPressed = (itemMerged.pressed && typeof itemMerged.pressed === 'object') ? itemMerged.pressed : {};
+      const itemDisabled = (itemMerged.disabled && typeof itemMerged.disabled === 'object') ? itemMerged.disabled : {};
+
+      const itemHasExplicitStyle = itemMerged.bg_color !== undefined || itemMerged.bg_opa !== undefined;
+      const rowGap = numOr(w.pad_row ?? styles.pad_row, 6);
+      const colGap = numOr(w.pad_column ?? styles.pad_column, 6);
+      const matrixRecolor = Boolean(w.recolor || styles.recolor);
 
       const rowH = Math.max(8, (innerRect.h - Math.max(0, rows.length - 1) * rowGap) / rows.length);
       let btnGlobalIdx = 0;
@@ -1986,42 +2128,130 @@ function drawWidget(
         btns.forEach((btn) => {
           const bw = (Math.max(1, numOr(btn?.width, 1)) / totalWeight) * availW;
           const bKey = `${widgetKey}:bm:${btnGlobalIdx}`;
-          const isPressed = runtime.pressedKey === bKey;
-          const bRad = parseRadiusPx(itemMerged.radius ?? effectiveRadius, bw, rowH, 5);
-          drawBoxChrome(
-            ctx,
-            { x: bx, y: by, w: bw, h: rowH },
-            bRad,
-            isPressed ? '#2196f3' : itemBg,
-            null,
-            undefined,
-            itemBorderW,
-            itemBorderC,
-            null,
-            null
-          );
-          ctx.save();
-          ctx.font = font.cssFont;
-          ctx.fillStyle = isPressed ? '#ffffff' : itemText;
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.beginPath();
-          ctx.rect(bx + 2, by, Math.max(0, bw - 4), rowH);
-          ctx.clip();
-          ctx.fillText(String(btn?.text || ''), bx + bw / 2, by + rowH / 2);
-          ctx.restore();
+          const ctrl = btn?.control;
+          const isHidden = hasButtonControlFlag(ctrl, 'hidden');
+          const isDisabled = hasButtonControlFlag(ctrl, 'disabled');
+          const initChecked = hasButtonControlFlag(ctrl, 'checked')
+            || (typeof w.selected_button === 'number' && w.selected_button === btnGlobalIdx);
+          const isChecked = bKey in runtime.checked ? runtime.checked[bKey] : initChecked;
+          const isPressed = !isDisabled && runtime.pressedKey === bKey;
+          const btnRecolor = matrixRecolor || hasButtonControlFlag(ctrl, 'recolor');
 
-          env.hits.push({
-            key: bKey,
-            widget,
-            x: bx,
-            y: by,
-            w: bw,
-            h: rowH,
-            subKind: 'matrix_btn',
-            subIndex: btnGlobalIdx,
-            subPayload: btn,
-          });
+          if (!isHidden) {
+            const pickItem = (prop: string) => {
+              if (isDisabled && itemDisabled[prop] !== undefined) return itemDisabled[prop];
+              if (isPressed && itemPressed[prop] !== undefined) return itemPressed[prop];
+              if (isChecked && itemChecked[prop] !== undefined) return itemChecked[prop];
+              return itemMerged[prop];
+            };
+
+            const effBgOpa = pickItem('bg_opa');
+            const bBgOpa = effBgOpa !== undefined ? parseOpacity(effBgOpa) : 1;
+            const effBgCol = pickItem('bg_color');
+            const effBgGrad = pickItem('bg_grad_color');
+            const effBgGradDir = pickItem('bg_grad_dir');
+            const bBg = isPressed && itemPressed.bg_color === undefined
+              ? colorWithAlpha('#2196f3', Math.max(0.25, bBgOpa), colorMap)
+              : isChecked && itemChecked.bg_color === undefined
+                ? colorWithAlpha('#2196f3', Math.max(0.25, bBgOpa), colorMap)
+                : (effBgCol !== undefined
+                  ? colorWithAlpha(effBgCol, bBgOpa, colorMap)
+                  : (bBgOpa > 0 ? colorWithAlpha(env.isDark ? '#2a313b' : '#eef2f6', bBgOpa, colorMap) : 'transparent'));
+            const bGrad = effBgGrad !== undefined && bBgOpa > 0
+              ? colorWithAlpha(effBgGrad, bBgOpa, colorMap)
+              : null;
+
+            const effTextOpa = pickItem('text_opa');
+            const bTextAlpha = (effTextOpa !== undefined ? parseOpacity(effTextOpa) : 1) * (isDisabled ? 0.45 : 1);
+            const effTextCol = pickItem('text_color');
+            const bTextCol = isPressed && itemPressed.text_color === undefined
+              ? '#ffffff'
+              : isChecked && itemChecked.text_color === undefined
+                ? '#ffffff'
+                : colorWithAlpha(effTextCol ?? textColor, bTextAlpha, colorMap);
+
+            const effBdrW = pickItem('border_width');
+            const bBorderW = effBdrW !== undefined ? numOr(effBdrW, 0) : (itemHasExplicitStyle ? 0 : 1);
+            const effBdrOpa = pickItem('border_opa');
+            const bBorderC = colorWithAlpha(pickItem('border_color') ?? defaultBorderCol, effBdrOpa !== undefined ? parseOpacity(effBdrOpa) : 1, colorMap);
+            const bBorderSide = pickItem('border_side');
+            const bRad = parseRadiusPx(pickItem('radius') ?? effectiveRadius, bw, rowH, 6);
+
+            const bShadowW = numOr(pickItem('shadow_width'), 0);
+            const bShadow = bShadowW > 0
+              ? {
+                  blur: bShadowW,
+                  color: colorWithAlpha(pickItem('shadow_color') ?? '#000000', parseOpacity(pickItem('shadow_opa') ?? 0.3), colorMap),
+                  ofsX: numOr(pickItem('shadow_ofs_x'), 0),
+                  ofsY: numOr(pickItem('shadow_ofs_y'), 0),
+                }
+              : null;
+            const bOutlineW = numOr(pickItem('outline_width'), 0);
+            const bOutline = bOutlineW > 0
+              ? {
+                  width: bOutlineW,
+                  color: parseHexColor(pickItem('outline_color') ?? '#2f95e9', colorMap),
+                  pad: numOr(pickItem('outline_pad'), 0),
+                }
+              : null;
+
+            drawBoxChrome(
+              ctx,
+              { x: bx, y: by, w: bw, h: rowH },
+              bRad,
+              bBg,
+              bGrad,
+              effBgGradDir,
+              bBorderW,
+              bBorderC,
+              bShadow,
+              bOutline,
+              bBorderSide
+            );
+
+            const btnText = String(btn?.text ?? '');
+            const bFont = resolveCanvasFont(pickItem('text_font') || effectiveFontId, env, btnText);
+            const bLetterSpace = numOr(pickItem('text_letter_space') ?? effectiveLetterSpace, 0);
+            const bLineSpace = numOr(pickItem('text_line_space') ?? effectiveLineSpace, 0);
+
+            ctx.save();
+            ctx.font = bFont.cssFont;
+            ctx.textBaseline = 'top';
+            ctx.beginPath();
+            ctx.rect(bx + 2, by + 1, Math.max(0, bw - 4), Math.max(0, rowH - 2));
+            ctx.clip();
+
+            const btnLines = btnText.split('\n');
+            const lineH = Math.ceil(bFont.sizePx * (bFont.hasIcons ? 1.05 : 1.2));
+            const totalH = btnLines.length * lineH + Math.max(0, btnLines.length - 1) * bLineSpace;
+            const startY = by + (rowH - totalH) / 2;
+
+            btnLines.forEach((ln, lIdx) => {
+              const runs = parseRecolorRuns(ln, btnRecolor);
+              const lnW = runs.reduce((acc, run) => acc + measureRunWidth(ctx, run.text, bLetterSpace), 0);
+              let cx = bx + (bw - lnW) / 2;
+              const ly = startY + lIdx * (lineH + bLineSpace);
+              for (const run of runs) {
+                ctx.fillStyle = run.color ? colorWithAlpha(run.color, bTextAlpha, colorMap) : bTextCol;
+                cx += drawTextWithLetterSpace(ctx, run.text, cx, ly, bLetterSpace);
+              }
+            });
+            ctx.restore();
+
+            if (!isDisabled) {
+              env.hits.push({
+                key: bKey,
+                widget,
+                x: bx,
+                y: by,
+                w: bw,
+                h: rowH,
+                subKind: 'matrix_btn',
+                subIndex: btnGlobalIdx,
+                subPayload: btn,
+              });
+            }
+          }
           bx += bw + colGap;
           btnGlobalIdx += 1;
         });
@@ -2079,42 +2309,59 @@ function drawWidget(
       if (!tabs.length) break;
       const activeIdx = Math.min(tabs.length - 1, Math.max(0, runtime.activeTab[widgetKey] ?? 0));
       const pos = String(w.position || 'TOP').toUpperCase();
-      const barH = Math.min(Math.max(28, resolveDimPx(w.size, rect.h, 36)), rect.h * 0.4);
-      const isBottom = pos === 'BOTTOM';
-      const barRect: Rect = isBottom
-        ? { x: rect.x, y: rect.y + rect.h - barH, w: rect.w, h: barH }
-        : { x: rect.x, y: rect.y, w: rect.w, h: barH };
-      const bodyRect: Rect = isBottom
-        ? { x: rect.x, y: rect.y, w: rect.w, h: Math.max(0, rect.h - barH) }
-        : { x: rect.x, y: rect.y + barH, w: rect.w, h: Math.max(0, rect.h - barH) };
+      const isVerticalBar = pos === 'LEFT' || pos === 'RIGHT';
+      const isEnd = pos === 'BOTTOM' || pos === 'RIGHT';
+      const barSize = isVerticalBar
+        ? Math.min(Math.max(48, resolveDimPx(w.size, rect.w, 80)), rect.w * 0.45)
+        : Math.min(Math.max(28, resolveDimPx(w.size, rect.h, 36)), rect.h * 0.4);
+      const barRect: Rect = isVerticalBar
+        ? (isEnd
+          ? { x: rect.x + rect.w - barSize, y: rect.y, w: barSize, h: rect.h }
+          : { x: rect.x, y: rect.y, w: barSize, h: rect.h })
+        : (isEnd
+          ? { x: rect.x, y: rect.y + rect.h - barSize, w: rect.w, h: barSize }
+          : { x: rect.x, y: rect.y, w: rect.w, h: barSize });
+      const bodyRect: Rect = isVerticalBar
+        ? (isEnd
+          ? { x: rect.x, y: rect.y, w: Math.max(0, rect.w - barSize), h: rect.h }
+          : { x: rect.x + barSize, y: rect.y, w: Math.max(0, rect.w - barSize), h: rect.h })
+        : (isEnd
+          ? { x: rect.x, y: rect.y, w: rect.w, h: Math.max(0, rect.h - barSize) }
+          : { x: rect.x, y: rect.y + barSize, w: rect.w, h: Math.max(0, rect.h - barSize) });
 
       // Tab bar background
       ctx.save();
       ctx.fillStyle = env.isDark ? '#181c22' : '#f1f4f8';
       ctx.fillRect(barRect.x, barRect.y, barRect.w, barRect.h);
-      const tw = barRect.w / tabs.length;
       const font = resolveCanvasFont(effectiveFontId, env);
       ctx.font = font.cssFont;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       tabs.forEach((tab, idx) => {
-        const tx = barRect.x + idx * tw;
+        const tw = isVerticalBar ? barRect.w : barRect.w / tabs.length;
+        const th = isVerticalBar ? barRect.h / tabs.length : barRect.h;
+        const tx = isVerticalBar ? barRect.x : barRect.x + idx * tw;
+        const ty = isVerticalBar ? barRect.y + idx * th : barRect.y;
         const isAct = idx === activeIdx;
         if (isAct) {
           ctx.fillStyle = env.isDark ? 'rgba(33,150,243,0.18)' : 'rgba(33,150,243,0.12)';
-          ctx.fillRect(tx, barRect.y, tw, barRect.h);
+          ctx.fillRect(tx, ty, tw, th);
           ctx.fillStyle = '#2196f3';
-          ctx.fillRect(tx, isBottom ? barRect.y : barRect.y + barRect.h - 3, tw, 3);
+          if (isVerticalBar) {
+            ctx.fillRect(isEnd ? tx : tx + tw - 3, ty, 3, th);
+          } else {
+            ctx.fillRect(tx, isEnd ? ty : ty + th - 3, tw, 3);
+          }
         }
         ctx.fillStyle = isAct ? '#2196f3' : colorWithAlpha(textColor, 0.72, colorMap);
-        ctx.fillText(tab.name || tab.id || `Tab ${idx + 1}`, tx + tw / 2, barRect.y + barRect.h / 2);
+        ctx.fillText(tab.name || tab.id || `Tab ${idx + 1}`, tx + tw / 2, ty + th / 2);
         env.hits.push({
           key: `${widgetKey}:tab:${idx}`,
           widget,
           x: tx,
-          y: barRect.y,
+          y: ty,
           w: tw,
-          h: barRect.h,
+          h: th,
           subKind: 'tab',
           subIndex: idx,
         });
@@ -2127,7 +2374,7 @@ function drawWidget(
         ctx.beginPath();
         ctx.rect(bodyRect.x, bodyRect.y, bodyRect.w, bodyRect.h);
         ctx.clip();
-        layoutAndDrawChildren(activeTab.widgets, activeTab, styles, bodyRect, `${pathKey}.tab${activeIdx}`, env);
+        layoutAndDrawChildren(activeTab.widgets, activeTab, styles, bodyRect, `${pathKey}.tab${activeIdx}`, env, childInherited);
         ctx.restore();
       }
       break;
@@ -2143,7 +2390,7 @@ function drawWidget(
         ctx.save();
         roundedRectPath(ctx, rect.x, rect.y, rect.w, rect.h, radius);
         ctx.clip();
-        layoutAndDrawChildren(tile.widgets, tile, styles, innerRect, `${pathKey}.tile${activeIdx}`, env);
+        layoutAndDrawChildren(tile.widgets, tile, styles, innerRect, `${pathKey}.tile${activeIdx}`, env, childInherited);
         ctx.restore();
       }
       if (tiles.length > 1) {
@@ -2277,9 +2524,12 @@ export function renderEmulatedScreen(
   options?: { onAssetLoaded?: () => void }
 ): EmulatorFrameResult {
   const page = config.pages.find((p) => p.id === pageId) || config.pages[0];
+  const pageTheme = config.theme?.page || {};
   const rawScreenBg = page?.bg_color !== undefined
     ? page.bg_color
-    : (config.bg_color !== undefined ? config.bg_color : config.disp_bg_color);
+    : (pageTheme.bg_color !== undefined
+      ? pageTheme.bg_color
+      : (config.bg_color !== undefined ? config.bg_color : config.disp_bg_color));
   const screenBgHex = rawScreenBg !== undefined
     ? parseHexColor(rawScreenBg, config.colors)
     : '#ffffff';
@@ -2302,21 +2552,29 @@ export function renderEmulatedScreen(
     onAssetLoaded: options?.onAssetLoaded,
   };
 
+  const rootInherited: InheritedTextStyle = {
+    color: config.text_color !== undefined ? parseHexColor(config.text_color, config.colors) : undefined,
+    fontId: config.text_font,
+  };
+
   if (page && Array.isArray(page.widgets)) {
-    const padL = page.pad_left ?? page.pad_all ?? 0;
-    const padR = page.pad_right ?? page.pad_all ?? 0;
-    const padT = page.pad_top ?? page.pad_all ?? 0;
-    const padB = page.pad_bottom ?? page.pad_all ?? 0;
+    const padL = getSidePad(page, pageTheme, 'left', 0);
+    const padR = getSidePad(page, pageTheme, 'right', 0);
+    const padT = getSidePad(page, pageTheme, 'top', 0);
+    const padB = getSidePad(page, pageTheme, 'bottom', 0);
     const pageInner: Rect = {
       x: padL,
       y: padT,
       w: Math.max(0, width - padL - padR),
       h: Math.max(0, height - padT - padB),
     };
-    const pageTextColor = page.text_color !== undefined
-      ? parseHexColor(page.text_color, config.colors)
-      : undefined;
-    layoutAndDrawChildren(page.widgets, page, {}, pageInner, 'p', env, pageTextColor);
+    const rawPageTextColor = page.text_color ?? pageTheme.text_color ?? config.text_color;
+    const pageInherited: InheritedTextStyle = {
+      color: rawPageTextColor !== undefined ? parseHexColor(rawPageTextColor, config.colors) : undefined,
+      fontId: page.text_font ?? pageTheme.text_font ?? config.text_font,
+      align: page.text_align ?? pageTheme.text_align,
+    };
+    layoutAndDrawChildren(page.widgets, page, pageTheme, pageInner, 'p', env, pageInherited);
   }
 
   // Render top_layer above page content (always full-screen bounds, matches LVGL lv_layer_top)
@@ -2327,7 +2585,8 @@ export function renderEmulatedScreen(
       {},
       { x: 0, y: 0, w: width, h: height },
       'top',
-      env
+      env,
+      rootInherited
     );
   }
 

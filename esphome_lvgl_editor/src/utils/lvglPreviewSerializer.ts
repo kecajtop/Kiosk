@@ -179,6 +179,13 @@ function mergedStyles(widget: Widget, config: LVGLConfig): Record<string, any> {
   return merged;
 }
 
+function getPadSide(src: any, styles: any, side: 'top' | 'right' | 'bottom' | 'left'): number | undefined {
+  const k = `pad_${side}`;
+  const axis = (side === 'top' || side === 'bottom') ? 'pad_ver' : 'pad_hor';
+  const val = src?.[k] ?? styles?.[k] ?? src?.[axis] ?? styles?.[axis] ?? src?.pad_all ?? styles?.pad_all;
+  return typeof val === 'number' && Number.isFinite(val) ? val : undefined;
+}
+
 function serializeChildrenWithLayout(
   children: Widget[],
   containerSource: any,
@@ -187,14 +194,21 @@ function serializeChildrenWithLayout(
   innerH: number,
   config: LVGLConfig,
   fontRegistry: ReturnType<typeof getFontRegistry>,
-  skipped: Set<string>
+  skipped: Set<string>,
+  inherited?: { textColor?: string; textFont?: string }
 ): PreviewNode[] {
   const layout = parseLayoutInfo(containerSource, containerStyles);
   const visibleChildren = children.filter(c => !c.hidden);
+  const flowChildren = layout.mode
+    ? visibleChildren.filter(c => !(c as any).ignore_layout && !(c as any).floating)
+    : visibleChildren;
+  const floatingChildren = layout.mode
+    ? visibleChildren.filter(c => Boolean((c as any).ignore_layout || (c as any).floating))
+    : [];
 
   if (layout.mode === 'grid') {
-    const colSizes = resolveGridTracks(layout.gridColsRaw || [], innerW, layout.columnGap, visibleChildren.length);
-    const rowSizes = resolveGridTracks(layout.gridRowsRaw || [], innerH, layout.rowGap, Math.ceil(visibleChildren.length / Math.max(1, colSizes.length)));
+    const colSizes = resolveGridTracks(layout.gridColsRaw || [], innerW, layout.columnGap, Math.max(1, flowChildren.length));
+    const rowSizes = resolveGridTracks(layout.gridRowsRaw || [], innerH, layout.rowGap, Math.ceil(Math.max(1, flowChildren.length) / Math.max(1, colSizes.length)));
     const colOffsets: number[] = [];
     let cx = 0;
     for (const cw of colSizes) { colOffsets.push(cx); cx += cw + layout.columnGap; }
@@ -202,7 +216,7 @@ function serializeChildrenWithLayout(
     let cy = 0;
     for (const rh of rowSizes) { rowOffsets.push(cy); cy += rh + layout.rowGap; }
 
-    return visibleChildren
+    const gridNodes = flowChildren
       .map((child, idx) => {
         const cw = child as any;
         const colPos = typeof cw.grid_cell_column_pos === 'number' ? cw.grid_cell_column_pos : (idx % Math.max(1, colSizes.length));
@@ -219,7 +233,7 @@ function serializeChildrenWithLayout(
         }
         const cellX = colOffsets[Math.min(colPos, Math.max(0, colOffsets.length - 1))] ?? 0;
         const cellY = rowOffsets[Math.min(rowPos, Math.max(0, rowOffsets.length - 1))] ?? 0;
-        const node = serializeWidget(child, config, fontRegistry, Math.round(cellW), Math.round(cellH), skipped);
+        const node = serializeWidget(child, config, fontRegistry, Math.round(cellW), Math.round(cellH), skipped, inherited);
         if (!node) return null;
         node.x = Math.round(cellX);
         node.y = Math.round(cellY);
@@ -229,21 +243,25 @@ function serializeChildrenWithLayout(
         return node;
       })
       .filter((n): n is PreviewNode => n !== null);
+    const floatNodes = floatingChildren
+      .map((child) => serializeWidget(child, config, fontRegistry, innerW, innerH, skipped, inherited))
+      .filter((n): n is PreviewNode => n !== null);
+    return [...gridNodes, ...floatNodes];
   }
 
   if (layout.mode === 'flex') {
     const isCol = layout.flexDirection === 'column' || layout.flexDirection === 'column-reverse';
     const gap = isCol ? layout.rowGap : layout.columnGap;
-    const totalGap = Math.max(0, visibleChildren.length - 1) * gap;
-    const totalGrow = visibleChildren.reduce((s, c) => s + (typeof (c as any).flex_grow === 'number' ? (c as any).flex_grow : 0), 0);
+    const totalGap = Math.max(0, flowChildren.length - 1) * gap;
+    const totalGrow = flowChildren.reduce((s, c) => s + (typeof (c as any).flex_grow === 'number' ? (c as any).flex_grow : 0), 0);
 
     // Pre-pass to measure explicit sizes along main axis
-    const items = visibleChildren.map((child) => {
+    const items = flowChildren.map((child) => {
       const cStyles = mergedStyles(child, config);
       const rawW = child.width ?? cStyles.width;
       const rawH = child.height ?? cStyles.height;
       const grow = typeof (child as any).flex_grow === 'number' ? (child as any).flex_grow : 0;
-      const defMain = isCol ? 36 : Math.max(40, Math.floor((innerW - totalGap) / Math.max(1, visibleChildren.length)));
+      const defMain = isCol ? 36 : Math.max(40, Math.floor((innerW - totalGap) / Math.max(1, flowChildren.length)));
       const mainPx = grow > 0 ? 0 : resolveDimPx(isCol ? rawH : rawW, isCol ? innerH : innerW, defMain);
       return { child, grow, mainPx };
     });
@@ -260,12 +278,12 @@ function serializeChildrenWithLayout(
     else if (layout.justifyContent === 'space-evenly') { stepGap = gap + freeSpace / (items.length + 1); cursor = freeSpace / (items.length + 1); }
     else if (layout.justifyContent === 'space-around' && items.length > 0) { const s = freeSpace / items.length; cursor = s / 2; stepGap = gap + s; }
 
-    return items
+    const flexNodes = items
       .map((it) => {
         const mainSize = Math.round(it.grow > 0 && totalGrow > 0 ? (it.grow / totalGrow) * remMain : it.mainPx);
         const slotW = isCol ? innerW : mainSize;
         const slotH = isCol ? mainSize : innerH;
-        const node = serializeWidget(it.child, config, fontRegistry, slotW, slotH, skipped);
+        const node = serializeWidget(it.child, config, fontRegistry, slotW, slotH, skipped, inherited);
         if (!node) return null;
         if (isCol) {
           node.y = Math.round(cursor);
@@ -293,10 +311,14 @@ function serializeChildrenWithLayout(
         return node;
       })
       .filter((n): n is PreviewNode => n !== null);
+    const floatNodes = floatingChildren
+      .map((child) => serializeWidget(child, config, fontRegistry, innerW, innerH, skipped, inherited))
+      .filter((n): n is PreviewNode => n !== null);
+    return [...flexNodes, ...floatNodes];
   }
 
   return visibleChildren
-    .map((child) => serializeWidget(child, config, fontRegistry, innerW, innerH, skipped))
+    .map((child) => serializeWidget(child, config, fontRegistry, innerW, innerH, skipped, inherited))
     .filter((n): n is PreviewNode => n !== null);
 }
 
@@ -306,7 +328,8 @@ function serializeWidget(
   fontRegistry: ReturnType<typeof getFontRegistry>,
   parentWidth: number,
   parentHeight: number,
-  skipped: Set<string>
+  skipped: Set<string>,
+  inherited?: { textColor?: string; textFont?: string }
 ): PreviewNode | null {
   if (widget.hidden) return null;
   if (!SUPPORTED_TYPES.has(widget.type)) {
@@ -340,7 +363,7 @@ function serializeWidget(
   if (opa !== undefined) {
     node.bg_opa = Math.round(parseOpacity(opa) * 255);
   }
-  const textColor = w.text_color ?? styles.text_color;
+  const textColor = w.text_color ?? styles.text_color ?? inherited?.textColor;
   if (textColor !== undefined) {
     const hex = toHex(textColor, colorMap);
     if (hex) node.text_color = hex;
@@ -360,11 +383,11 @@ function serializeWidget(
   if (padAll !== undefined) node.pad_all = padAll;
   (['top', 'right', 'bottom', 'left'] as const).forEach(side => {
     const key = `pad_${side}` as const;
-    const value = w[key] !== undefined ? w[key] : styles[key];
+    const value = getPadSide(w, styles, side);
     if (value !== undefined) (node as any)[key] = value;
   });
 
-  const fontId = w.text_font || styles.text_font;
+  const fontId = w.text_font || styles.text_font || inherited?.textFont;
   const fontPx = resolveFontPx(fontId, fontRegistry);
   if (fontPx !== undefined) node.text_font = fontPx;
 
@@ -506,7 +529,7 @@ function serializeWidget(
     }
   }
 
-  if (widget.type === 'obj' && Array.isArray(w.widgets)) {
+  if ((widget.type === 'obj' || widget.type === 'arc') && Array.isArray(w.widgets)) {
     const padL = node.pad_left ?? node.pad_all ?? 0;
     const padR = node.pad_right ?? node.pad_all ?? 0;
     const padT = node.pad_top ?? node.pad_all ?? 0;
@@ -514,6 +537,10 @@ function serializeWidget(
     const bdr = node.border_width ?? 0;
     const objInnerW = Math.max(0, (node.width ?? parentWidth) - padL - padR - bdr * 2);
     const objInnerH = Math.max(0, (node.height ?? parentHeight) - padT - padB - bdr * 2);
+    const childInh = {
+      textColor: node.text_color ?? inherited?.textColor,
+      textFont: fontId,
+    };
     const children = serializeChildrenWithLayout(
       w.widgets,
       w,
@@ -522,7 +549,8 @@ function serializeWidget(
       objInnerH,
       config,
       fontRegistry,
-      skipped
+      skipped,
+      childInh
     );
     if (children.length) node.children = children;
   }
@@ -536,25 +564,36 @@ export function serializePageForPreview(
   displaySize: { width: number; height: number } = { width: 320, height: 240 }
 ): PreviewScene {
   const page = config.pages.find(p => p.id === pageId);
+  const pageTheme = config.theme?.page || {};
   const fontRegistry = getFontRegistry(config.fonts);
   const skipped = new Set<string>();
 
-  const padL = page?.pad_left ?? page?.pad_all ?? 0;
-  const padR = page?.pad_right ?? page?.pad_all ?? 0;
-  const padT = page?.pad_top ?? page?.pad_all ?? 0;
-  const padB = page?.pad_bottom ?? page?.pad_all ?? 0;
+  const padL = getPadSide(page, pageTheme, 'left') ?? 0;
+  const padR = getPadSide(page, pageTheme, 'right') ?? 0;
+  const padT = getPadSide(page, pageTheme, 'top') ?? 0;
+  const padB = getPadSide(page, pageTheme, 'bottom') ?? 0;
   const innerW = Math.max(0, displaySize.width - padL - padR);
   const innerH = Math.max(0, displaySize.height - padT - padB);
+
+  const pageInh = {
+    textColor: toHex(page?.text_color ?? pageTheme.text_color ?? config.text_color, config.colors),
+    textFont: page?.text_font ?? pageTheme.text_font ?? config.text_font,
+  };
+  const topInh = {
+    textColor: toHex(config.text_color, config.colors),
+    textFont: config.text_font,
+  };
 
   const pageWidgets = serializeChildrenWithLayout(
     page?.widgets || [],
     page || {},
-    {},
+    pageTheme,
     innerW,
     innerH,
     config,
     fontRegistry,
-    skipped
+    skipped,
+    pageInh
   );
   // Apply page padding offset to top-level page widgets if page has explicit padding
   if (padL || padT) {
@@ -568,12 +607,14 @@ export function serializePageForPreview(
 
   // Include top_layer widgets rendered above the page (matches LVGL lv_layer_top)
   const topLayerWidgets = (config.top_layer?.widgets || [])
-    .map(w => serializeWidget(w, config, fontRegistry, displaySize.width, displaySize.height, skipped))
+    .map(w => serializeWidget(w, config, fontRegistry, displaySize.width, displaySize.height, skipped, topInh))
     .filter((n): n is PreviewNode => n !== null);
 
   const rawBg = page?.bg_color !== undefined
     ? page.bg_color
-    : (config.bg_color !== undefined ? config.bg_color : config.disp_bg_color);
+    : (pageTheme.bg_color !== undefined
+      ? pageTheme.bg_color
+      : (config.bg_color !== undefined ? config.bg_color : config.disp_bg_color));
   return {
     screen_bg_color: toHex(rawBg, config.colors) ?? '#ffffff',
     widgets: [...pageWidgets, ...topLayerWidgets],

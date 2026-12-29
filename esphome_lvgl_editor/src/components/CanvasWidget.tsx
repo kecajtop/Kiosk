@@ -2,7 +2,7 @@ import React, { useRef, useEffect, useLayoutEffect, useState } from 'react';
 import { Widget } from '../types/widgets';
 import { useEditorStore } from '../store/editorStore';
 import { parseHexColor, parseOpacity, colorWithAlpha, parseRadiusCss } from '../utils/colorUtils';
-import { getFontRegistry } from '../utils/fontRegistry';
+import { getFontRegistry, ensureGlyphFontsForText } from '../utils/fontRegistry';
 import { measurePreviewText, resolvePreviewFont } from '../utils/textMetrics';
 import { normalizeStyleNames } from '../utils/yamlConverter';
 import { LayoutMode, parseLayoutInfo, computeGridCellCss, resolveDimPx } from '../utils/lvglLayout';
@@ -15,6 +15,9 @@ interface CanvasWidgetProps {
   widgetPath?: string;
   inLayoutMode?: LayoutMode;
   defaultTextColor?: string;
+  defaultTextFont?: string;
+  defaultTextAlign?: string;
+  isDark?: boolean;
   parentBounds?: {
     width: number;
     height: number;
@@ -30,6 +33,9 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
   widgetPath,
   inLayoutMode = null,
   defaultTextColor,
+  defaultTextFont,
+  defaultTextAlign,
+  isDark = false,
   parentBounds
 }) => {
   const { updateWidget, updateNestedWidget, selectWidget, selectWidgetByPath, selectedWidgetPath, displaySize, previewScale, previewMode, updateTopLayerWidget, snapToGrid, snapSize, config, editMode, currentPageId, setCurrentPage } = useEditorStore();
@@ -122,19 +128,96 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
   // Font registry (rebuilt only when config.fonts changes)
   const fontRegistry = getFontRegistry(config.fonts);
 
-  /** Resolve a font-id to CSS-ready { fontSize, fontFamily } */
-  const resolveFont = (fontId: string | undefined): { fontSize: string; fontFamily: string } => {
+  /** Resolve a font-id to CSS-ready { fontSize, fontFamily, fontWeight, fontStyle, hasIcons } */
+  const resolveFont = (fontId: string | undefined): { fontSize: string; fontFamily: string; fontWeight: string; fontStyle: 'normal' | 'italic'; hasIcons: boolean } => {
     if (fontId) {
       const entry = fontRegistry.get(fontId);
-      if (entry) return { fontSize: `${entry.size}px`, fontFamily: entry.fontFamily };
+      if (entry) {
+        return {
+          fontSize: `${entry.size}px`,
+          fontFamily: entry.fontFamily,
+          fontWeight: entry.weight,
+          fontStyle: entry.italic ? 'italic' : 'normal',
+          hasIcons: entry.hasIcons,
+        };
+      }
     }
     const fallback = resolvePreviewFont(fontId, config.fonts);
-    return { fontSize: fallback.fontSize, fontFamily: fallback.fontFamily };
+    return {
+      fontSize: fallback.fontSize,
+      fontFamily: fallback.fontFamily,
+      fontWeight: fallback.fontWeight,
+      fontStyle: fallback.fontStyle,
+      hasIcons: fallback.hasIcons,
+    };
+  };
+
+  const getMergedPart = (partKey: string): Record<string, any> => {
+    const merged: Record<string, any> = {};
+    const fromStyle = appliedStyles[partKey];
+    if (fromStyle && typeof fromStyle === 'object') {
+      if (fromStyle.styles && config.style_definitions) {
+        normalizeStyleNames(fromStyle.styles).forEach((sn) => {
+          const def = config.style_definitions?.find((s) => s.id === sn);
+          if (def) Object.assign(merged, def);
+        });
+      }
+      Object.assign(merged, fromStyle);
+    }
+    const fromWidget = (widget as any)[partKey];
+    if (fromWidget && typeof fromWidget === 'object') {
+      if (fromWidget.styles && config.style_definitions) {
+        normalizeStyleNames(fromWidget.styles).forEach((sn) => {
+          const def = config.style_definitions?.find((s) => s.id === sn);
+          if (def) Object.assign(merged, def);
+        });
+      }
+      Object.assign(merged, fromWidget);
+    }
+    return merged;
+  };
+
+  const hasBtnCtrl = (control: unknown, flag: string): boolean => {
+    if (!control) return false;
+    const target = flag.toLowerCase();
+    if (typeof control === 'object' && !Array.isArray(control)) {
+      const obj = control as Record<string, any>;
+      return obj[target] === true || obj[target.toUpperCase()] === true;
+    }
+    const items = Array.isArray(control) ? control : String(control).split(/[|,\s]+/);
+    return items.some((tok) => String(tok).trim().toLowerCase() === target);
+  };
+
+  const renderRecolorText = (rawText: string, recolorOn: boolean, textAlpha: number): React.ReactNode => {
+    if (!recolorOn || !rawText.includes('#')) return rawText;
+    const parts: React.ReactNode[] = [];
+    const re = /#([0-9a-fA-F]{6})\s+([^#]*)#/g;
+    let last = 0;
+    let m: RegExpExecArray | null;
+    let key = 0;
+    while ((m = re.exec(rawText)) !== null) {
+      if (m.index > last) parts.push(rawText.slice(last, m.index));
+      parts.push(
+        <span key={key++} style={{ color: colorWithAlpha(`#${m[1]}`, textAlpha, config.colors) }}>
+          {m[2]}
+        </span>
+      );
+      last = re.lastIndex;
+    }
+    if (last < rawText.length) parts.push(rawText.slice(last));
+    return parts.length ? parts : rawText;
   };
 
   const getSidePadding = (side: 'top' | 'right' | 'bottom' | 'left') => {
     const specificKey = `pad_${side}`;
-    return (widget as any)[specificKey] ?? appliedStyles[specificKey] ?? (widget as any).pad_all ?? appliedStyles.pad_all ?? 0;
+    const axisKey = (side === 'top' || side === 'bottom') ? 'pad_ver' : 'pad_hor';
+    return (widget as any)[specificKey]
+      ?? appliedStyles[specificKey]
+      ?? (widget as any)[axisKey]
+      ?? appliedStyles[axisKey]
+      ?? (widget as any).pad_all
+      ?? appliedStyles.pad_all
+      ?? 0;
   };
 
   const getPaddingStyle = () => ({
@@ -144,13 +227,15 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
     paddingLeft: `${getSidePadding('left')}px`,
   });
 
-  const measureTextBlock = (text: string, fontId: string | undefined, extraPadding = { x: 8, y: 4 }, forceUppercase = false) => measurePreviewText({
+  const measureTextBlock = (text: string, fontId: string | undefined, extraPadding = { x: 0, y: 0 }, forceUppercase = false) => measurePreviewText({
     text,
     fontId,
     fonts: config.fonts,
     textLetterSpace: (widget as any).text_letter_space ?? appliedStyles.text_letter_space,
     textLineSpace: (widget as any).text_line_space ?? appliedStyles.text_line_space,
     padAll: (widget as any).pad_all ?? appliedStyles.pad_all,
+    padVer: (widget as any).pad_ver ?? appliedStyles.pad_ver,
+    padHor: (widget as any).pad_hor ?? appliedStyles.pad_hor,
     padTop: (widget as any).pad_top ?? appliedStyles.pad_top,
     padRight: (widget as any).pad_right ?? appliedStyles.pad_right,
     padBottom: (widget as any).pad_bottom ?? appliedStyles.pad_bottom,
@@ -160,17 +245,19 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
     forceUppercase,
   });
 
-  const toPx = (value: string | undefined) => {
-    const parsed = Number.parseFloat(value || '0');
-    return Number.isFinite(parsed) ? parsed : 0;
-  };
-
   const getWidgetSidePadding = (targetWidget: Widget, targetStyles: any, side: 'top' | 'right' | 'bottom' | 'left') => {
     const specificKey = `pad_${side}`;
-    return (targetWidget as any)[specificKey] ?? targetStyles[specificKey] ?? (targetWidget as any).pad_all ?? targetStyles.pad_all ?? 0;
+    const axisKey = (side === 'top' || side === 'bottom') ? 'pad_ver' : 'pad_hor';
+    return (targetWidget as any)[specificKey]
+      ?? targetStyles[specificKey]
+      ?? (targetWidget as any)[axisKey]
+      ?? targetStyles[axisKey]
+      ?? (targetWidget as any).pad_all
+      ?? targetStyles.pad_all
+      ?? 0;
   };
 
-  const measureTextBlockForWidget = (targetWidget: Widget, text: string, fontId: string | undefined, extraPadding = { x: 8, y: 4 }, forceUppercase = false) => {
+  const measureTextBlockForWidget = (targetWidget: Widget, text: string, fontId: string | undefined, extraPadding = { x: 0, y: 0 }, forceUppercase = false) => {
     const targetStyles = getMergedStylesForWidget(targetWidget);
     return measurePreviewText({
       text,
@@ -179,6 +266,8 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
       textLetterSpace: (targetWidget as any).text_letter_space ?? targetStyles.text_letter_space,
       textLineSpace: (targetWidget as any).text_line_space ?? targetStyles.text_line_space,
       padAll: (targetWidget as any).pad_all ?? targetStyles.pad_all,
+      padVer: (targetWidget as any).pad_ver ?? targetStyles.pad_ver,
+      padHor: (targetWidget as any).pad_hor ?? targetStyles.pad_hor,
       padTop: (targetWidget as any).pad_top ?? targetStyles.pad_top,
       padRight: (targetWidget as any).pad_right ?? targetStyles.pad_right,
       padBottom: (targetWidget as any).pad_bottom ?? targetStyles.pad_bottom,
@@ -543,7 +632,7 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
     const measuredHeight = (widget as any)._measuredHeight;
 
     if (widget.type === 'label') {
-      const measured = measureTextBlock(widget.text || '', appliedStyles.text_font || widget.text_font, { x: 8, y: 2 });
+      const measured = measureTextBlock(widget.text || '', widget.text_font || appliedStyles.text_font || defaultTextFont, { x: 0, y: 0 });
       return {
         width: hasExplicitWidth ? widget.width : (measuredWidth ?? measured.width),
         height: hasExplicitHeight ? widget.height : (measuredHeight ?? measured.height),
@@ -552,7 +641,7 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
 
     if (widget.type === 'button') {
       const buttonText: string = widget.widgets?.[0] && 'text' in widget.widgets[0] ? (widget.widgets[0].text || 'BUTTON') : 'BUTTON';
-      const measured = measureTextBlock(buttonText, appliedStyles.text_font || widget.text_font, { x: 36, y: 16 }, true);
+      const measured = measureTextBlock(buttonText, widget.text_font || appliedStyles.text_font || defaultTextFont, { x: 24, y: 12 }, false);
       return {
         width: hasExplicitWidth ? widget.width : (measuredWidth ?? measured.width),
         height: hasExplicitHeight ? widget.height : Math.max(measuredHeight ?? measured.height, 36),
@@ -729,8 +818,8 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
             const newTop = currentTop + deltaY;
             newY = newTop - (canvasHeight - widgetHeight);
           }
-          // For vertical MID/CENTER alignment
-          else if ((align === 'CENTER' || align.includes('MID') || align.includes('_LEFT') || align.includes('_RIGHT')) && !align.includes('OUT_')) {
+          // For vertical MID/CENTER alignment (exclude TOP_MID / BOTTOM_MID / OUT_*)
+          else if ((align === 'CENTER' || (align.includes('MID') && !align.includes('TOP') && !align.includes('BOTTOM'))) && !align.includes('OUT_')) {
             const currentTop = (canvasHeight - widgetHeight) / 2 + dragStart.origY;
             const newTop = currentTop + deltaY;
             newY = newTop - (canvasHeight - widgetHeight) / 2;
@@ -799,19 +888,19 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
     const effectiveBorderWidth = widget.border_width ?? appliedStyles.border_width;
     const effectiveBorderOpa = (widget as any).border_opa ?? appliedStyles.border_opa;
     const effectiveRadius = widget.radius ?? appliedStyles.radius;
-    const effectiveTextFont = widget.text_font || appliedStyles.text_font;
+    const effectiveTextFont = widget.text_font || appliedStyles.text_font || defaultTextFont;
+    const effectiveTextAlign = widget.text_align ?? appliedStyles.text_align ?? defaultTextAlign;
     const effectiveBgGradColor = (widget as any).bg_grad_color ?? appliedStyles.bg_grad_color;
     const effectiveBgGradDir = (widget as any).bg_grad_dir ?? appliedStyles.bg_grad_dir;
     const effectiveBgOpa = (widget as any).bg_opa ?? appliedStyles.bg_opa;
     const effectiveTextOpa = (widget as any).text_opa ?? appliedStyles.text_opa;
     const effectiveWholeOpa = (widget as any).opa ?? widget.opacity ?? appliedStyles.opa;
-    const effectivePadAll = appliedStyles.pad_all ?? 0;
-    const fontEntry = effectiveTextFont ? fontRegistry.get(effectiveTextFont) : undefined;
-    const usesIconFont = Boolean(fontEntry?.hasIcons);
+    const resolvedFont = resolveFont(effectiveTextFont);
+    const usesIconFont = resolvedFont.hasIcons;
 
-    const BOX_LIKE_TYPES = new Set(['obj', 'msgbox']);
+    const BOX_LIKE_TYPES = new Set(['obj', 'msgbox', 'tabview', 'tileview']);
     const LIGHT_TEXT_ON_DEFAULT_BG_TYPES = new Set(['button']);
-    const ROUNDED_BY_DEFAULT_TYPES = new Set(['obj', 'msgbox', 'button', 'bar', 'dropdown', 'textarea', 'spinbox']);
+    const ROUNDED_BY_DEFAULT_TYPES = new Set(['obj', 'msgbox', 'button', 'bar', 'dropdown', 'textarea', 'spinbox', 'roller']);
 
     // CRITICAL LVGL SEMANTICS:
     // `bg_opa` ONLY controls the background alpha (rgba), NEVER the opacity of child widgets!
@@ -823,20 +912,27 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
     const textAlpha = effectiveTextOpa !== undefined ? parseOpacity(effectiveTextOpa) : 1;
     const wholeWidgetOpacity = effectiveWholeOpa !== undefined ? parseOpacity(effectiveWholeOpa) : 1;
 
+    const defaultBoxBg = isDark ? '#1e2228' : '#ffffff';
+    const defaultBorderCol = isDark ? '#3a414c' : '#d6dae0';
+    const defaultFallbackText = isDark ? '#e6ebf2' : '#1a1a2e';
+
     const rawBgBase = effectiveBgColor !== undefined
       ? effectiveBgColor
-      : (BOX_LIKE_TYPES.has(widget.type) ? '#ffffff' : undefined);
+      : (BOX_LIKE_TYPES.has(widget.type) ? defaultBoxBg : undefined);
     const bgColorStr = rawBgBase !== undefined
       ? colorWithAlpha(rawBgBase, bgAlpha, config.colors)
       : 'transparent';
 
     const rawTextBase = effectiveTextColor !== undefined
       ? effectiveTextColor
-      : (defaultTextColor ?? (LIGHT_TEXT_ON_DEFAULT_BG_TYPES.has(widget.type) ? '#ffffff' : '#1a1a2e'));
+      : (LIGHT_TEXT_ON_DEFAULT_BG_TYPES.has(widget.type) ? '#ffffff' : (defaultTextColor ?? defaultFallbackText));
     const textColorStr = colorWithAlpha(rawTextBase, textAlpha, config.colors);
+    const childDefaultTextColor = effectiveTextColor !== undefined
+      ? textColorStr
+      : (widget.type === 'button' ? textColorStr : defaultTextColor);
 
     const borderColorStr = colorWithAlpha(
-      effectiveBorderColor !== undefined ? effectiveBorderColor : '#555555',
+      effectiveBorderColor !== undefined ? effectiveBorderColor : defaultBorderCol,
       borderAlpha,
       config.colors
     );
@@ -908,47 +1004,26 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
     switch (widget.type) {
       case 'label': {
         const labelText = widget.text || '';
-        const labelMetrics = measureTextBlock(labelText, effectiveTextFont, { x: 8, y: 2 });
-        const { fontSize, fontFamily: labelFontFamily, fontSizePx, lineHeight, letterSpace } = labelMetrics;
-        const fontWeight = usesIconFont ? '400' : (fontSizePx >= 20 ? '600' : '400');
+        ensureGlyphFontsForText(labelText);
+        const labelMetrics = measureTextBlock(labelText, effectiveTextFont, { x: 0, y: 0 });
+        const { fontSize, fontFamily: labelFontFamily, fontWeight, fontStyle, lineHeight, letterSpace } = labelMetrics;
+        const recolorOn = Boolean((widget as any).recolor || appliedStyles.recolor);
+        const longMode = String((widget as any).long_mode ?? appliedStyles.long_mode ?? 'WRAP').toUpperCase();
 
-        // Determine text justification based on align / text_align
-        const align = widget.align?.toUpperCase() || '';
-        let horizontalAlign = 'flex-start';
-        let verticalAlign = 'flex-start';
-        let textAlign: 'left' | 'center' | 'right' = 'left';
-
-        if (align.includes('RIGHT')) {
-          horizontalAlign = 'flex-end';
-          textAlign = 'right';
-        } else if (align.includes('CENTER') || align.includes('_MID')) {
-          horizontalAlign = 'center';
-          textAlign = 'center';
-        } else if (align.includes('LEFT')) {
-          horizontalAlign = 'flex-start';
-          textAlign = 'left';
-        }
-
-        if (align.includes('BOTTOM')) {
-          verticalAlign = 'flex-end';
-        } else if (align === 'CENTER' || (align.includes('MID') && !align.includes('TOP') && !align.includes('BOTTOM'))) {
-          verticalAlign = 'center';
-        } else if (align.includes('TOP')) {
-          verticalAlign = 'flex-start';
-        }
-
-        const effectiveTextAlign = (widget.text_align ?? appliedStyles.text_align)?.toLowerCase();
-        if (effectiveTextAlign) {
-          textAlign = effectiveTextAlign === 'right' ? 'right' :
-                     effectiveTextAlign === 'center' ? 'center' : 'left';
-          horizontalAlign = effectiveTextAlign === 'right' ? 'flex-end' :
-                           effectiveTextAlign === 'center' ? 'center' : 'flex-start';
-        }
+        // True LVGL text_align: defaults to LEFT (AUTO), NEVER inferred from widget.align!
+        const textAlignLower = effectiveTextAlign?.toLowerCase();
+        const textAlign: 'left' | 'center' | 'right' =
+          textAlignLower === 'right' ? 'right' :
+          textAlignLower === 'center' ? 'center' : 'left';
+        const horizontalAlign =
+          textAlign === 'right' ? 'flex-end' :
+          textAlign === 'center' ? 'center' : 'flex-start';
 
         const styleApplied = new Set<string>((widget as any)._styleApplied || []);
         const hasExplicitW = Boolean((widget as any)._explicitWidth || (typeof widget.width === 'string' && widget.width !== 'SIZE_CONTENT' && !styleApplied.has('width')));
         const hasExplicitH = Boolean((widget as any)._explicitHeight || (typeof widget.height === 'string' && widget.height !== 'SIZE_CONTENT' && !styleApplied.has('height')));
         const hasLabelBg = effectiveBgColor !== undefined && bgAlpha > 0;
+        const isSingleLineClip = longMode === 'DOT' || longMode === 'CLIP' || longMode.startsWith('SCROLL');
         return (
           <div ref={contentRef} style={{
             backgroundColor: hasLabelBg ? bgColorStr : 'transparent',
@@ -959,26 +1034,29 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
             opacity: wholeWidgetOpacity,
             display: 'flex',
             justifyContent: horizontalAlign,
-            alignItems: verticalAlign,
+            alignItems: 'flex-start',
             ...getPaddingStyle(),
             color: textColorStr,
             fontWeight,
+            fontStyle,
             fontSize,
             fontFamily: labelFontFamily,
-            lineHeight: usesIconFont ? '1' : `${lineHeight}px`,
+            lineHeight: usesIconFont ? '1.05' : `${lineHeight}px`,
             letterSpacing: usesIconFont ? '0px' : `${letterSpace}px`,
             textAlign,
-            whiteSpace: hasExplicitW ? 'pre-wrap' : 'pre',
-            wordBreak: hasExplicitW ? 'break-word' : 'normal',
-            overflow: hasExplicitW ? 'hidden' : 'visible',
+            whiteSpace: hasExplicitW && !isSingleLineClip ? 'pre-wrap' : 'pre',
+            wordBreak: hasExplicitW && !isSingleLineClip ? 'break-word' : 'normal',
+            overflow: (hasExplicitW || isSingleLineClip) ? 'hidden' : 'visible',
+            textOverflow: longMode === 'DOT' ? 'ellipsis' : undefined,
             width: hasExplicitW ? '100%' : 'max-content',
             height: hasExplicitH ? '100%' : 'max-content',
             boxSizing: 'border-box',
             textRendering: 'geometricPrecision',
             WebkitFontSmoothing: 'antialiased',
-            textShadow: isTopLayer && !usesIconFont ? '0 1px 2px rgba(0,0,0,0.45)' : 'none'
           }}>
-            {labelText}
+            <span style={{ display: 'block', width: hasExplicitW ? '100%' : 'auto', overflow: longMode === 'DOT' ? 'hidden' : undefined, textOverflow: longMode === 'DOT' ? 'ellipsis' : undefined }}>
+              {renderRecolorText(labelText, recolorOn, textAlpha)}
+            </span>
           </div>
         );
       }
@@ -1046,7 +1124,10 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
                     widgetPath={childPath}
                     isTopLayer={isTopLayer}
                     inLayoutMode={btnLayout.mode}
-                    defaultTextColor={textColorStr}
+                    isDark={isDark}
+                    defaultTextColor={childDefaultTextColor}
+                    defaultTextFont={effectiveTextFont}
+                    defaultTextAlign={effectiveTextAlign}
                     isSelected={!previewMode && Boolean(childPath) && selectedWidgetPath === childPath}
                     parentBounds={{
                       width: btnInnerW,
@@ -1067,9 +1148,9 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
         const sMax = widget.max_value ?? 100;
         const sVal = widget.value ?? sMin;
         const sliderValue = sMax > sMin ? Math.max(0, Math.min(100, ((sVal - sMin) / (sMax - sMin)) * 100)) : 0;
-        const ind = (widget as any).indicator || {};
-        const kn = (widget as any).knob || {};
-        const trackBg = effectiveBgColor !== undefined ? backgroundStyle : '#cfe8f7';
+        const ind = getMergedPart('indicator');
+        const kn = getMergedPart('knob');
+        const trackBg = effectiveBgColor !== undefined ? backgroundStyle : (isDark ? '#2c3540' : '#cfe8f7');
         const indColor = ind.bg_color !== undefined ? parseHexColor(ind.bg_color, config.colors) : '#2f95e9';
         const knobOpa = kn.bg_opa !== undefined ? parseOpacity(kn.bg_opa) : 1;
         const knobColor = kn.bg_color !== undefined ? parseHexColor(kn.bg_color, config.colors) : indColor;
@@ -1129,13 +1210,13 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
 
       case 'switch': {
         const isOn = isWidgetInitiallyChecked(widget);
-        const ind = (widget as any).indicator || {};
+        const ind = getMergedPart('indicator');
         const indChecked = ind.checked && typeof ind.checked === 'object' ? ind.checked : {};
-        const kn = (widget as any).knob || {};
+        const kn = getMergedPart('knob');
         const activeColor = (indChecked.bg_color ?? ind.bg_color) !== undefined
           ? parseHexColor(indChecked.bg_color ?? ind.bg_color, config.colors)
           : '#2f95e9';
-        const offColor = effectiveBgColor !== undefined ? bgColorStr : '#d5dbe1';
+        const offColor = effectiveBgColor !== undefined ? bgColorStr : (isDark ? '#3a424d' : '#d5dbe1');
         const knobColor = kn.bg_color !== undefined ? parseHexColor(kn.bg_color, config.colors) : '#ffffff';
         return (
           <div
@@ -1172,7 +1253,7 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
       
       case 'checkbox': {
         const isChecked = isWidgetInitiallyChecked(widget);
-        const ind = (widget as any).indicator || {};
+        const ind = getMergedPart('indicator');
         const indChecked = ind.checked && typeof ind.checked === 'object' ? ind.checked : {};
         const activeCbCol = (indChecked.bg_color ?? ind.bg_color) !== undefined
           ? parseHexColor(indChecked.bg_color ?? ind.bg_color, config.colors)
@@ -1223,8 +1304,8 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
         const bMax = widget.max_value ?? 100;
         const bVal = widget.value ?? bMin;
         const barValue = bMax > bMin ? Math.max(0, Math.min(100, ((bVal - bMin) / (bMax - bMin)) * 100)) : 0;
-        const ind = (widget as any).indicator || {};
-        const trackBg = effectiveBgColor !== undefined ? backgroundStyle : '#cfe8f7';
+        const ind = getMergedPart('indicator');
+        const trackBg = effectiveBgColor !== undefined ? backgroundStyle : (isDark ? '#2c3540' : '#cfe8f7');
         const indColor = ind.bg_color !== undefined ? parseHexColor(ind.bg_color, config.colors) : '#2f95e9';
         const indGrad = ind.bg_grad_color !== undefined
           ? `linear-gradient(${ind.bg_grad_dir === 'VER' ? 'to bottom' : 'to right'}, ${indColor}, ${parseHexColor(ind.bg_grad_color, config.colors)})`
@@ -1282,15 +1363,15 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
         const endDeg = (widget.end_angle ?? 45) + rot;
         const sweep = ((endDeg - startDeg) % 360 + 360) % 360 || 360;
         const valDeg = startDeg + sweep * ratio;
-        const ind = (widget as any).indicator || {};
-        const kn = (widget as any).knob || {};
+        const ind = getMergedPart('indicator');
+        const kn = getMergedPart('knob');
         const arcW = Math.max(24, resolveDimPx(getAutoWidgetSize().width, boundsWidth, 100));
         const arcH = Math.max(24, resolveDimPx(getAutoWidgetSize().height, boundsHeight, 100));
         const rawTrackW = Math.max(1, Number(widget.arc_width ?? appliedStyles.arc_width ?? 10));
         const rawIndW = Math.max(1, Number(ind.arc_width ?? rawTrackW));
         const { cx, cy, r } = computeArcGeometry({ x: 0, y: 0, w: arcW, h: arcH }, startDeg, sweep, Math.max(rawTrackW, rawIndW));
         const trackAlpha = widget.arc_opa !== undefined ? parseOpacity(widget.arc_opa) : 1;
-        const trackColor = colorWithAlpha(widget.arc_color ?? appliedStyles.arc_color ?? '#d9dee3', trackAlpha, config.colors);
+        const trackColor = colorWithAlpha(widget.arc_color ?? appliedStyles.arc_color ?? (isDark ? '#2c3540' : '#d9dee3'), trackAlpha, config.colors);
         const indAlpha = ind.arc_opa !== undefined ? parseOpacity(ind.arc_opa) : 1;
         const indColor = colorWithAlpha(ind.arc_color ?? ind.bg_color ?? '#2f95e9', indAlpha, config.colors);
         const trackCap = widget.arc_rounded === false ? 'butt' : 'round';
@@ -1339,6 +1420,10 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
                   widget={childWidget}
                   widgetPath={childPath}
                   isTopLayer={isTopLayer}
+                  isDark={isDark}
+                  defaultTextColor={childDefaultTextColor}
+                  defaultTextFont={effectiveTextFont}
+                  defaultTextAlign={effectiveTextAlign}
                   isSelected={!previewMode && Boolean(childPath) && selectedWidgetPath === childPath}
                   parentBounds={{ width: arcW, height: arcH, offsetX: 0, offsetY: 0 }}
                 />
@@ -1348,15 +1433,20 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
         );
       }
 
-      case 'spinner':
+      case 'spinner': {
+        const spInd = getMergedPart('indicator');
+        const spTrack = parseHexColor((widget as any).arc_color ?? appliedStyles.arc_color ?? (isDark ? '#2c3540' : '#e6e9ed'), config.colors);
+        const spActive = parseHexColor(spInd.arc_color ?? '#2f95e9', config.colors);
+        const spW = Math.max(2, Number((widget as any).arc_width ?? appliedStyles.arc_width ?? 4));
         return (
           <div style={{
             ...commonStyle,
-            border: '4px solid #e6e9ed',
-            borderTop: '4px solid #2f95e9',
+            border: `${spW}px solid ${spTrack}`,
+            borderTop: `${spW}px solid ${spActive}`,
             borderRadius: '50%',
             animation: 'spin 1s linear infinite',
-            background: 'transparent'
+            background: 'transparent',
+            padding: 0
           }}>
             <style>{`
               @keyframes spin {
@@ -1366,13 +1456,14 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
             `}</style>
           </div>
         );
+      }
 
       case 'meter': {
         const meterBg = effectiveBgOpa !== undefined
-          ? colorWithAlpha(effectiveBgColor ?? '#ffffff', parseOpacity(effectiveBgOpa), config.colors)
-          : (effectiveBgColor !== undefined ? bgColorStr : '#ffffff');
+          ? colorWithAlpha(effectiveBgColor ?? (isDark ? '#181c22' : '#ffffff'), parseOpacity(effectiveBgOpa), config.colors)
+          : (effectiveBgColor !== undefined ? bgColorStr : (isDark ? '#181c22' : '#ffffff'));
         const meterBorderW = effectiveBorderWidth !== undefined ? Number(effectiveBorderWidth) : (meterBg === 'transparent' ? 0 : 1);
-        const meterBorderC = effectiveBorderColor !== undefined ? borderColorStr : '#d8d8d8';
+        const meterBorderC = effectiveBorderColor !== undefined ? borderColorStr : defaultBorderCol;
         return renderMeterPreview(meterBg, meterBorderC, meterBorderW, textColorStr);
       }
 
@@ -1467,6 +1558,10 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
                     widgetPath={childPath}
                     isTopLayer={isTopLayer}
                     inLayoutMode={objLayout.mode}
+                    isDark={isDark}
+                    defaultTextColor={childDefaultTextColor}
+                    defaultTextFont={effectiveTextFont}
+                    defaultTextAlign={effectiveTextAlign}
                     isSelected={!previewMode && Boolean(childPath) && selectedWidgetPath === childPath}
                     parentBounds={{
                       width: contentWidth,
@@ -1537,65 +1632,76 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
         );
       }
       
-      case 'textarea':
+      case 'textarea': {
+        const taBg = effectiveBgColor !== undefined ? backgroundStyle : defaultBoxBg;
+        const taBorderW = effectiveBorderWidth !== undefined ? Number(effectiveBorderWidth) : 1;
         return (
           <div style={{
             ...commonStyle,
             padding: '8px',
             alignItems: 'flex-start',
             justifyContent: 'flex-start',
-            fontSize: resolveFont(effectiveTextFont).fontSize,
-            fontFamily: resolveFont(effectiveTextFont).fontFamily,
-            background: '#ffffff',
-            color: '#1f1f1f',
+            fontSize: resolvedFont.fontSize,
+            fontFamily: resolvedFont.fontFamily,
+            fontWeight: resolvedFont.fontWeight,
+            background: taBg,
+            color: textColorStr,
             textAlign: 'left',
             overflow: 'auto',
             whiteSpace: 'pre-wrap',
             wordBreak: 'break-word',
-            border: '1px solid #d8dce0'
+            border: taBorderW > 0 ? `${taBorderW}px solid ${borderColorStr}` : 'none'
           }}>
-            {widget.text || widget.placeholder || 'Text Area...'}
+            {widget.text || (
+              <span style={{ opacity: 0.45 }}>{widget.placeholder || 'Text Area...'}</span>
+            )}
           </div>
         );
+      }
 
-      case 'spinbox':
+      case 'spinbox': {
         const spinbox = widget as any;
         const spinboxValue = Number(spinbox.value ?? 0);
         const digitCount = Math.max(1, Number(spinbox.digits ?? spinbox.digit_count ?? 3));
         const decimalPlaces = Math.max(0, Number(spinbox.decimal_places ?? 0));
         const spinboxWidth = digitCount + (decimalPlaces > 0 ? decimalPlaces + 1 : 0);
         const spinboxDisplay = spinboxValue.toFixed(decimalPlaces).padStart(spinboxWidth, '0');
+        const sbBg = effectiveBgColor !== undefined ? backgroundStyle : defaultBoxBg;
+        const sbBorderW = effectiveBorderWidth !== undefined ? Number(effectiveBorderWidth) : 1;
         return (
           <div style={{
             ...commonStyle,
             justifyContent: 'center',
             padding: '0 10px',
-            background: '#ffffff',
-            border: '1px solid #d8dce0',
-            borderRadius: 8,
-            fontFamily: resolveFont(effectiveTextFont).fontFamily,
-            fontSize: '15px',
+            background: sbBg,
+            border: sbBorderW > 0 ? `${sbBorderW}px solid ${borderColorStr}` : 'none',
+            borderRadius: radiusCss,
+            fontFamily: resolvedFont.fontFamily,
+            fontSize: resolvedFont.fontSize,
             fontWeight: 500,
             letterSpacing: '0.01em',
-            color: '#2b2b2b'
+            color: textColorStr
           }}>
             <span>{spinboxDisplay}</span>
           </div>
         );
+      }
 
-      case 'msgbox':
+      case 'msgbox': {
         const msgbox = widget as any;
+        const mbBg = effectiveBgColor !== undefined ? backgroundStyle : defaultBoxBg;
+        const mbBorderW = effectiveBorderWidth !== undefined ? Number(effectiveBorderWidth) : 1;
         return (
           <div style={{
             ...commonStyle,
             flexDirection: 'column',
             alignItems: 'stretch',
             justifyContent: 'flex-start',
-            background: '#ffffff',
-            color: '#222222',
-            border: '1px solid #d8dce0',
-            borderRadius: '8px',
-            boxShadow: '0 6px 18px rgba(0,0,0,0.18)',
+            background: mbBg,
+            color: textColorStr,
+            border: mbBorderW > 0 ? `${mbBorderW}px solid ${borderColorStr}` : 'none',
+            borderRadius: radiusCss,
+            boxShadow: boxShadowCss ?? '0 6px 18px rgba(0,0,0,0.28)',
             padding: '12px'
           }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
@@ -1622,7 +1728,8 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
               lineHeight: 1.25,
               marginBottom: '12px',
               whiteSpace: 'pre-wrap',
-              color: '#333333',
+              color: textColorStr,
+              opacity: 0.85,
               flex: 1
             }}>
               {msgbox.text || 'This is a sample messagebox.'}
@@ -1635,12 +1742,12 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
                     flex: 1,
                     minWidth: 0,
                     padding: '6px 8px',
-                    background: buttonIndex === 0 ? '#efefef' : '#f6f6f6',
-                    border: '1px solid #d4d7db',
+                    background: isDark ? '#2a313b' : (buttonIndex === 0 ? '#efefef' : '#f6f6f6'),
+                    border: `1px solid ${defaultBorderCol}`,
                     borderRadius: '6px',
                     textAlign: 'center',
                     fontSize: '12px',
-                    color: '#2b2b2b'
+                    color: textColorStr
                   }}
                 >
                   {buttonLabel}
@@ -1649,26 +1756,30 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
             </div>
           </div>
         );
+      }
       
       case 'dropdown': {
         const ddOpts = normalizeOptions(widget.options);
         const selIdx = widget.selected || 0;
+        const ddBg = effectiveBgColor !== undefined ? backgroundStyle : defaultBoxBg;
+        const ddBorderW = effectiveBorderWidth !== undefined ? Number(effectiveBorderWidth) : 1;
         return (
           <div style={{
             ...commonStyle,
             justifyContent: 'space-between',
             padding: '0 10px 0 12px',
-            background: '#ffffff',
-            fontSize: resolveFont(effectiveTextFont).fontSize,
-            fontFamily: resolveFont(effectiveTextFont).fontFamily,
-            color: '#222222',
-            border: '1px solid #d8dce0',
-            borderRadius: '6px'
+            background: ddBg,
+            fontSize: resolvedFont.fontSize,
+            fontFamily: resolvedFont.fontFamily,
+            fontWeight: resolvedFont.fontWeight,
+            color: textColorStr,
+            border: ddBorderW > 0 ? `${ddBorderW}px solid ${borderColorStr}` : 'none',
+            borderRadius: radiusCss
           }}>
             <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               {ddOpts[selIdx] || 'Select'}
             </span>
-            <span style={{ fontSize: '10px', opacity: 0.75, color: '#444', flexShrink: 0 }}>▼</span>
+            <span style={{ fontSize: '10px', opacity: 0.75, color: textColorStr, flexShrink: 0 }}>▼</span>
           </div>
         );
       }
@@ -1677,16 +1788,22 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
         const rollerOpts = normalizeOptions(widget.options);
         const visCount = widget.visible_row_count || 3;
         const activeIdx = Math.min(rollerOpts.length - 1, Math.max(0, widget.selected ?? Math.floor(visCount / 2)));
+        const rBg = effectiveBgColor !== undefined ? backgroundStyle : defaultBoxBg;
+        const rBorderW = effectiveBorderWidth !== undefined ? Number(effectiveBorderWidth) : 1;
+        const selPart = (widget as any).selected && typeof (widget as any).selected === 'object' ? (widget as any).selected : {};
+        const selBandBg = parseHexColor(selPart.bg_color ?? (widget as any).selected_bg_color ?? '#2f95e9', config.colors);
+        const selBandText = parseHexColor(selPart.text_color ?? '#ffffff', config.colors);
         return (
           <div style={{
             ...commonStyle,
             flexDirection: 'column',
-            fontSize: resolveFont(effectiveTextFont).fontSize,
-            fontFamily: resolveFont(effectiveTextFont).fontFamily,
+            fontSize: resolvedFont.fontSize,
+            fontFamily: resolvedFont.fontFamily,
+            fontWeight: resolvedFont.fontWeight,
             padding: '6px',
-            background: '#ffffff',
-            border: '1px solid #d8dce0',
-            color: '#222222',
+            background: rBg,
+            border: rBorderW > 0 ? `${rBorderW}px solid ${borderColorStr}` : 'none',
+            color: textColorStr,
             position: 'relative'
           }}>
             <div style={{
@@ -1694,10 +1811,10 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
               left: 4,
               right: 4,
               top: '50%',
-              height: 26,
+              height: `${100 / Math.max(1, visCount)}%`,
               transform: 'translateY(-50%)',
               borderRadius: 2,
-              background: '#2f95e9'
+              background: selBandBg
             }} />
             {rollerOpts.slice(0, visCount).map((opt, idx) => (
               <div
@@ -1708,7 +1825,7 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
                   opacity: idx === activeIdx ? 1 : 0.45,
                   padding: '2px 0',
                   fontWeight: idx === activeIdx ? '500' : '400',
-                  color: idx === activeIdx ? '#ffffff' : '#444444'
+                  color: idx === activeIdx ? selBandText : textColorStr
                 }}
               >
                 {opt}
@@ -1721,36 +1838,19 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
       case 'buttonmatrix': {
         const btnMatrix = widget as any;
         const rows = btnMatrix.rows || [];
-        const itemsCfg = btnMatrix.items || {};
-        const itemMerged: any = {};
-        if (itemsCfg.styles && config.style_definitions) {
-          normalizeStyleNames(itemsCfg.styles).forEach((sn) => {
-            const def = config.style_definitions?.find((s) => s.id === sn);
-            if (def) Object.assign(itemMerged, def);
-          });
-        }
-        Object.assign(itemMerged, itemsCfg);
-        const itemBgOpa = itemMerged.bg_opa !== undefined ? parseOpacity(itemMerged.bg_opa) : 1;
-        const itemBg = itemMerged.bg_color !== undefined
-          ? colorWithAlpha(itemMerged.bg_color, itemBgOpa, config.colors)
-          : 'rgba(255,255,255,0.08)';
-        const itemText = itemMerged.text_color !== undefined
-          ? parseHexColor(itemMerged.text_color, config.colors)
-          : textColorStr;
-        const itemRadius = parseRadiusCss(itemMerged.radius ?? effectiveRadius, 4);
-        const itemBorderW = itemMerged.border_width !== undefined ? Number(itemMerged.border_width) : 1;
-        const itemBorderC = itemMerged.border_color !== undefined
-          ? parseHexColor(itemMerged.border_color, config.colors)
-          : 'rgba(0,0,0,0.12)';
-        const matrixFont = resolveFont(itemMerged.text_font || effectiveTextFont);
-        const matrixFontPx = Math.min(toPx(matrixFont.fontSize), 16) || 14;
-        const bmRowGap = Number((widget as any).pad_row ?? appliedStyles.pad_row ?? 4);
-        const bmColGap = Number((widget as any).pad_column ?? appliedStyles.pad_column ?? 4);
+        const itemMerged = getMergedPart('items');
+        const itemChecked = (itemMerged.checked && typeof itemMerged.checked === 'object') ? itemMerged.checked : {};
+        const itemDisabled = (itemMerged.disabled && typeof itemMerged.disabled === 'object') ? itemMerged.disabled : {};
+        const itemHasExplicitStyle = itemMerged.bg_color !== undefined || itemMerged.bg_opa !== undefined;
+        const bmRowGap = Number((widget as any).pad_row ?? appliedStyles.pad_row ?? 6);
+        const bmColGap = Number((widget as any).pad_column ?? appliedStyles.pad_column ?? 6);
+        const matrixRecolor = Boolean((widget as any).recolor || appliedStyles.recolor);
+        let btnGlobalIdx = 0;
         return (
           <div style={{
             ...commonStyle,
             flexDirection: 'column',
-            padding: `${effectivePadAll}px`,
+            ...getPaddingStyle(),
             gap: `${bmRowGap}px`,
             alignItems: 'stretch',
             backgroundColor: bgColorStr,
@@ -1768,43 +1868,189 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
                   minWidth: 0
                 }}
               >
-                {row.buttons?.map((btn: any, btnIdx: number) => (
-                  <div
-                    key={btnIdx}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      const then = btn.on_press?.then ?? btn.on_click?.then;
-                      if (then) executePageAction(then);
-                      else if (btn.on_press) executePageAction(btn.on_press);
-                    }}
-                    style={{
-                      flex: btn.width || 1,
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      background: itemBg,
-                      border: itemBorderW > 0 ? `${itemBorderW}px solid ${itemBorderC}` : 'none',
-                      borderRadius: itemRadius,
-                      padding: '3px 6px',
-                      minWidth: 0,
-                      fontSize: `${matrixFontPx}px`,
-                      fontFamily: matrixFont.fontFamily,
-                      fontWeight: '500',
-                      color: itemText,
-                      cursor: 'pointer',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      whiteSpace: 'nowrap',
-                      lineHeight: 1,
-                      letterSpacing: '0.01em',
-                      userSelect: 'none'
-                    }}
-                  >
-                    {btn.text || 'Button'}
-                  </div>
-                ))}
+                {row.buttons?.map((btn: any, btnIdx: number) => {
+                  const thisIdx = btnGlobalIdx++;
+                  const ctrl = btn?.control;
+                  const isHidden = hasBtnCtrl(ctrl, 'hidden');
+                  const isDisabled = hasBtnCtrl(ctrl, 'disabled');
+                  const isChecked = hasBtnCtrl(ctrl, 'checked')
+                    || (typeof btnMatrix.selected_button === 'number' && btnMatrix.selected_button === thisIdx);
+                  const btnRecolor = matrixRecolor || hasBtnCtrl(ctrl, 'recolor');
+                  const pickItem = (prop: string) => {
+                    if (isDisabled && itemDisabled[prop] !== undefined) return itemDisabled[prop];
+                    if (isChecked && itemChecked[prop] !== undefined) return itemChecked[prop];
+                    return itemMerged[prop];
+                  };
+                  const bBgOpa = pickItem('bg_opa') !== undefined ? parseOpacity(pickItem('bg_opa')) : 1;
+                  const bBgCol = pickItem('bg_color');
+                  const bBg = isChecked && itemChecked.bg_color === undefined
+                    ? colorWithAlpha('#2196f3', Math.max(0.25, bBgOpa), config.colors)
+                    : (bBgCol !== undefined
+                      ? colorWithAlpha(bBgCol, bBgOpa, config.colors)
+                      : (bBgOpa > 0 ? colorWithAlpha(isDark ? '#2a313b' : '#eef2f6', bBgOpa, config.colors) : 'transparent'));
+                  const bTextAlpha = (pickItem('text_opa') !== undefined ? parseOpacity(pickItem('text_opa')) : 1) * (isDisabled ? 0.45 : 1);
+                  const bTextCol = isChecked && itemChecked.text_color === undefined
+                    ? '#ffffff'
+                    : colorWithAlpha(pickItem('text_color') ?? textColorStr, bTextAlpha, config.colors);
+                  const bBorderW = pickItem('border_width') !== undefined ? Number(pickItem('border_width')) : (itemHasExplicitStyle ? 0 : 1);
+                  const bBorderC = parseHexColor(pickItem('border_color') ?? defaultBorderCol, config.colors);
+                  const bRadius = parseRadiusCss(pickItem('radius') ?? effectiveRadius, 6);
+                  const bFont = resolveFont(pickItem('text_font') || effectiveTextFont);
+                  const btnText = String(btn?.text ?? '');
+                  ensureGlyphFontsForText(btnText);
+
+                  if (isHidden) {
+                    return <div key={btnIdx} style={{ flex: btn.width || 1, minWidth: 0, visibility: 'hidden' }} />;
+                  }
+
+                  return (
+                    <div
+                      key={btnIdx}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        const then = btn.on_press?.then ?? btn.on_click?.then;
+                        if (then) executePageAction(then);
+                        else if (btn.on_press) executePageAction(btn.on_press);
+                      }}
+                      style={{
+                        flex: btn.width || 1,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        background: bBg,
+                        border: bBorderW > 0 ? `${bBorderW}px solid ${bBorderC}` : 'none',
+                        borderRadius: bRadius,
+                        padding: '2px 4px',
+                        minWidth: 0,
+                        fontSize: bFont.fontSize,
+                        fontFamily: bFont.fontFamily,
+                        fontWeight: bFont.fontWeight,
+                        fontStyle: bFont.fontStyle,
+                        color: bTextCol,
+                        cursor: isDisabled ? 'default' : 'pointer',
+                        overflow: 'hidden',
+                        whiteSpace: 'pre-wrap',
+                        textAlign: 'center',
+                        lineHeight: bFont.hasIcons ? 1.05 : 1.2,
+                        userSelect: 'none'
+                      }}
+                    >
+                      {renderRecolorText(btnText, btnRecolor, bTextAlpha)}
+                    </div>
+                  );
+                })}
               </div>
             ))}
+          </div>
+        );
+      }
+
+      case 'tabview': {
+        const tv = widget as any;
+        const tabs = (tv.tabs || []) as Array<{ id?: string; name?: string; widgets?: Widget[] }>;
+        const pos = String(tv.position || 'TOP').toUpperCase();
+        const isVert = pos === 'LEFT' || pos === 'RIGHT';
+        const isEnd = pos === 'BOTTOM' || pos === 'RIGHT';
+        const tvW = resolveDimPx(getAutoWidgetSize().width, boundsWidth, boundsWidth);
+        const tvH = resolveDimPx(getAutoWidgetSize().height, boundsHeight, boundsHeight);
+        const barSize = isVert
+          ? Math.min(Math.max(48, resolveDimPx(tv.size, tvW, 80)), tvW * 0.45)
+          : Math.min(Math.max(28, resolveDimPx(tv.size, tvH, 36)), tvH * 0.4);
+        const bodyW = isVert ? Math.max(0, tvW - barSize) : tvW;
+        const bodyH = isVert ? tvH : Math.max(0, tvH - barSize);
+        const activeTab = tabs[0];
+        const barEl = (
+          <div style={{
+            display: 'flex',
+            flexDirection: isVert ? 'column' : 'row',
+            width: isVert ? barSize : '100%',
+            height: isVert ? '100%' : barSize,
+            flexShrink: 0,
+            background: isDark ? '#181c22' : '#f1f4f8',
+          }}>
+            {tabs.map((tab, idx) => (
+              <div key={tab.id || idx} style={{
+                flex: 1,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                fontSize: resolvedFont.fontSize,
+                fontFamily: resolvedFont.fontFamily,
+                color: idx === 0 ? '#2196f3' : textColorStr,
+                opacity: idx === 0 ? 1 : 0.72,
+                background: idx === 0 ? 'rgba(33,150,243,0.14)' : 'transparent',
+                borderBottom: !isVert && !isEnd && idx === 0 ? '3px solid #2196f3' : 'none',
+                borderTop: !isVert && isEnd && idx === 0 ? '3px solid #2196f3' : 'none',
+                borderRight: isVert && !isEnd && idx === 0 ? '3px solid #2196f3' : 'none',
+                borderLeft: isVert && isEnd && idx === 0 ? '3px solid #2196f3' : 'none',
+              }}>
+                {tab.name || tab.id || `Tab ${idx + 1}`}
+              </div>
+            ))}
+          </div>
+        );
+        return (
+          <div style={{
+            ...commonStyle,
+            padding: 0,
+            flexDirection: isVert ? 'row' : 'column',
+            alignItems: 'stretch',
+            justifyContent: 'flex-start',
+          }}>
+            {!isEnd && barEl}
+            <div style={{ position: 'relative', flex: 1, minWidth: 0, minHeight: 0, overflow: 'hidden' }}>
+              {activeTab?.widgets?.map((cw, idx) => (
+                <CanvasWidget
+                  key={cw.id || idx}
+                  widget={cw}
+                  isTopLayer={isTopLayer}
+                  isDark={isDark}
+                  defaultTextColor={childDefaultTextColor}
+                  defaultTextFont={effectiveTextFont}
+                  defaultTextAlign={effectiveTextAlign}
+                  isSelected={false}
+                  parentBounds={{ width: bodyW, height: bodyH, offsetX: 0, offsetY: 0 }}
+                />
+              ))}
+            </div>
+            {isEnd && barEl}
+          </div>
+        );
+      }
+
+      case 'tileview': {
+        const tiles = ((widget as any).tiles || []) as Array<{ id?: string; widgets?: Widget[] }>;
+        const firstTile = tiles[0];
+        const tlW = resolveDimPx(getAutoWidgetSize().width, boundsWidth, boundsWidth);
+        const tlH = resolveDimPx(getAutoWidgetSize().height, boundsHeight, boundsHeight);
+        return (
+          <div style={{ ...commonStyle, position: 'relative', alignItems: 'flex-start', justifyContent: 'flex-start' }}>
+            {firstTile?.widgets?.map((cw, idx) => (
+              <CanvasWidget
+                key={cw.id || idx}
+                widget={cw}
+                isTopLayer={isTopLayer}
+                isDark={isDark}
+                defaultTextColor={childDefaultTextColor}
+                defaultTextFont={effectiveTextFont}
+                defaultTextAlign={effectiveTextAlign}
+                isSelected={false}
+                parentBounds={{ width: tlW, height: tlH, offsetX: 0, offsetY: 0 }}
+              />
+            ))}
+          </div>
+        );
+      }
+
+      case 'qrcode': {
+        const darkCol = parseHexColor((widget as any).dark_color ?? '#000000', config.colors);
+        const lightCol = parseHexColor((widget as any).light_color ?? '#ffffff', config.colors);
+        return (
+          <div style={{ ...commonStyle, padding: 4, background: lightCol, color: darkCol }}>
+            <svg viewBox="0 0 21 21" style={{ width: '100%', height: '100%' }}>
+              <rect width="21" height="21" fill={lightCol} />
+              <path d="M0,0h7v7h-7z M1,1v5h5v-5z M2,2h3v3h-3z M14,0h7v7h-7z M15,1v5h5v-5z M16,2h3v3h-3z M0,14h7v7h-7z M1,15v5h5v-5z M2,16h3v3h-3z M9,2h2v2h-2z M9,6h2v4h-2z M11,9h3v2h-3z M9,13h3v3h-3z M14,13h2v2h-2z M17,15h3v3h-3z M13,17h2v3h-2z" fill={darkCol} fillRule="evenodd" />
+            </svg>
           </div>
         );
       }
@@ -1844,58 +2090,68 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
       widgetHeight = measuredBox.height;
     }
     
-    let left = widget.x || 0;
-    let top = widget.y || 0;
+    const resolveOff = (val: unknown, pDim: number) => {
+      if (typeof val === 'number' && Number.isFinite(val)) return val;
+      if (typeof val === 'string') {
+        const s = val.trim();
+        if (s.endsWith('%')) {
+          const pct = parseFloat(s.slice(0, -1));
+          if (Number.isFinite(pct)) return (pct / 100) * pDim;
+        }
+        const n = parseFloat(s);
+        if (Number.isFinite(n)) return n;
+      }
+      return 0;
+    };
+
+    const ox = resolveOff((widget as any).x, parentWidth);
+    const oy = resolveOff((widget as any).y, parentHeight);
+    let left = ox;
+    let top = oy;
 
     if (widget.align) {
       const align = widget.align.toUpperCase();
       
       // Horizontal alignment
       if (align.includes('LEFT') && !align.includes('OUT_')) {
-        left = (widget.x || 0);
+        left = ox;
       } else if (align.includes('RIGHT')) {
         if (align.includes('OUT_')) {
-          left = parentWidth + (widget.x || 0);
+          left = parentWidth + ox;
         } else {
-          // For RIGHT alignment: position from right edge
-          // If x is negative, it's an offset from the right
-          // If x is 0, widget right edge touches screen right edge
-          left = parentWidth - widgetWidth + (widget.x || 0);
+          left = parentWidth - widgetWidth + ox;
         }
       } else if (align.includes('CENTER') || align.includes('_MID')) {
-        left = (parentWidth - widgetWidth) / 2 + (widget.x || 0);
+        left = (parentWidth - widgetWidth) / 2 + ox;
       }
       
       // Vertical alignment
       if (align.includes('TOP') && !align.includes('OUT_')) {
-        top = (widget.y || 0);
+        top = oy;
       } else if (align.includes('BOTTOM')) {
         if (align.includes('OUT_')) {
-          top = parentHeight + (widget.y || 0);
+          top = parentHeight + oy;
         } else {
-          // For BOTTOM alignment: position from bottom edge
-          // If y is negative, it's an offset from the bottom
-          // If y is 0, widget bottom edge touches screen bottom edge
-          top = parentHeight - widgetHeight + (widget.y || 0);
+          top = parentHeight - widgetHeight + oy;
         }
-      } else if (align === 'CENTER' || (align.includes('MID') && !align.includes('TOP') && !align.includes('BOTTOM')) || align.includes('_LEFT') || align.includes('_RIGHT')) {
-        // Only center vertically if it's explicitly CENTER or has MID without TOP/BOTTOM
+      } else if (align === 'CENTER' || (align.includes('MID') && !align.includes('TOP') && !align.includes('BOTTOM'))) {
         if (!align.includes('OUT_')) {
-          top = (parentHeight - widgetHeight) / 2 + (widget.y || 0);
+          top = (parentHeight - widgetHeight) / 2 + oy;
         }
       }
       
       // Special cases for OUT_ alignments
       if (align.includes('OUT_TOP') && !align.includes('BOTTOM')) {
-        top = -(widgetHeight) + (widget.y || 0);
+        top = -(widgetHeight) + oy;
       } else if (align.includes('OUT_LEFT') && !align.includes('RIGHT')) {
-        left = -(widgetWidth) + (widget.x || 0);
+        left = -(widgetWidth) + ox;
       }
     }
 
     return { left: left + boundsOffsetX, top: top + boundsOffsetY };
   };
 
+  const isFlowLayout = Boolean(inLayoutMode) && !(widget as any).ignore_layout && !(widget as any).floating;
   const { left, top } = getAlignedPosition();
   const autoSize = getAutoWidgetSize();
   const estSize = estimateWidgetSize(widget);
@@ -1922,14 +2178,14 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
     boxShadow: '0 0 3px rgba(0,0,0,0.5)'
   };
 
-  const gridCellStyle = inLayoutMode === 'grid' ? computeGridCellCss(widget) : undefined;
-  const flexGrowVal = inLayoutMode === 'flex' && typeof (widget as any).flex_grow === 'number'
+  const gridCellStyle = isFlowLayout && inLayoutMode === 'grid' ? computeGridCellCss(widget) : undefined;
+  const flexGrowVal = isFlowLayout && inLayoutMode === 'flex' && typeof (widget as any).flex_grow === 'number'
     ? (widget as any).flex_grow
     : undefined;
-  const effectiveOuterW = inLayoutMode === 'grid' && (!autoSize.width || autoSize.width === '100%')
+  const effectiveOuterW = isFlowLayout && inLayoutMode === 'grid' && (!autoSize.width || autoSize.width === '100%')
     ? '100%'
     : resolvedOuterW;
-  const effectiveOuterH = inLayoutMode === 'grid' && (!autoSize.height || autoSize.height === '100%')
+  const effectiveOuterH = isFlowLayout && inLayoutMode === 'grid' && (!autoSize.height || autoSize.height === '100%')
     ? '100%'
     : resolvedOuterH;
 
@@ -1938,16 +2194,16 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
       ref={widgetRef}
       onMouseDown={handleMouseDown}
       style={{
-        position: inLayoutMode ? 'relative' : 'absolute',
-        left: inLayoutMode ? undefined : left,
-        top: inLayoutMode ? undefined : top,
-        flexShrink: inLayoutMode === 'flex' && !flexGrowVal ? 0 : undefined,
+        position: isFlowLayout ? 'relative' : 'absolute',
+        left: isFlowLayout ? undefined : left,
+        top: isFlowLayout ? undefined : top,
+        flexShrink: isFlowLayout && inLayoutMode === 'flex' && !flexGrowVal ? 0 : undefined,
         flexGrow: flexGrowVal,
         ...(gridCellStyle || {}),
         width: effectiveOuterW,
         height: effectiveOuterH,
-        minWidth: (widget.type === 'line' || widget.type === 'label' || autoSize.width || inLayoutMode === 'grid') ? undefined : '20px',
-        minHeight: (widget.type === 'line' || widget.type === 'label' || autoSize.height || inLayoutMode === 'grid') ? undefined : '20px',
+        minWidth: (widget.type === 'line' || widget.type === 'label' || autoSize.width || (isFlowLayout && inLayoutMode === 'grid')) ? undefined : '20px',
+        minHeight: (widget.type === 'line' || widget.type === 'label' || autoSize.height || (isFlowLayout && inLayoutMode === 'grid')) ? undefined : '20px',
         cursor: widget.type === 'line' ? 'default' : (isDragging ? 'grabbing' : 'grab'),
         outline: isSelected ? '2px solid #61dafb' : 'none',
         outlineOffset: '2px',

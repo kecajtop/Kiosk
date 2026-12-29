@@ -185,6 +185,7 @@ const widgetToYaml = (widget: Widget): any => {
         ...baseProps
       };
       if (widget.text !== undefined) result.label.text = widget.text;
+      if ((widget as any).long_mode !== undefined) result.label.long_mode = (widget as any).long_mode;
       break;
 
     case 'button':
@@ -242,6 +243,9 @@ const widgetToYaml = (widget: Widget): any => {
       if (widget.arc_rounded !== undefined) result.arc.arc_rounded = widget.arc_rounded;
       if (widget.adjustable !== undefined) result.arc.adjustable = widget.adjustable;
       if (widget.mode !== undefined) result.arc.mode = widget.mode;
+      if (widget.widgets && widget.widgets.length > 0) {
+        result.arc.widgets = widget.widgets.map(w => widgetToYaml(w));
+      }
       break;
 
     case 'bar':
@@ -514,6 +518,8 @@ export const yamlToConfig = (yamlString: string, colorMap?: Record<string, strin
     // Extract bg_color and legacy disp_bg_color (NOTE: 0x000000 parses as number 0, so NEVER use || !)
     const bg_color = parsed.bg_color !== undefined ? parsed.bg_color : parsed.lvgl?.bg_color;
     const disp_bg_color = parsed.disp_bg_color !== undefined ? parsed.disp_bg_color : parsed.lvgl?.disp_bg_color;
+    const root_text_color = parsed.text_color !== undefined ? parsed.text_color : parsed.lvgl?.text_color;
+    const root_text_font = parsed.text_font !== undefined ? parsed.text_font : parsed.lvgl?.text_font;
 
     // Extract lvgl theme (per-widget global defaults for faithful preview)
     const rawTheme = parsed.theme !== undefined ? parsed.theme : parsed.lvgl?.theme;
@@ -542,7 +548,11 @@ export const yamlToConfig = (yamlString: string, colorMap?: Record<string, strin
         if (page.bg_color !== undefined) p.bg_color = typeof page.bg_color === 'number' ? formatRawColor(page.bg_color) : page.bg_color;
         if (page.bg_opa !== undefined) p.bg_opa = page.bg_opa;
         if (page.text_color !== undefined) p.text_color = typeof page.text_color === 'number' ? formatRawColor(page.text_color) : page.text_color;
+        if (page.text_font !== undefined) p.text_font = page.text_font;
+        if (page.text_align !== undefined) p.text_align = page.text_align;
         if (page.pad_all !== undefined) p.pad_all = page.pad_all;
+        if (page.pad_ver !== undefined) p.pad_ver = page.pad_ver;
+        if (page.pad_hor !== undefined) p.pad_hor = page.pad_hor;
         if (page.pad_top !== undefined) p.pad_top = page.pad_top;
         if (page.pad_right !== undefined) p.pad_right = page.pad_right;
         if (page.pad_bottom !== undefined) p.pad_bottom = page.pad_bottom;
@@ -555,6 +565,8 @@ export const yamlToConfig = (yamlString: string, colorMap?: Record<string, strin
       fonts: parsedFonts.length > 0 ? parsedFonts : undefined,
       bg_color: bg_color != null ? (typeof bg_color === 'number' ? formatRawColor(bg_color) : String(bg_color)) : undefined,
       disp_bg_color: disp_bg_color != null ? (typeof disp_bg_color === 'number' ? formatRawColor(disp_bg_color) : String(disp_bg_color)) : undefined,
+      text_color: root_text_color != null ? (typeof root_text_color === 'number' ? formatRawColor(root_text_color) : String(root_text_color)) : undefined,
+      text_font: root_text_font != null ? String(root_text_font) : undefined,
       top_layer: parsedTopLayer,
       theme: parsedTheme,
       colors: colorMap && Object.keys(colorMap).length > 0 ? colorMap : undefined
@@ -621,6 +633,10 @@ const getPaddingValue = (
   const styledSpecific = getMergedStyleValue(styleNames, styles, specificKey);
   if (styledSpecific !== undefined) return styledSpecific;
 
+  const axisKey = (side === 'top' || side === 'bottom') ? 'pad_ver' : 'pad_hor';
+  const axisVal = widgetData[axisKey] ?? getMergedStyleValue(styleNames, styles, axisKey);
+  if (axisVal !== undefined) return axisVal;
+
   const all = widgetData.pad_all ?? getMergedStyleValue(styleNames, styles, 'pad_all');
   return all ?? 0;
 };
@@ -685,12 +701,19 @@ const applyStyleToWidget = (widget: any, styleNames: string | string[] | undefin
     maybeApply('min_width',     (style as any).min_width);
     maybeApply('min_height',    (style as any).min_height);
     maybeApply('pad_all',       style.pad_all);
+    maybeApply('pad_ver',       (style as any).pad_ver);
+    maybeApply('pad_hor',       (style as any).pad_hor);
     maybeApply('pad_top',       (style as any).pad_top);
     maybeApply('pad_right',     (style as any).pad_right);
     maybeApply('pad_bottom',    (style as any).pad_bottom);
     maybeApply('pad_left',      (style as any).pad_left);
     maybeApply('pad_row',       style.pad_row);
     maybeApply('pad_column',    style.pad_column);
+    maybeApply('border_side',   (style as any).border_side);
+    maybeApply('opa',           (style as any).opa);
+    maybeApply('text_opa',      (style as any).text_opa);
+    maybeApply('clip_corner',   (style as any).clip_corner);
+    maybeApply('bg_image_src',  (style as any).bg_image_src);
     maybeApply('text_color',    style.text_color);
     maybeApply('text_font',     style.text_font);
     maybeApply('text_align',    style.text_align);
@@ -730,7 +753,10 @@ const parseWidget = (
           if (widgetData.x !== undefined) baseWidget.x = widgetData.x;
           if (widgetData.y !== undefined) baseWidget.y = widgetData.y;
 
-          // Auto-calculate dimensions based on content if not specified
+          // Auto-calculate measured hints only for label/button when width/height omitted.
+          // NEVER bake fake width/height onto obj/buttonmatrix/grid/flex/arc/meter widgets,
+          // so LVGL theme defaults, SIZE_CONTENT, GRID STRETCH, and FLEX sizing stay 100% accurate
+          // and round-trip YAML never drifts.
           const autoWidth = !widgetData.width && widgetData.width !== 0;
           const autoHeight = !widgetData.height && widgetData.height !== 0;
           
@@ -746,55 +772,9 @@ const parseWidget = (
                 extraHorizontalPadding: 24,
                 extraVerticalPadding: 12,
                 minHeight: 36,
-                forceUppercase: true,
               });
               if (autoWidth) baseWidget._measuredWidth = metrics.width;
               if (autoHeight) baseWidget._measuredHeight = Math.max(metrics.height, 36);
-            } else if (widgetType === 'obj') {
-              // For containers, use SIZE_CONTENT or calculate safely from numeric children positions
-              if (widgetData.height === 'SIZE_CONTENT') {
-                baseWidget.height = 'SIZE_CONTENT';
-              } else if (autoHeight && Array.isArray(widgetData.widgets)) {
-                let maxY = 0;
-                widgetData.widgets.forEach((child: any) => {
-                  if (!child || typeof child !== 'object') return;
-                  const childData = child[Object.keys(child)[0]] || {};
-                  const childY = typeof childData.y === 'number' && Number.isFinite(childData.y) ? childData.y : 0;
-                  const childHeight = typeof childData.height === 'number' && Number.isFinite(childData.height) ? childData.height : 50;
-                  maxY = Math.max(maxY, childY + childHeight);
-                });
-                const padVal = typeof widgetData.pad_all === 'number' && Number.isFinite(widgetData.pad_all) ? widgetData.pad_all : 8;
-                baseWidget.height = Math.max(maxY + padVal, 60);
-              } else if (autoHeight) {
-                baseWidget.height = 100;
-              }
-              if (autoWidth) {
-                baseWidget.width = widgetData.width || 200;
-              }
-            } else {
-              // Default dimensions for other widgets
-              if (autoWidth) {
-                baseWidget.width = widgetType === 'slider'
-                  ? 120
-                  : widgetType === 'switch'
-                    ? 60
-                    : widgetType === 'spinbox'
-                      ? 110
-                      : widgetType === 'msgbox'
-                        ? 180
-                        : 100;
-              }
-              if (autoHeight) {
-                baseWidget.height = widgetType === 'slider'
-                  ? 10
-                  : widgetType === 'switch'
-                    ? 30
-                    : widgetType === 'spinbox'
-                      ? 36
-                      : widgetType === 'msgbox'
-                        ? 120
-                        : 50;
-              }
             }
           }
 
@@ -906,6 +886,7 @@ const parseWidget = (
           switch (widgetType) {
             case 'label':
               if (widgetData.text !== undefined) baseWidget.text = widgetData.text;
+              if (widgetData.long_mode !== undefined) baseWidget.long_mode = widgetData.long_mode;
               if (widgetData.text_color != null) baseWidget.text_color = parseColor(widgetData.text_color, colorMap);
               break;
             case 'button':
@@ -958,6 +939,9 @@ const parseWidget = (
               if (widgetData.arc_rounded !== undefined) baseWidget.arc_rounded = widgetData.arc_rounded;
               if (widgetData.adjustable !== undefined) baseWidget.adjustable = widgetData.adjustable;
               if (widgetData.mode !== undefined) baseWidget.mode = widgetData.mode;
+              if (widgetData.widgets) {
+                baseWidget.widgets = widgetData.widgets.map((w: any, idx: number) => parseWidget(w, idx, styles, fonts, colorMap));
+              }
               break;
             case 'switch':
             case 'checkbox':
@@ -1145,12 +1129,18 @@ export const configToPagesYaml = (config: LVGLConfig): string => {
     });
   }
   
-  // Add bg_color if present
+  // Add bg_color, text_color, text_font if present
   if (config.bg_color !== undefined) {
     const bgColor = config.bg_color as any;
     structure.bg_color = (typeof bgColor === 'object' && bgColor !== null && 'r' in bgColor)
       ? formatColor(bgColor)
       : bgColor;
+  }
+  if (config.text_color !== undefined) {
+    structure.text_color = formatColorAny(config.text_color);
+  }
+  if (config.text_font !== undefined) {
+    structure.text_font = config.text_font;
   }
 
   // Add theme if present
@@ -1170,7 +1160,11 @@ export const configToPagesYaml = (config: LVGLConfig): string => {
     if (page.bg_color !== undefined) p.bg_color = formatColorAny(page.bg_color);
     if (page.bg_opa !== undefined) p.bg_opa = page.bg_opa;
     if (page.text_color !== undefined) p.text_color = formatColorAny(page.text_color);
+    if (page.text_font !== undefined) p.text_font = page.text_font;
+    if (page.text_align !== undefined) p.text_align = page.text_align;
     if (page.pad_all !== undefined) p.pad_all = page.pad_all;
+    if (page.pad_ver !== undefined) p.pad_ver = page.pad_ver;
+    if (page.pad_hor !== undefined) p.pad_hor = page.pad_hor;
     if (page.pad_top !== undefined) p.pad_top = page.pad_top;
     if (page.pad_right !== undefined) p.pad_right = page.pad_right;
     if (page.pad_bottom !== undefined) p.pad_bottom = page.pad_bottom;
@@ -1622,7 +1616,11 @@ export const reconstructFullESPHomeYaml = (rawEsphomeYaml: string, lvglConfig: L
     if (page.bg_color !== undefined) p.bg_color = formatColorAny(page.bg_color);
     if (page.bg_opa !== undefined) p.bg_opa = page.bg_opa;
     if (page.text_color !== undefined) p.text_color = formatColorAny(page.text_color);
+    if (page.text_font !== undefined) p.text_font = page.text_font;
+    if (page.text_align !== undefined) p.text_align = page.text_align;
     if (page.pad_all !== undefined) p.pad_all = page.pad_all;
+    if (page.pad_ver !== undefined) p.pad_ver = page.pad_ver;
+    if (page.pad_hor !== undefined) p.pad_hor = page.pad_hor;
     if (page.pad_top !== undefined) p.pad_top = page.pad_top;
     if (page.pad_right !== undefined) p.pad_right = page.pad_right;
     if (page.pad_bottom !== undefined) p.pad_bottom = page.pad_bottom;

@@ -26,7 +26,15 @@ export interface BaseWidget {
   width?: number | string;  // Can be number or "SIZE_CONTENT" or percentage
   height?: number | string; // Can be number or "SIZE_CONTENT" or percentage
   min_width?: number | string;
+  max_width?: number | string;
   min_height?: number | string;
+  max_height?: number | string;
+  scrollable?: boolean;
+  scrollbar_mode?: string;
+  clickable?: boolean;
+  clip_corner?: boolean;
+  floating?: boolean;
+  ignore_layout?: boolean;
   bg_color?: Color;
   bg_image_src?: string;
   border_color?: Color;
@@ -75,6 +83,8 @@ export interface BaseWidget {
   state?: Record<string, any> | string;
   recolor?: boolean;
   pad_all?: number;
+  pad_ver?: number;
+  pad_hor?: number;
   pad_top?: number;
   pad_right?: number;
   pad_bottom?: number;
@@ -139,6 +149,7 @@ export interface ArcWidget extends BaseWidget {
   arc_rounded?: boolean;
   adjustable?: boolean;
   mode?: string;
+  widgets?: Widget[];
 }
 
 export interface BarWidget extends BaseWidget {
@@ -320,7 +331,11 @@ export interface Page {
   bg_color?: string | number | Color;
   bg_opa?: string | number;
   text_color?: string | number | Color;
+  text_font?: string;
+  text_align?: string;
   pad_all?: number;
+  pad_ver?: number;
+  pad_hor?: number;
   pad_top?: number;
   pad_right?: number;
   pad_bottom?: number;
@@ -386,6 +401,8 @@ export interface LVGLConfig {
   top_layer?: TopLayer;
   bg_color?: string | number;  // LVGL background color (hex format)
   disp_bg_color?: string | number;  // Legacy ESPHome LVGL display background color
+  text_color?: string | number | Color;
+  text_font?: string;
   /** Global ESPHome lvgl: theme: per-widget default styles (for faithful preview) */
   theme?: Record<string, Record<string, any>>;
   /** Named colors from top-level ESPHome `color:` section (id -> #rrggbb) */

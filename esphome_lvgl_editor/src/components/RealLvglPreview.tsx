@@ -469,16 +469,23 @@ export const RealLvglPreview: React.FC = () => {
     }
   }, [displaySize.width, displaySize.height]);
 
-  // Re-render automatically once async web fonts (Google Fonts / Material / MDI) finish loading
+  // Re-render automatically once async web fonts (Google Fonts / Montserrat / Material / MDI / FA / local TTF) finish loading
   useEffect(() => {
     const fonts = (document as any).fonts;
-    if (!fonts || !fonts.ready) return;
+    if (!fonts) return;
     let alive = true;
-    fonts.ready.then(() => {
-      if (alive) setFontTick((t) => t + 1);
-    });
-    return () => { alive = false; };
-  }, [config.fonts]);
+    const bump = () => { if (alive) setFontTick((t) => t + 1); };
+    if (fonts.ready) fonts.ready.then(bump);
+    if (typeof fonts.addEventListener === 'function') {
+      fonts.addEventListener('loadingdone', bump);
+    }
+    return () => {
+      alive = false;
+      if (typeof fonts.removeEventListener === 'function') {
+        fonts.removeEventListener('loadingdone', bump);
+      }
+    };
+  }, [config.fonts, currentPageId]);
 
   // Render in Emulator (Canvas 2D) mode
   useEffect(() => {
@@ -664,8 +671,29 @@ export const RealLvglPreview: React.FC = () => {
       return;
     }
     if (hit.subKind === 'matrix_btn') {
-      setRuntime((prev) => ({ ...prev, pressedKey: hit.key }));
+      const bm = hit.widget as any;
       const btn = hit.subPayload;
+      const ctrl = btn?.control;
+      const isCheckable = Boolean(
+        bm.one_checked ||
+        (ctrl && typeof ctrl === 'object' && (ctrl.checkable || ctrl.checked)) ||
+        (typeof ctrl === 'string' && /checkable|checked/i.test(ctrl))
+      );
+      setRuntime((prev) => {
+        const nextChecked = { ...prev.checked };
+        if (isCheckable) {
+          const prefix = `${hit.key.split(':bm:')[0]}:bm:`;
+          if (bm.one_checked) {
+            const totalBtns = (bm.rows || []).reduce((n: number, r: any) => n + (r?.buttons?.length || 0), 0);
+            for (let i = 0; i < totalBtns; i++) nextChecked[`${prefix}${i}`] = false;
+            nextChecked[hit.key] = true;
+          } else {
+            const cur = hit.key in prev.checked ? prev.checked[hit.key] : Boolean(ctrl && typeof ctrl === 'object' && ctrl.checked);
+            nextChecked[hit.key] = !cur;
+          }
+        }
+        return { ...prev, pressedKey: hit.key, checked: nextChecked };
+      });
       const then = btn?.on_press?.then ?? btn?.on_click?.then ?? btn?.on_press;
       if (then) executePageAction(then);
       return;
