@@ -1,10 +1,11 @@
 import React, { useState, useRef } from 'react';
-import { Save, Upload, Download, Monitor, Code, Eye, FileJson, Clipboard, Undo, Redo, Layers, List, AlertTriangle, Info, AlertCircle, X, Scan, Tag, LayoutGrid } from 'lucide-react';
+import { Save, Upload, Download, Monitor, Code, Eye, FileJson, Clipboard, Undo, Redo, Layers, List, AlertTriangle, Info, AlertCircle, X, Scan, Tag, LayoutGrid, FilePlus } from 'lucide-react';
 import { useEditorStore } from '../store/editorStore';
 import { configToPagesYaml, parseFullESPHomeFile, reconstructFullESPHomeYaml } from '../utils/yamlConverter';
 import { DISPLAY_PRESETS } from '../config/widgetConfigs';
 import { EXAMPLE_GROUPS, OFFICIAL_ESPHOME_EXAMPLES } from '../data/esphomeExamples';
 import { EsphomeFileBrowser } from './EsphomeFileBrowser';
+import { NewProjectWizard } from './NewProjectWizard';
 import { ValidationStatus } from './ValidationStatus';
 import { VersionHistory } from './VersionHistory';
 
@@ -37,6 +38,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   const [displayPreset, setDisplayPreset] = useState<keyof typeof DISPLAY_PRESETS>('ESP32-2432S028');
   const [showPasteModal, setShowPasteModal] = useState(false);
   const [showIssuesModal, setShowIssuesModal] = useState(false);
+  const [showWizard, setShowWizard] = useState(false);
   const pasteTextAreaRef = useRef<HTMLTextAreaElement>(null);
 
   const handleExport = () => {
@@ -247,6 +249,15 @@ export const Toolbar: React.FC<ToolbarProps> = ({
         
         <div className="tb-sep" />
         
+        <button
+          onClick={() => setShowWizard(true)}
+          title="Kreator nowego projektu ESPHome LVGL (wybór płytki, ekranu, Wi-Fi i szablonu)"
+          className="tb-btn tb-btn-active"
+        >
+          <FilePlus size={14} />
+          Nowy projekt
+        </button>
+
         <button onClick={handleLoadProject} title="Load JSON project" className="tb-btn">
           <FileJson size={14} />
           Load
@@ -693,6 +704,13 @@ export const Toolbar: React.FC<ToolbarProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {showWizard && (
+        <NewProjectWizard
+          onClose={() => setShowWizard(false)}
+          onProjectCreated={() => setDisplayPreset('Custom')}
+        />
       )}
     </div>
   );

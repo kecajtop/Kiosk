@@ -1,3 +1,14 @@
+## 1.15.0
+Nowy **Kreator projektu ESPHome LVGL („Nowy projekt”)** do szybkiego tworzenia kompletnej konfiguracji urządzenia z wyborem płytki, wyświetlacza, dotyku i szablonu:
+
+- **4-krokowy kreator w pasku głównym (`Nowy projekt` → `NewProjectWizard.tsx`):**
+  1. **Urządzenie i sieć:** nazwa przyjazna, automatyczny slug pliku `.yaml`, Wi-Fi (`!secret` lub ręczne SSID/hasło) oraz przełączniki modułów (`api:`, `ota:`, `captive_portal:`, `time: homeassistant`, `web_server:`).
+  2. **Płytka i ekran (`esphomeBoards.ts`):** wyszukiwarka + **12 gotowych presetów sprzętowych** z pinami SPI/I2C/RGB, podświetleniem i dotykiem (**ESP32-2432S028 CYD 2.8"**, **ESP32-3248S035 Sunton 3.5"**, **ESP32-4848S040 Guition 4" 480×480**, **ESP32-8048S070 Sunton 7"**, **ESP32-8048S043 Sunton 4.3"**, **WT32-SC01 Plus**, **Elecrow CrowPanel 5"**, **Waveshare 1.28" okrągły GC9A01**, **ESP32-S3-BOX-3**, **M5Stack CoreS3**, **LilyGO T-Display-S3**) + tryb **Własna płytka (Custom ESP32/S3/C3/C6/P4)** oraz przełącznik obrotu ekranu (`0° / 90° / 180° / 270°`).
+  3. **Szablon startowy i motyw:** 3 motywy kolorów (**Ciemny nowoczesny**, **OLED Czarny**, **Jasny klasyczny**), 5 szybkich szablonów (**Panel Smart Home** dopasowany do rozdzielczości i ekranów okrągłych, **Pusty ekran**, **Zegar analogowy**, **Termostat**, **Wielostronicowy + `top_layer`**) oraz wybór dowolnego z 22 oficjalnych przykładów `esphome.io`.
+  4. **Podsumowanie i gotowy YAML:** podgląd wygenerowanego kompletnego pliku ESPHome, kopiowanie, pobieranie `.yaml`, natychmiastowe otwarcie w edytorze wizualnym/emulatorze (`Export Full`) albo bezpośredni zapis nowego pliku w folderze ESPHome Home Assistant.
+- **Nowy bezpieczny endpoint `POST /api/esphome/create` w `server/index.js`:**
+  - Tworzy nowy plik `<slug>.yaml` atomowo w katalogu ESPHome (z walidacją nazwy pliku i ochroną przed nadpisaniem istniejącego pliku `409 Conflict`), po czym automatycznie podpina go w edytorze pod przycisk `Save`.
+
 ## 1.14.0
 Pełna biblioteka **22 oficjalnych przykładów ESPHome LVGL** z dokumentacji `esphome.io` (do testowania jednym kliknięciem zarówno w **Emulatorze ekranu**, jak i w **Edytorze wizualnym**):
 

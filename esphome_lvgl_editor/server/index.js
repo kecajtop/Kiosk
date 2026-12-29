@@ -186,6 +186,56 @@ function handleWriteFile(req, res, relPath) {
   });
 }
 
+function handleCreateFile(req, res) {
+  if (!fs.existsSync(ESPHOME_DIR)) {
+    return sendJson(res, 500, {
+      error: `ESPHome directory not found: ${ESPHOME_DIR}`
+    });
+  }
+  const chunks = [];
+  let totalBytes = 0;
+  let responded = false;
+  req.on('data', (chunk) => {
+    if (responded) return;
+    totalBytes += chunk.length;
+    if (totalBytes > MAX_UPLOAD_BYTES) {
+      responded = true;
+      sendJson(res, 413, { error: 'Payload too large' });
+      req.destroy();
+      return;
+    }
+    chunks.push(chunk);
+  });
+  req.on('end', () => {
+    if (responded) return;
+    let payload;
+    try {
+      payload = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    } catch {
+      return sendJson(res, 400, { error: 'Invalid JSON body' });
+    }
+    const rawName = String(payload?.filename || '').trim();
+    const content = typeof payload?.content === 'string' ? payload.content : '';
+    if (!/^[a-z0-9][a-z0-9_-]{0,60}\.ya?ml$/i.test(rawName)) {
+      return sendJson(res, 400, { error: 'Nieprawidłowa nazwa pliku (dozwolone: małe litery, cyfry, "-" i "_", rozszerzenie .yaml).' });
+    }
+    if (content.trim().length === 0) {
+      return sendJson(res, 400, { error: 'Pusta zawartość YAML.' });
+    }
+    const full = safeResolve(rawName);
+    if (!full) return sendJson(res, 400, { error: 'Invalid path' });
+    if (fs.existsSync(full)) {
+      return sendJson(res, 409, { error: `Plik "${rawName}" już istnieje w folderze ESPHome.` });
+    }
+    try {
+      atomicWrite(full, content);
+    } catch (e) {
+      return sendJson(res, 500, { error: 'Write failed: ' + e.message });
+    }
+    sendJson(res, 201, { ok: true, path: rawName });
+  });
+}
+
 function serveStatic(res, pathname) {
   const rel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
   const filePath = path.resolve(DIST_DIR, rel);
@@ -243,6 +293,10 @@ const server = http.createServer((req, res) => {
 
   if (pathname === '/api/esphome/files' && req.method === 'GET') {
     return handleListFiles(res);
+  }
+
+  if (pathname === '/api/esphome/create' && req.method === 'POST') {
+    return handleCreateFile(req, res);
   }
 
   if (pathname.startsWith(ASSET_PREFIX) && req.method === 'GET') {
