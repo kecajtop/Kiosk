@@ -1,9 +1,9 @@
 {
     "package": "kiosk-setup-light",
-    "version": "1:1.0.53",
-    "url": "https://raw.githubusercontent.com/kecajtop/Kiosk/main/releases/kiosk-setup-light_1.0.53_amd64.deb",
-    "sha256": "acc1131d5b0f52aebdd557c7ea0c60ad30dd438faa6a44033ec66e39ae348ac8",
-    "size": 481104,
+    "version": "1:1.0.54",
+    "url": "https://raw.githubusercontent.com/kecajtop/Kiosk/main/releases/kiosk-setup-light_1.0.54_amd64.deb",
+    "sha256": "5db613b685a0c8cb54960b5eca58eef0681ba51ab7a080408f9e74078aea5a6f",
+    "size": 481964,
     "date": "2026-12-29",
-    "notes": "Meshtastic: statystyki stacji online i klikalna pigulka z ikonkami na ekranie + pelnoekranowa mapa wezlow (/mesh-map) z przelacznikiem widoku, telemetria i encjami HA."
+    "notes": "YouTube VOD + Live: naprawa HTTP 403 przez pobieranie w blokach Range do ffmpeg, rozszerzenie .mp3 i szybszy start strumieni HLS w MPD."
 }

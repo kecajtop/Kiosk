@@ -1,5 +1,11 @@
 # Zmiany
 
+## 1.0.54 (2026-12-29)
+- **YouTube VOD + Live: naprawa błędu `HTTP 403 Forbidden` na zwykłych filmach i szybszy start HLS w MPD.**
+  - Zwykłe filmy YouTube (`watch?v=`, `youtu.be/`, `m.youtube.com`, `music.youtube.com`) potrafiły zwracać `HTTP 403 Forbidden`, gdy `ffmpeg` pobierał je zwykłym żądaniem `GET` bez nagłówka `Range:`. Lokalny relay pobiera teraz strumień VOD sekwencyjnie w blokach 512 KB (`Range: bytes=...`, preferując strumieniowy WebM/Opus `itag 251`) i podaje do `ffmpeg` przez `pipe:0` — eliminuje to błędy `403`.
+  - Adres lokalnego relaya kończy się teraz na `.mp3` (`/internal/yt/<token>.mp3`), dodano szybkie próbkowanie (`-probesize 131072 -analyzeduration 1000000`), osobne czyste flagi dla HLS i wydłużone do 8 s okno weryfikacji startu MPD.
+  - Czytelniejszy komunikat dla nieistniejącego kanału YouTube (HTTP 404).
+
 ## 1.0.53 (2026-12-29)
 - **Meshtastic: statystyki stacji online na ekranie i interaktywna mapa węzłów (jak w aplikacji Meshtastic).**
   - **Na ekranie kiosku (`kiosk-status`):** gdy Meshtastic jest włączony, obok ikon stanu wyświetla się kompaktowa pigułka z małymi ikonkami (ikona sieci LoRa, licznik stacji `online/wszystkie`, ikona pinu GPS z liczbą stacji z pozycją oraz klikalny przycisk **Mapa** / **Powrót**). Jedno dotknięcie/kliknięcie przełącza ekran na mapę i z powrotem.

@@ -683,6 +683,8 @@ def _yt_find_live_video_id(channel_url):
         log("youtube /streams(%s): %s" % (mask(base), e))
 
     if not got_page and net_errs:
+        if any("404" in e for e in net_errs):
+            raise RuntimeError("nie znaleziono takiego kanału na YouTube (404)")
         raise RuntimeError("nie udało się połączyć z YouTube: " + net_errs[0][:140])
 
     msg = "ten kanał nie transmituje teraz na żywo (spróbuj ponownie w czasie transmisji)"
@@ -755,17 +757,29 @@ def _yt_innertube_stream(video_id):
             last_err = "%s: brak manifestu HLS dla transmisji na żywo" % cname
             continue
 
-        # Zwykły film (VOD): szukamy najlepszego bezpośredniego strumienia audio
+        # Zwykły film (VOD): szukamy najlepszego bezpośredniego strumienia audio.
+        # Preferujemy WebM/Opus (itag 251/250/249 — w pełni strumieniowalny liniowo przez pipe:0),
+        # z fallbackiem na M4A/AAC, i zachowujemy contentLength do pobierania w blokach Range (omija HTTP 403).
         afmts = [f for f in (sd.get("adaptiveFormats") or [])
                  if f.get("url") and "audio/" in (f.get("mimeType") or "").lower()]
         if afmts:
-            best = max(afmts, key=lambda f: int(f.get("bitrate") or 0))
-            return {"url": best["url"], "ua": ua, "is_live": False, "title": title}
+            webm = [f for f in afmts if "webm" in (f.get("mimeType") or "").lower()]
+            pool = webm if webm else afmts
+            best = max(pool, key=lambda f: int(f.get("bitrate") or 0))
+            try:
+                clen = int(best.get("contentLength") or 0)
+            except (TypeError, ValueError):
+                clen = 0
+            return {"url": best["url"], "ua": ua, "is_live": False, "title": title, "content_length": clen}
         fmts = [f for f in (sd.get("formats") or []) if f.get("url")]
         if fmts:
-            return {"url": fmts[0]["url"], "ua": ua, "is_live": False, "title": title}
+            try:
+                clen = int(fmts[0].get("contentLength") or 0)
+            except (TypeError, ValueError):
+                clen = 0
+            return {"url": fmts[0]["url"], "ua": ua, "is_live": False, "title": title, "content_length": clen}
         if hls:
-            return {"url": _yt_pick_hls_variant(hls, ua), "ua": ua, "is_live": False, "title": title}
+            return {"url": _yt_pick_hls_variant(hls, ua), "ua": ua, "is_live": False, "title": title, "content_length": 0}
         last_err = "%s: brak formatów audio" % cname
 
     return None, last_err
@@ -791,15 +805,15 @@ def yt_relay_stop_all():
                 pass
 
 
-def _yt_register_relay(orig_url, stream_url, ua, is_live, title):
-    """Rejestruje lokalny punkt HTTP http://127.0.0.1:PORT/internal/yt/<token>, z którego
+def _yt_register_relay(orig_url, stream_url, ua, is_live, title, content_length=0):
+    """Rejestruje lokalny punkt HTTP http://127.0.0.1:PORT/internal/yt/<token>.mp3, z którego
     MPD czyta czysty strumień audio/mpeg (MP3) transkodowany w locie przez ffmpeg.
-    Dzięki temu MPD odtwarza bez zrywania zarówno live HLS (.m3u8), jak i podpisane strumienie
-    googlevideo wymagające konkretnego User-Agent."""
+    Dzięki temu MPD odtwarza bez zrywania zarówno live HLS (.m3u8), jak i strumienie VOD
+    googlevideo wymagające żądań Range (omija HTTP 403)."""
     if not shutil.which("ffmpeg"):
         return stream_url
     token = os.urandom(12).hex()
-    relay_url = "http://127.0.0.1:%d/internal/yt/%s" % (PORT, token)
+    relay_url = "http://127.0.0.1:%d/internal/yt/%s.mp3" % (PORT, token)
     now = time.time()
     with YT_LOCK:
         # Sprzątaj najstarsze wpisy, zostaw ostatnie 8
@@ -814,6 +828,7 @@ def _yt_register_relay(orig_url, stream_url, ua, is_live, title):
             "is_live": bool(is_live),
             "title": title or "",
             "orig_url": orig_url,
+            "content_length": int(content_length or 0),
             "created": now,
         }
         YT_RELAY_ERR.pop(token, None)
@@ -837,7 +852,8 @@ def resolve_youtube(url):
         if hit and hit[1] > now:
             # Upewnij się, że token relaya wciąż istnieje w YT_RELAYS
             cached_url = hit[0]
-            if "/internal/yt/" not in cached_url or cached_url.rsplit("/", 1)[-1] in YT_RELAYS:
+            tok = cached_url.rsplit("/", 1)[-1].removesuffix(".mp3")
+            if "/internal/yt/" not in cached_url or tok in YT_RELAYS:
                 return cached_url
 
     video_id = None
@@ -856,6 +872,7 @@ def resolve_youtube(url):
             play_url = _yt_register_relay(
                 url, res["url"], res.get("ua") or YT_ANDROID_UA,
                 res.get("is_live", is_live), res.get("title") or title_hint,
+                res.get("content_length", 0),
             )
             ttl = YT_LIVE_CACHE_TTL if res.get("is_live") else YT_CACHE_TTL
             with YT_LOCK:
@@ -913,9 +930,9 @@ def audio_play(url):
                     YT_CACHE.pop(url, None)
             raise RuntimeError(out or "mpc: błąd")
     if is_yt and "/internal/yt/" in play_url:
-        tok = play_url.rsplit("/", 1)[-1]
-        # Krótka weryfikacja, czy MPD połączył się z relayem i ruszył bez błędu (max 4 s)
-        deadline = time.time() + 4.0
+        tok = play_url.rsplit("/", 1)[-1].removesuffix(".mp3")
+        # Krótka weryfikacja, czy MPD połączył się z relayem i ruszył bez błędu (max 8 s)
+        deadline = time.time() + 8.0
         while time.time() < deadline:
             time.sleep(0.3)
             with YT_LOCK:
@@ -6962,7 +6979,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_response(403)
                 self.end_headers()
                 return
-            token = path[len("/internal/yt/"):]
+            token = path[len("/internal/yt/"):].removesuffix(".mp3")
             with YT_LOCK:
                 ok = token in YT_RELAYS
             self.send_response(200 if ok else 404)
@@ -6977,7 +6994,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = self.path.split("?")[0]
         if path.startswith("/internal/yt/"):   # lokalny relay audio YouTube -> MP3 wyłącznie dla MPD (127.0.0.1)
-            return self.yt_stream(path[len("/internal/yt/"):])
+            return self.yt_stream(path[len("/internal/yt/"):].removesuffix(".mp3"))
         if path == "/favicon.ico":
             self.send_response(204)
             self.end_headers()
@@ -7304,23 +7321,47 @@ class Handler(BaseHTTPRequestHandler):
         if not entry:
             return self.send(404, {"error": "strumień wygasł"})
 
-        cmd = [
-            "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error",
-            "-user_agent", entry["ua"],
-            "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5",
-            "-rw_timeout", "15000000",
-        ]
-        if entry["is_live"]:
-            cmd += ["-reconnect_at_eof", "1"]
-        cmd += [
-            "-i", entry["url"],
-            "-vn", "-sn", "-dn",
-            "-c:a", "libmp3lame", "-b:a", "128k", "-ar", "44100", "-ac", "2",
-            "-f", "mp3", "pipe:1",
-        ]
+        is_hls = entry["is_live"] or ".m3u8" in entry["url"] or "/hls_" in entry["url"]
+        use_range_pipe = (not is_hls) and ("googlevideo.com" in entry["url"])
+
+        if use_range_pipe:
+            # Zwykłe filmy VOD na googlevideo często zwracają HTTP 403 przy zwykłym GET bez nagłówka Range:
+            # pobieramy strumień sekwencyjnie w blokach 512 KB z Range: bytes=... i podajemy do ffmpeg na stdin.
+            cmd = [
+                "ffmpeg", "-hide_banner", "-loglevel", "error",
+                "-probesize", "131072", "-analyzeduration", "1000000",
+                "-i", "pipe:0",
+                "-vn", "-sn", "-dn",
+                "-c:a", "libmp3lame", "-b:a", "128k", "-ar", "44100", "-ac", "2",
+                "-f", "mp3", "pipe:1",
+            ]
+        elif is_hls:
+            cmd = [
+                "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error",
+                "-user_agent", entry["ua"],
+                "-rw_timeout", "15000000",
+                "-probesize", "131072", "-analyzeduration", "1000000",
+                "-i", entry["url"],
+                "-vn", "-sn", "-dn",
+                "-c:a", "libmp3lame", "-b:a", "128k", "-ar", "44100", "-ac", "2",
+                "-f", "mp3", "pipe:1",
+            ]
+        else:
+            cmd = [
+                "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error",
+                "-user_agent", entry["ua"],
+                "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5",
+                "-rw_timeout", "15000000",
+                "-probesize", "131072", "-analyzeduration", "1000000",
+                "-i", entry["url"],
+                "-vn", "-sn", "-dn",
+                "-c:a", "libmp3lame", "-b:a", "128k", "-ar", "44100", "-ac", "2",
+                "-f", "mp3", "pipe:1",
+            ]
 
         p = None
         err_tail = []
+        stop_feed = threading.Event()
 
         def _drain_stderr(pipe):
             try:
@@ -7334,12 +7375,66 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 pass
 
+        def _feed_range(stdin_pipe):
+            offset = 0
+            clen = int(entry.get("content_length") or 0)
+            step = 524288  # 512 KB
+            retries = 0
+            try:
+                while not stop_feed.is_set():
+                    if clen and offset >= clen:
+                        break
+                    end = (min(clen - 1, offset + step - 1)) if clen else (offset + step - 1)
+                    try:
+                        req = urllib.request.Request(
+                            entry["url"],
+                            headers={"User-Agent": entry["ua"], "Range": "bytes=%d-%d" % (offset, end)},
+                        )
+                        with urllib.request.urlopen(req, timeout=15) as r:
+                            if not clen:
+                                cr = r.headers.get("Content-Range") or ""
+                                cm = re.search(r"/(\d+)$", cr)
+                                if cm:
+                                    clen = int(cm.group(1))
+                            got = 0
+                            while not stop_feed.is_set():
+                                blk = r.read(32768)
+                                if not blk:
+                                    break
+                                stdin_pipe.write(blk)
+                                got += len(blk)
+                            stdin_pipe.flush()
+                            if got == 0:
+                                break
+                            offset += got
+                            retries = 0
+                    except (BrokenPipeError, ValueError):
+                        break
+                    except Exception as e:
+                        retries += 1
+                        if retries > 3:
+                            err_tail.append(("Range HTTP: %s" % e).encode("utf-8", "replace"))
+                            break
+                        time.sleep(0.5)
+            finally:
+                try:
+                    stdin_pipe.close()
+                except Exception:
+                    pass
+
         try:
-            p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            p = subprocess.Popen(
+                cmd,
+                stdin=subprocess.PIPE if use_range_pipe else None,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
             with YT_LOCK:
                 YT_RELAY_PROCS[token] = p
             t_err = threading.Thread(target=_drain_stderr, args=(p.stderr,), daemon=True)
             t_err.start()
+            if use_range_pipe:
+                threading.Thread(target=_feed_range, args=(p.stdin,), daemon=True).start()
 
             first = p.stdout.read1(16384) if hasattr(p.stdout, "read1") else p.stdout.read(16384)
             if not first:
@@ -7370,6 +7465,7 @@ class Handler(BaseHTTPRequestHandler):
         except (OSError, ValueError):
             pass   # MPD zatrzymał odtwarzanie lub zamknął połączenie
         finally:
+            stop_feed.set()
             if p is not None:
                 with YT_LOCK:
                     if YT_RELAY_PROCS.get(token) is p:
