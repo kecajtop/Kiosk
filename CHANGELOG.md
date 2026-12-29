@@ -1,5 +1,11 @@
 # Zmiany
 
+## 1.0.48 (2026-12-29)
+- **Meshtastic: automatyczne wyszukiwanie węzła w sieci.** Ustawienia → Meshtastic →
+  przy adresie IP nowy przycisk **„Szukaj w sieci”** — przeszukuje lokalną sieć
+  (port API 4403 oraz, dla pewności, stronę WWW węzła) i pokazuje znalezione węzły
+  z przyciskiem „Użyj” (tak samo jak istniejące „Wykryj broker w sieci” dla MQTT).
+
 ## 1.0.47 (2026-12-29)
 - **Aktualizacje systemu (apt) w panelu.** Panel → System → „Aktualizacje i kopia” →
   nowa sekcja **System operacyjny**: pokazuje nazwę i wersję Ubuntu/Debian

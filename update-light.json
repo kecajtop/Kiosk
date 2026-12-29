@@ -1,9 +1,9 @@
 {
     "package": "kiosk-setup-light",
-    "version": "1:1.0.47",
-    "url": "https://raw.githubusercontent.com/kecajtop/Kiosk/main/releases/kiosk-setup-light_1.0.47_amd64.deb",
-    "sha256": "dda93ed4c120a8c0be684370ffdb6eada6ad591a9fbcebbe4b13bada070808c6",
-    "size": 463194,
+    "version": "1:1.0.48",
+    "url": "https://raw.githubusercontent.com/kecajtop/Kiosk/main/releases/kiosk-setup-light_1.0.48_amd64.deb",
+    "sha256": "bd2d5fd078723531058367b441623ecc4fac3f8675096050504d103a5bef0730",
+    "size": 464038,
     "date": "2026-12-29",
-    "notes": "Nowa sekcja w panelu: System operacyjny (wersja Ubuntu/Debian, sprawdzanie i instalacja aktualizacji apt, niezaleznie od aktualizacji kiosk-setup)."
+    "notes": "Meshtastic: automatyczne wyszukiwanie wezla w sieci (przycisk 'Szukaj w sieci' przy adresie IP)."
 }

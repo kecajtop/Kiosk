@@ -2098,6 +2098,58 @@ def detect_mqtt(port=1883):
     return {"brokers": out, "scanned": len(hosts)}
 
 
+MESH_API_PORT = 4403
+
+
+def mesh_probe(host, port=MESH_API_PORT, timeout=0.6):
+    """None = nic nie znaleziono; inaczej (pewność, opis) - 'high' gdy strona WWW węzła
+    sama się przyznaje (zwykły interfejs ESP32 Meshtastic), 'low' gdy tylko port API
+    (4403, używany przez połączenie sieciowe z kioskiem) odpowiada - bez biblioteki
+    meshtastic nie da się tu zweryfikować protokołu taniej, niż pełnym połączeniem."""
+    api_open = False
+    try:
+        s = socket.create_connection((host, port), timeout)
+        s.close()
+        api_open = True
+    except OSError:
+        pass
+    try:
+        req = urllib.request.Request("http://%s/" % host, headers={"User-Agent": "kiosk-setup"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            body = r.read(4096).decode("utf-8", "replace")
+        if "meshtastic" in body.lower():
+            return "high", "węzeł Meshtastic (strona WWW)" + ("" if api_open else " — port %d zamknięty?" % port)
+    except Exception:
+        pass
+    if api_open:
+        return "low", "port %d otwarty — prawdopodobnie Meshtastic" % port
+    return None
+
+
+def detect_meshtastic():
+    first, rest = lan_hosts()
+    found = {}
+    hosts = first + rest
+    lock = threading.Lock()
+
+    def worker(chunk):
+        for h in chunk:
+            r = mesh_probe(h)
+            if r:
+                with lock:
+                    found[h] = r
+    n = 64
+    threads = [threading.Thread(target=worker, args=(hosts[i::n],), daemon=True) for i in range(n)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(30)
+    out = [{"host": h, "port": MESH_API_PORT, "confidence": conf, "note": note}
+           for h, (conf, note) in found.items()]
+    out.sort(key=lambda x: (x["confidence"] != "high", [int(p) for p in x["host"].split(".")]))
+    return {"nodes": out, "scanned": len(hosts)}
+
+
 # ---------------------------------------------------------------- nazwa kiosku
 
 NAME_FILE = ETC + "/name.json"
@@ -6405,6 +6457,8 @@ class Handler(BaseHTTPRequestHandler):
                 return
         if path == "/api/mqtt/detect":
             return self.send(200, detect_mqtt())
+        if path == "/api/meshtastic/detect":
+            return self.send(200, detect_meshtastic())
         if path == "/api/name":
             return self.send(200, name_info())
         if path == "/api/ro":
@@ -8187,7 +8241,9 @@ img.shot{display:block;width:100%;border-radius:var(--r);border:1px solid var(--
 <label class="check" style="margin:0"><input type="radio" name="mhconn" id="mhconntcp" value="tcp"> Sieć (Wi-Fi/LAN)</label>
 <label class="check" style="margin:0"><input type="radio" name="mhconn" id="mhconnser" value="serial"> USB (serial)</label>
 </div></div>
-<div class="field" id="mhtcpf"><label for="mhhost">Adres IP węzła</label><input type="text" class="mono" id="mhhost" placeholder="192.168.0.50"></div>
+<div class="field" id="mhtcpf"><label for="mhhost">Adres IP węzła</label>
+<div class="row"><input type="text" class="mono" id="mhhost" placeholder="192.168.0.50" style="flex:1;min-width:160px"><button type="button" id="mhdetect">Szukaj w sieci</button></div>
+<div id="mhres" class="hint"></div></div>
 <div class="field" id="mhserf" hidden><label for="mhport">Port szeregowy</label><input type="text" class="mono" id="mhport" placeholder="/dev/ttyUSB0 (puste = wykryj sam)"></div>
 <div class="grid2">
 <div class="field"><span class="lbl">Wiadomości ogólne (kanał)</span>
@@ -8441,6 +8497,19 @@ $('mdetect').onclick=async()=>{
       u.onclick=()=>{ $('mhost').value=x.host; $('mport').value=x.port; $('men').checked=true; if(x.login && !$('muser').value){ $('muser').focus(); toast('Wpisz użytkownika i hasło HA, potem Zapisz','okm'); } else toast('Adres wpisany — kliknij Zapisz MQTT','okm'); };
       d.append(t,u); return d; }));
   }catch(e){ $('mdres').textContent=e.message; }
+  finally{ b.disabled=false; }
+};
+$('mhdetect').onclick=async()=>{
+  const b=$('mhdetect'); b.disabled=true; $('mhres').textContent='Szukam węzłów Meshtastic w sieci (do 30 s)…';
+  try{
+    const r=await api('api/meshtastic/detect');
+    if(!r.nodes.length){ $('mhres').textContent='Nie znaleziono węzła (sprawdzono '+r.scanned+' adresów). Upewnij się, że na węźle włączone jest Wi-Fi/API sieciowe.'; return; }
+    $('mhres').replaceChildren(...r.nodes.map(x=>{ const d=document.createElement('div'); d.className='row'; d.style.margin='6px 0';
+      const t=document.createElement('span'); t.innerHTML='<code></code> '; t.firstChild.textContent=x.host; t.append(x.note);
+      const u=document.createElement('button'); u.type='button'; u.textContent='Użyj';
+      u.onclick=()=>{ $('mhhost').value=x.host; $('mhconntcp').checked=true; $('mhconnser').checked=false; $('mhtcpf').hidden=false; $('mhserf').hidden=true; toast('Adres wpisany — kliknij Zapisz Meshtastic','okm'); };
+      d.append(t,u); return d; }));
+  }catch(e){ $('mhres').textContent=e.message; }
   finally{ b.disabled=false; }
 };
 function haUrls(){ const b=location.origin+location.pathname.replace(/[^/]*$/,''); $('hamjpeg').textContent=b+'api/screen/live?w=960&fps=5'; $('hastill').textContent=b+'api/screenshot';

@@ -666,7 +666,9 @@ tylko odbiór — kiosk nie wysyła wiadomości.
 
 Połączenie z węzłem, jedno z dwóch:
 - **Sieć (Wi-Fi/LAN)** — na węźle włącz w aplikacji Meshtastic „Wi-Fi” albo „Network” (API
-  sieciowe nasłuchuje na porcie 4403) i podaj tu jego adres IP.
+  sieciowe nasłuchuje na porcie 4403) i podaj tu jego adres IP, albo kliknij
+  **„Szukaj w sieci”** — kiosk przeszuka lokalną sieć (port 4403 i stronę WWW węzła) i
+  pokaże znalezione węzły do wybrania.
 - **USB (serial)** — podłącz węzeł kablem; pole portu można zostawić puste (kiosk sam znajdzie
   urządzenie), albo podać wprost np. `/dev/ttyUSB0` czy `/dev/ttyACM0`.
 
