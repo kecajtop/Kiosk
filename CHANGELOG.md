@@ -1,5 +1,11 @@
 # Zmiany
 
+## 1.0.52 (2026-12-29)
+- **YouTube (kanały, transmisje na żywo i filmy): niezawodne odtwarzanie bez błędów `This video is not available` i bez zrywania HLS w MPD.**
+  - **Bezpośredni resolver InnerTube (ANDROID / IOS):** kiosk nie polega już w pierwszej kolejności na domyślnych klientach `yt-dlp` (`android_vr` / `tv`), które na systemie bez środowiska JS zwracały „This video is not available” nawet dla aktywnych transmisji (szczególnie na kanałach parafialnych oznaczonych jako „dla dzieci”). Linki do kanałów (w tym `/c/...`, `/user/...`, `/@uchwyt`, `/channel/ID` — również z `/live`, `/streams` czy `?si=...`) rozwiązywane są bezpośrednio przez HTTP + `/live` + awaryjnie `/streams`, a dopiero w razie niepowodzenia używany jest fallback `yt-dlp` z `player_client=android,ios,mweb,web`.
+  - **Lokalny relay `ffmpeg → MP3` (`/internal/yt/<token>`, tylko `127.0.0.1`):** strumienie YouTube (szczególnie transmisje na żywo HLS `.m3u8` wybierane w najniższym bitrate wideo dla oszczędności pasma oraz podpisane linki `googlevideo` wymagające odpowiedniego `User-Agent`) są transkodowane w locie do czystego `audio/mpeg` (MP3 128 kbps) z automatycznym wznawianiem połączenia — dzięki czemu MPD odtwarza je płynnie i nie przerywa po kilku segmentach.
+  - **Prawdziwy tytuł i kontrola startu:** `audio_play()` weryfikuje krótko, czy MPD i `ffmpeg` faktycznie ruszyły (zamiast cichego sukcesu przy błędzie), a karta „Teraz gra” / panel WWW / Home Assistant pokazują rzeczywisty tytuł transmisji/filmu z YouTube.
+
 ## 1.0.51 (2026-12-29)
 - **Link do kanału YouTube: pewniejsze trafienie w aktualną transmisję.** Stare „zwyczajowe”
   adresy kanału (`.../c/nazwa`, `.../user/nazwa`) bywały zawodne przy dopisywaniu `/live` —

@@ -1,9 +1,9 @@
 {
     "package": "kiosk-setup-light",
-    "version": "1:1.0.51",
-    "url": "https://raw.githubusercontent.com/kecajtop/Kiosk/main/releases/kiosk-setup-light_1.0.51_amd64.deb",
-    "sha256": "fbca2932619e3e6a6d00a730383e7062539726b413d25207dfd541a60856aa14",
-    "size": 464878,
+    "version": "1:1.0.52",
+    "url": "https://raw.githubusercontent.com/kecajtop/Kiosk/main/releases/kiosk-setup-light_1.0.52_amd64.deb",
+    "sha256": "33d69fded452e0188d8bf6fedbe24fe33e15e0e93f6a0053f39d729c74768f00",
+    "size": 468610,
     "date": "2026-12-29",
-    "notes": "Kanal YouTube: pewniejsze trafienie w aktualna transmisje (kanoniczny adres zamiast /c/ lub /user/). Do ulubionych: pole tekstowe zamiast okienka prompt()."
+    "notes": "YouTube (kanaly, transmisje na zywo i filmy): bezposredni resolver InnerTube (ANDROID/IOS) bez bledow 'This video is not available' + lokalny relay ffmpeg->MP3 dla stabilnego grania HLS w MPD."
 }
