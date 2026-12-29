@@ -492,6 +492,17 @@ połączeniu HTTPS (wymóg przeglądarek); przez HTTP służy wybór pliku/dykta
   (sprawdź i zainstaluj), plik: `sudo kiosk-update file plik.deb`,
   dziennik: `/var/log/kiosk-update.log`.
 
+### System operacyjny (panel → System → Aktualizacje i kopia)
+Osobno od aktualizacji samego kiosk-setup — to zwykłe pakiety systemowe Ubuntu/Debian
+(jądro, biblioteki, Chromium itd.), aktualizowane przez `apt`. Panel pokazuje nazwę i
+wersję systemu (`/etc/os-release`).
+- **Sprawdź aktualizacje systemu** — `apt-get update` + lista pakietów do aktualizacji
+  (nazwa, obecna i dostępna wersja); działa w tle, potrzebna sieć, może potrwać chwilę.
+- **Zainstaluj aktualizacje systemu** — `apt-get upgrade -y` na wszystkich znalezionych
+  pakietach, w tle (`journalctl -u 'kiosk-osupgrade-*'`). Działa przez `kiosk-ro run`,
+  więc zadziała też przy włączonym trybie „dysk tylko do odczytu” — ale wtedy zmiana
+  zostanie na dysku dopiero po restarcie (`sudo reboot`).
+
 ## Więcej funkcji
 
 ### Rotacja widoków, tryb nocny, zdjęcia

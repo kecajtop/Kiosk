@@ -1,9 +1,9 @@
 {
     "package": "kiosk-setup-light",
-    "version": "1:1.0.46",
-    "url": "https://raw.githubusercontent.com/kecajtop/Kiosk/main/releases/kiosk-setup-light_1.0.46_amd64.deb",
-    "sha256": "3a8e2b83c6dc0799359ae60b568ec8c5b6c432e4c09b34c0e23540ce8b522276",
-    "size": 462160,
+    "version": "1:1.0.47",
+    "url": "https://raw.githubusercontent.com/kecajtop/Kiosk/main/releases/kiosk-setup-light_1.0.47_amd64.deb",
+    "sha256": "dda93ed4c120a8c0be684370ffdb6eada6ad591a9fbcebbe4b13bada070808c6",
+    "size": 463194,
     "date": "2026-12-29",
-    "notes": "Kompleksowy audyt i naprawa bledow (instalacja, firewall, API, zegar, kolejka ogloszen, MeshtasticBridge z auto-ponawianiem, resolve_youtube z osobnym TTL dla transmisji na zywo, Range 416, konto domownika i inne) - szczegoly w CHANGELOG.md."
+    "notes": "Nowa sekcja w panelu: System operacyjny (wersja Ubuntu/Debian, sprawdzanie i instalacja aktualizacji apt, niezaleznie od aktualizacji kiosk-setup)."
 }

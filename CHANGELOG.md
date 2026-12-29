@@ -1,5 +1,14 @@
 # Zmiany
 
+## 1.0.47 (2026-12-29)
+- **Aktualizacje systemu (apt) w panelu.** Panel → System → „Aktualizacje i kopia” →
+  nowa sekcja **System operacyjny**: pokazuje nazwę i wersję Ubuntu/Debian
+  (`/etc/os-release`) oraz pozwala sprawdzić (`apt-get update` + lista pakietów do
+  aktualizacji z obecną/dostępną wersją) i zainstalować (`apt-get upgrade -y`, w tle)
+  dostępne aktualizacje systemowe — niezależnie od aktualizacji samego kiosk-setup.
+  Instalacja idzie przez `kiosk-ro run`, więc działa także przy włączonym trybie
+  „dysk tylko do odczytu” (efekt widoczny po restarcie).
+
 ## 1.0.46 (2026-12-29)
 - **Kompleksowy audyt i naprawa błędów** we wszystkich modułach projektu (kiosk-setup,
   dodatki HA kiosk_manager/kiosk_dashboard_rtsp/kiosk_timelapse, edytor LVGL, aplikacja

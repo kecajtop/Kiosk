@@ -4053,6 +4053,95 @@ def start_update(*args):
     return "Aktualizacja w toku — postęp widać na ekranie kiosku i tutaj."
 
 
+# ---------------------------------------------------------------- system operacyjny (Ubuntu/Debian): wersja, aktualizacje apt
+#
+# Osobne od aktualizacji samego kiosk-setup (wyżej) - to są pakiety systemowe (jądro, biblioteki,
+# Chromium itd.) aktualizowane zwykłym "apt". Sprawdzenie listy (apt-get update + apt list
+# --upgradable) dzieje się w tle (może potrwać, potrzebuje sieci) - panel odpytuje stan przez
+# GET /api/os. Samą instalację (apt-get upgrade) odpalamy przez kiosk-ro run, żeby zadziałała
+# tak samo z włączonym i wyłączonym trybem "dysk tylko do odczytu" (patrz kiosk-ro).
+OS_UPD = {"checking": False, "checked_at": 0.0, "upgradable": [], "error": ""}
+OS_UPD_LOCK = threading.Lock()
+APT_UPGRADABLE_RE = re.compile(
+    r"^(?P<pkg>\S+?)/\S+ (?P<cand>\S+) \S+(?: \[upgradable from: (?P<cur>\S+)\])?$")
+
+
+def os_release():
+    info = {"name": "", "pretty_name": "", "version": "", "version_id": ""}
+    try:
+        with open("/etc/os-release") as f:
+            for ln in f:
+                ln = ln.strip()
+                m = re.match(r'^([A-Z_]+)=(".*"|\S*)$', ln)
+                if not m:
+                    continue
+                key, val = m.group(1), m.group(2).strip('"')
+                if key == "NAME":
+                    info["name"] = val
+                elif key == "PRETTY_NAME":
+                    info["pretty_name"] = val
+                elif key == "VERSION":
+                    info["version"] = val
+                elif key == "VERSION_ID":
+                    info["version_id"] = val
+    except OSError as e:
+        log("os-release: %s" % e)
+    return info
+
+
+def _os_check_job():
+    try:
+        r = subprocess.run(["apt-get", "update", "-qq"], capture_output=True, text=True, timeout=180,
+                           env=dict(os.environ, DEBIAN_FRONTEND="noninteractive"))
+        if r.returncode != 0:
+            raise RuntimeError(r.stderr.strip().splitlines()[-1][:300] if r.stderr.strip() else "apt-get update: błąd")
+        r = subprocess.run(["apt", "list", "--upgradable"], capture_output=True, text=True, timeout=60,
+                           env=dict(os.environ, LANG="C"))
+        pkgs = []
+        for ln in r.stdout.splitlines():
+            m = APT_UPGRADABLE_RE.match(ln.strip())
+            if m:
+                pkgs.append({"name": m.group("pkg"), "current": m.group("cur") or "", "candidate": m.group("cand")})
+        pkgs.sort(key=lambda x: x["name"])
+        with OS_UPD_LOCK:
+            OS_UPD["upgradable"] = pkgs
+            OS_UPD["error"] = ""
+    except Exception as e:
+        log("sprawdzanie aktualizacji systemu: %s" % e)
+        with OS_UPD_LOCK:
+            OS_UPD["error"] = str(e)
+    finally:
+        with OS_UPD_LOCK:
+            OS_UPD["checking"] = False
+            OS_UPD["checked_at"] = time.time()
+
+
+def os_check():
+    with OS_UPD_LOCK:
+        if OS_UPD["checking"]:
+            return "Sprawdzanie już trwa…"
+        OS_UPD["checking"] = True
+    threading.Thread(target=_os_check_job, daemon=True).start()
+    return "Sprawdzam aktualizacje systemu w tle — może to potrwać chwilę (potrzebna sieć)."
+
+
+def os_upgrade():
+    with OS_UPD_LOCK:
+        pkgs = list(OS_UPD["upgradable"])
+    if not pkgs:
+        raise ValueError("brak znanych aktualizacji — najpierw „Sprawdź aktualizacje systemu”")
+    r = subprocess.run(["systemd-run", "--unit", "kiosk-osupgrade-%d" % int(time.time()), "--collect",
+                        "--setenv=DEBIAN_FRONTEND=noninteractive",
+                        "/usr/local/sbin/kiosk-ro", "run", "apt-get", "-y", "upgrade"],
+                       capture_output=True, text=True, timeout=20)
+    if r.returncode != 0:
+        raise RuntimeError(r.stderr.strip() or "nie udało się uruchomić instalacji")
+    with OS_UPD_LOCK:
+        OS_UPD["upgradable"] = []
+    return ("Instalacja %d pakietów w toku (dziennik: journalctl -u 'kiosk-osupgrade-*'). "
+            "Jeśli włączony jest tryb „dysk tylko do odczytu”, zadziała dopiero po restarcie." % len(pkgs))
+
+
 # ---------------------------------------------------------------- statystyki (RRD): CPU, RAM, dysk, temperatura, sieć
 
 STATS_DIR = "/var/lib/kiosk-stats"
@@ -6344,6 +6433,11 @@ class Handler(BaseHTTPRequestHandler):
             cfg = read_mesh_conf()
             cfg.update(MESH.info() if MESH else {"connected": False, "error": ""})
             return self.send(200, cfg)
+        if path == "/api/os":
+            with OS_UPD_LOCK:
+                out = dict(OS_UPD)
+            out.update(os_release())
+            return self.send(200, out)
         self.send(404, {"error": "nie ma takiego adresu"})
 
     def do_DELETE(self):
@@ -7172,6 +7266,10 @@ class Handler(BaseHTTPRequestHandler):
             if not read_updates()["url"]:
                 raise ValueError("najpierw podaj adres pakietu aktualizacji")
             return start_update("check")
+        if path == "/api/os/check":
+            return os_check()
+        if path == "/api/os/upgrade":
+            return os_upgrade()
         if path == "/api/debug/command":
             # Konsola debug: te same komendy co MQTT (<prefiks>/<komenda>), bez dowolnej powłoki.
             cmd = str(body.get("command", "")).strip().strip("/")
@@ -8177,6 +8275,10 @@ img.shot{display:block;width:100%;border-radius:var(--r);border:1px solid var(--
 <label class="check"><input type="checkbox" id="upauto"> Aktualizuj automatycznie (w nocy i po starcie kiosku)</label>
 <div class="row"><button type="submit" class="primary">Zapisz</button><button type="button" id="uplatest">Jaka wersja jest dostępna?</button><button type="button" id="upghnow">Aktualizuj z GitHuba (wydanie)</button><button type="button" id="upgit">Aktualizuj z gita (najnowszy kod)</button><button type="button" id="upcheck">Sprawdź i zainstaluj</button></div></form>
 <pre id="uplog" style="max-height:40vh;overflow:auto"></pre>
+<h3>System operacyjny</h3>
+<p id="osver" class="lead"></p>
+<div class="row"><button type="button" id="oscheck">Sprawdź aktualizacje systemu</button><button type="button" id="osupg" class="primary">Zainstaluj aktualizacje systemu</button></div>
+<div id="osbox" class="hint"></div>
 <h3>Kopia ustawień</h3>
 <p class="lead">Wszystkie ustawienia kiosku w jednym pliku: tryb, kamery, widoki, monitory, MQTT, pogoda, dźwięk, harmonogram, pasek, firewall, logo. Plik zawiera hasła (kamer, MQTT) — trzymaj go bezpiecznie. Przywrócenie działa też na innym kiosku.</p>
 <div class="row"><a class="btn" href="api/backup" download>Pobierz kopię (.tar.gz)</a>
@@ -8684,6 +8786,25 @@ $('uplatest').onclick=()=>act(()=>saveUpd().then(()=>post('api/update/latest')))
 $('upghnow').onclick=()=>act(()=>post('api/update/github')).then(watchUpdate);
 $('upgit').onclick=()=>{ if(!confirm('Pobrać najnowszy kod z gita (gałąź main), zbudować pakiet na kiosku i zainstalować? To wersja rozwojowa — może zawierać zmiany jeszcze niewydane.')) return; act(()=>post('api/update/git',{branch:'main'})).then(watchUpdate); };
 $('upcheck').onclick=()=>act(()=>saveUpd().then(()=>post('api/update/check'))).then(watchUpdate);
+// ---- System operacyjny (apt)
+let OST=null;
+async function loadOs(){
+  const r=await api('api/os');
+  $('osver').textContent=(r.pretty_name||r.name||'System operacyjny')+(r.checked_at?(' · sprawdzono '+new Date(r.checked_at*1000).toLocaleString()):' · jeszcze nie sprawdzano');
+  const box=$('osbox');
+  if(r.checking){ box.textContent='Sprawdzam…'; if(!OST) OST=setInterval(()=>loadOs().catch(()=>{}), 3000); }
+  else { if(OST){ clearInterval(OST); OST=null; }
+    if(r.error) box.textContent='Błąd: '+r.error;
+    else if(!r.upgradable || !r.upgradable.length) box.textContent='Brak dostępnych aktualizacji systemu.';
+    else box.replaceChildren(document.createTextNode('Dostępne aktualizacje ('+r.upgradable.length+'): '),
+      ...r.upgradable.map((p,i)=>{ const s=document.createElement('span'); s.textContent=p.name+(p.current?(' ('+p.current+' → '+p.candidate+')'):(' → '+p.candidate))+(i<r.upgradable.length-1?', ':''); return s; }));
+  }
+  $('osupg').disabled=!r.upgradable || !r.upgradable.length;
+  return r;
+}
+$('oscheck').onclick=()=>act(()=>post('api/os/check')).then(()=>loadOs().catch(()=>{}));
+$('osupg').onclick=()=>{ if(!confirm('Zainstalować wszystkie dostępne aktualizacje systemu (apt upgrade)? Może to potrwać kilka minut.')) return;
+  act(()=>post('api/os/upgrade')).then(()=>setTimeout(()=>loadOs().catch(()=>{}), 3000)); };
 // ---- zrzut ekranu
 $('shotb').onclick=async()=>{ const b=$('shotb'); b.disabled=true; try{ const r=await fetch('api/screenshot'); if(!r.ok){ const j=await r.json().catch(()=>({})); throw new Error(j.error||('Błąd '+r.status)); }
   const url=URL.createObjectURL(await r.blob()); $('shot').src=url; $('shot').hidden=false; $('shotdl').href=url; $('shotdl').hidden=false; }catch(e){ toast(e.message,'err'); } finally{ b.disabled=false; } };
@@ -9019,7 +9140,7 @@ function showTab(id, focus){
   if(adm && id==='tryb'){ loadIcons().catch(()=>{}); loadClockStyles().catch(()=>{}); }
   if(adm && (g==='auto' || g==='komunikaty' || id==='widoki')) loadAuto().catch(e=>toast(e.message,'err'));
   if(g==='dzwiek') loadRadio().catch(()=>{});
-  if(adm && g==='system'){ loadUpdate().catch(e=>toast(e.message,'err')); loadUsers().catch(()=>{}); loadName().catch(()=>{}); loadRo().catch(()=>{}); loadCockpit().catch(()=>{}); }
+  if(adm && g==='system'){ loadUpdate().catch(e=>toast(e.message,'err')); loadUsers().catch(()=>{}); loadName().catch(()=>{}); loadRo().catch(()=>{}); loadCockpit().catch(()=>{}); loadOs().catch(()=>{}); }
   if(adm && id==='kioski') loadPeers().catch(()=>{});
   if(adm && id==='mqtt'){ loadMqtt().catch(()=>{}); loadExt().catch(()=>{}); }
   if(adm && id==='mesh') loadMesh().catch(()=>{});
