@@ -140,6 +140,15 @@ pre.logbox{background:var(--field);border:1px solid var(--line);border-radius:8p
 }
 .ov-group{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .speed-pill{min-height:36px;padding:4px 9px;font-size:12px}
+.cast-body{flex:1;min-height:0;overflow:auto;padding:16px;max-width:760px;width:100%;margin:0 auto}
+.cast-sec{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:14px}
+.cast-sec h3{margin:0 0 10px;font-size:13px;color:var(--amber);letter-spacing:.08em;text-transform:uppercase;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.trow{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 0;border-top:1px solid var(--line);flex-wrap:wrap}
+.trow:first-of-type{border-top:none;padding-top:2px}
+.tinfo{flex:1;min-width:170px}
+.tinfo b{display:block;font-size:13.5px;color:var(--ink)}
+.tinfo span{font-size:11.5px;color:var(--muted)}
+.tbadge{display:inline-block;font-size:11px;padding:1px 7px;border-radius:99px;border:1px solid var(--line);color:var(--blue);margin-left:6px;vertical-align:middle}
 
 #toast{
   position:fixed;left:50%;bottom:20px;transform:translateX(-50%);z-index:300;
@@ -242,6 +251,32 @@ pre.logbox{background:var(--field);border:1px solid var(--line);border-radius:8p
       <div class="field"><label>&nbsp;</label><button type="button" class="primary" id="dsave">Zapisz DOODS</button></div>
     </div>
     <p class="hint">Wymaga osobno działającego serwera <a href="https://github.com/snowzach/doods" target="_blank" rel="noopener">DOODS</a>. Po włączeniu przy wybranym timelapse'ie wykrycie osoby łapie dodatkową klatkę (nie częściej niż co 20 s).</p>
+
+    <h2 style="margin-top:18px;padding-top:14px;border-top:1px solid var(--line)">Ekrany: Kioski i Android TV</h2>
+    <div class="fgrid">
+      <div class="field wide"><label for="pubhost">Adres IP / host tego serwera HA w sieci LAN (dla kiosków i TV)</label>
+        <div class="row">
+          <input id="pubhost" placeholder="wykrywany automatycznie" style="flex:1;min-width:180px">
+          <button type="button" class="primary" id="pubsave">Zapisz adres</button>
+        </div>
+      </div>
+    </div>
+    <p class="hint" id="pubhint">Telewizory Android TV / Google TV / Chromecast są wykrywane automatycznie z Home Assistant (<code>media_player.*</code>).</p>
+
+    <div style="margin-top:14px">
+      <div class="row" style="justify-content:space-between;margin-bottom:8px">
+        <span class="hint" style="margin:0"><b>Kioski (kiosk-setup)</b> — dodaj, aby wyświetlać timelapsy na ich ekranach:</span>
+        <button type="button" id="kscanbtn">🔍 Szukaj kiosków w sieci</button>
+      </div>
+      <div id="kscanres" class="hint" style="margin-bottom:8px"></div>
+      <div id="klist"></div>
+      <div class="fgrid" style="margin-top:10px">
+        <div class="field"><label for="kname">Nazwa kiosku</label><input id="kname" placeholder="np. Kiosk Kuchnia"></div>
+        <div class="field"><label for="khost">Adres IP kiosku</label><input id="khost" placeholder="192.168.0.215"></div>
+        <div class="field"><label for="ktok">Token API kiosku</label><input id="ktok" type="password" placeholder="sudo kiosk-mode api-token"></div>
+        <div class="field"><label>&nbsp;</label><button type="button" class="primary" id="kaddbtn">＋ Dodaj kiosk</button></div>
+      </div>
+    </div>
   </div>
 </details>
 </main>
@@ -272,7 +307,53 @@ pre.logbox{background:var(--field);border:1px solid var(--line);border-radius:8p
       <button type="button" class="speed-pill" data-rate="2">2×</button>
       <button type="button" class="speed-pill" data-rate="4">4×</button>
       <button type="button" class="speed-pill" id="plLoop" title="Odtwarzaj w pętli">↻ Pętla</button>
+      <button type="button" class="speed-pill primary" id="plCast" title="Wyślij na ekran kiosku lub Android TV">📺 Na ekran</button>
       <a class="btn speed-pill" id="plDownload" download>⬇ Pobierz</a>
+    </div>
+  </div>
+</div>
+
+<!-- Wyślij timelapse na ekran kiosku lub telewizora z Android TV -->
+<div id="castModal" class="overlay" role="dialog" aria-modal="true" hidden>
+  <div class="ov-bar">
+    <button type="button" class="ov-back" id="csBack">← Wróć</button>
+    <div class="ov-title">
+      <b id="csTitle">Wyślij na ekran</b>
+      <span id="csSub">Kiosk lub telewizor z Android TV</span>
+    </div>
+    <button type="button" class="ov-close" id="csClose" aria-label="Zamknij">✕</button>
+  </div>
+  <div class="cast-body">
+    <div class="cast-sec">
+      <h3>
+        <span>🖥️ Kioski (kiosk-setup)</span>
+        <span class="row" style="gap:6px">
+          <select id="csDur" style="width:auto;min-height:34px;padding:4px 8px;font-size:12px" title="Czas wyświetlania na kiosku">
+            <option value="60">60 s</option>
+            <option value="180" selected>3 min</option>
+            <option value="600">10 min</option>
+            <option value="1800">30 min</option>
+            <option value="3600">1 godz.</option>
+          </select>
+          <button type="button" class="speed-pill" id="csRefresh">↻ Odśwież</button>
+        </span>
+      </h3>
+      <div id="csKiosks"><p class="hint" style="margin:0">Ładowanie…</p></div>
+    </div>
+
+    <div class="cast-sec">
+      <h3><span>📺 Telewizory Android TV / Chromecast (HA)</span></h3>
+      <div id="csTvs"><p class="hint" style="margin:0">Ładowanie urządzeń z Home Assistant…</p></div>
+    </div>
+
+    <div class="cast-sec">
+      <h3><span>🔗 Bezpośredni link w sieci LAN</span></h3>
+      <p class="hint" style="margin:0 0 10px">Działa na dowolnym telewizorze Smart TV, VLC, Kodi lub przeglądarce w sieci lokalnej (ważny 2 godz.):</p>
+      <div class="row">
+        <button type="button" class="primary" id="csCopyMp4">📋 Kopiuj link MP4</button>
+        <button type="button" id="csCopyWatch">📋 Kopiuj link odtwarzacza</button>
+      </div>
+      <div id="csLinkOut" class="hint" style="word-break:break-all"></div>
     </div>
   </div>
 </div>
@@ -358,6 +439,7 @@ let closingViaHistory=false;
 
 let playerState={tlId:'', tlName:'', list:[], idx:0};
 let snapState={tlId:'', tlName:''};
+let castState={tlId:'', tlName:'', file:'', returnToPlayer:false};
 
 function getSavedRate(){
   try{ const v=parseFloat(localStorage.getItem('tl_rate')||'1'); return [0.5,1,2,4].includes(v)?v:1; }
@@ -456,6 +538,7 @@ function hideOverlaysNow(){
   try{ v.load(); }catch(e){}
   $('playerModal').hidden=true;
   $('snapModal').hidden=true;
+  $('castModal').hidden=true;
   $('plMsg').hidden=true;
   $('snMsg').hidden=true;
   document.body.style.overflow='';
@@ -488,6 +571,135 @@ $('plBack').onclick=()=>closeOverlay(false);
 $('plClose').onclick=()=>closeOverlay(false);
 $('snBack').onclick=()=>closeOverlay(false);
 $('snClose').onclick=()=>closeOverlay(false);
+$('csBack').onclick=()=>closeOverlay(false);
+$('csClose').onclick=()=>closeOverlay(false);
+$('plCast').onclick=()=>{
+  const item=playerState.list[playerState.idx];
+  if(item) openCastModal(playerState.tlId, playerState.tlName, item.name);
+};
+
+async function openCastModal(tlId, tlName, file){
+  castState={tlId, tlName, file};
+  const v=$('plVideo');
+  try{ v.pause(); }catch(e){}
+  $('playerModal').hidden=true;
+  $('snapModal').hidden=true;
+  $('castModal').hidden=false;
+  activeOverlay='cast';
+  document.body.style.overflow='hidden';
+  pushOverlayHistory('cast');
+  $('csTitle').textContent='📺 Wyślij na ekran: '+tlName;
+  $('csSub').textContent=file;
+  $('csLinkOut').textContent='';
+  await loadCastTargets();
+}
+
+async function loadCastTargets(){
+  $('csKiosks').innerHTML='<p class="hint" style="margin:0">Ładowanie…</p>';
+  $('csTvs').innerHTML='<p class="hint" style="margin:0">Ładowanie urządzeń z Home Assistant…</p>';
+  let data;
+  try{ data=await api('api/targets'); }
+  catch(err){
+    $('csKiosks').innerHTML='<p class="hint" style="margin:0">Błąd: '+err.message+'</p>';
+    $('csTvs').innerHTML='';
+    return;
+  }
+  const ks=data.kiosks||[];
+  const kbox=$('csKiosks'); kbox.replaceChildren();
+  if(!ks.length){
+    const p=document.createElement('p'); p.className='hint'; p.style.margin='0 0 8px';
+    p.textContent='Brak skonfigurowanych kiosków. Dodaj kiosk w Ustawieniach (lub wyszukaj automatycznie w sieci).';
+    const b=document.createElement('button'); b.type='button'; b.textContent='⚙ Przejdź do Ustawień kiosków';
+    b.onclick=()=>{ closeOverlay(false); $('settingsDetails').open=true; $('kscanbtn').scrollIntoView({behavior:'smooth'}); };
+    kbox.append(p, b);
+  } else {
+    ks.forEach(k=>{
+      const r=document.createElement('div'); r.className='trow';
+      const info=document.createElement('div'); info.className='tinfo';
+      info.innerHTML='<b></b><span></span>';
+      info.querySelector('b').textContent=k.name;
+      info.querySelector('span').textContent=k.host+':'+(k.port||8088);
+      const btns=document.createElement('div'); btns.className='row';
+      const playB=document.createElement('button'); playB.type='button'; playB.className='primary'; playB.textContent='▶ Pokaż na kiosku';
+      playB.onclick=()=>busy(playB, async()=>{
+        try{
+          const res=await api('api/cast/kiosk','POST',{tid:castState.tlId, file:castState.file, kiosk_id:k.id, seconds:+$('csDur').value||180});
+          toast(res.output||('Wyświetlono na '+k.name),'ok');
+        }catch(err){ toast(err.message,'bad'); }
+      });
+      const stopB=document.createElement('button'); stopB.type='button'; stopB.textContent='■ Wróć';
+      stopB.title='Zakończ wyświetlanie i wróć do zwykłego widoku kiosku';
+      stopB.onclick=()=>busy(stopB, async()=>{
+        try{
+          const res=await api('api/cast/kiosk/stop','POST',{kiosk_id:k.id});
+          toast(res.output||('Zatrzymano na '+k.name),'ok');
+        }catch(err){ toast(err.message,'bad'); }
+      });
+      btns.append(playB, stopB);
+      r.append(info, btns);
+      kbox.appendChild(r);
+    });
+  }
+
+  const tvs=data.tvs||[];
+  const tbox=$('csTvs'); tbox.replaceChildren();
+  if(!data.ha_ok){
+    const p=document.createElement('p'); p.className='hint'; p.style.margin='0';
+    p.textContent='Brak połączenia z Home Assistant: '+(data.ha_error||'zrestartuj dodatek');
+    tbox.appendChild(p);
+  } else if(!tvs.length){
+    const p=document.createElement('p'); p.className='hint'; p.style.margin='0';
+    p.textContent='Nie znaleziono encji media_player telewizorów w Home Assistant. Dodaj integrację Google Cast lub Android TV w HA.';
+    tbox.appendChild(p);
+  } else {
+    tvs.forEach(tv=>{
+      const r=document.createElement('div'); r.className='trow';
+      const info=document.createElement('div'); info.className='tinfo';
+      const b=document.createElement('b'); b.textContent=tv.name;
+      const badge=document.createElement('span'); badge.className='tbadge'; badge.textContent=tv.kind;
+      b.appendChild(badge);
+      const sub=document.createElement('span'); sub.textContent=tv.entity_id+' · stan: '+tv.state;
+      info.append(b, sub);
+      const btns=document.createElement('div'); btns.className='row';
+      const playB=document.createElement('button'); playB.type='button'; playB.className='primary'; playB.textContent='▶ Wyślij na TV';
+      playB.onclick=()=>busy(playB, async()=>{
+        try{
+          const res=await api('api/cast/tv','POST',{tid:castState.tlId, file:castState.file, entity_id:tv.entity_id});
+          toast(res.output||('Wysłano na '+tv.name),'ok');
+        }catch(err){ toast(err.message,'bad'); }
+      });
+      const stopB=document.createElement('button'); stopB.type='button'; stopB.textContent='■ Stop';
+      stopB.onclick=()=>busy(stopB, async()=>{
+        try{
+          const res=await api('api/cast/tv/stop','POST',{entity_id:tv.entity_id});
+          toast(res.output||('Zatrzymano na '+tv.name),'ok');
+        }catch(err){ toast(err.message,'bad'); }
+      });
+      btns.append(playB, stopB);
+      r.append(info, btns);
+      tbox.appendChild(r);
+    });
+  }
+}
+
+$('csRefresh').onclick=()=>busy($('csRefresh'), loadCastTargets);
+async function copyCastUrl(which, btn){
+  await busy(btn, async()=>{
+    try{
+      const res=await api('api/cast/link','POST',{tid:castState.tlId, file:castState.file});
+      const url=which==='watch'?res.watch_url:res.mp4_url;
+      $('csLinkOut').textContent=url;
+      if(navigator.clipboard && navigator.clipboard.writeText){
+        await navigator.clipboard.writeText(url);
+        toast('Skopiowano adres do schowka','ok');
+      } else {
+        toast('Wygenerowano adres poniżej','ok');
+      }
+    }catch(err){ toast(err.message,'bad'); }
+  });
+}
+$('csCopyMp4').onclick=()=>copyCastUrl('mp4', $('csCopyMp4'));
+$('csCopyWatch').onclick=()=>copyCastUrl('watch', $('csCopyWatch'));
 
 $('plPrev').onclick=()=>{ if(playerState.idx>0){ playerState.idx--; loadCurrentVideo(); } };
 $('plNext').onclick=()=>{ if(playerState.idx<playerState.list.length-1){ playerState.idx++; loadCurrentVideo(); } };
@@ -810,6 +1022,9 @@ async function loadVideos(id, e){
     const btns=document.createElement('div'); btns.className='vbtns';
     const play=document.createElement('button'); play.type='button'; play.className='primary vplay'; play.textContent='▶ Oglądaj';
     play.onclick=()=>openVideoPlayer(id, e.name, list, idx);
+    const castB=document.createElement('button'); castB.type='button'; castB.textContent='📺 Na ekran';
+    castB.title='Wyświetl na ekranie kiosku lub telewizora z Android TV';
+    castB.onclick=()=>openCastModal(id, e.name, v.name);
     const dl=document.createElement('a'); dl.className='btn';
     dl.href='api/videos/'+encodeURIComponent(id)+'/'+encodeURIComponent(v.name)+'?download=1';
     dl.setAttribute('download', v.name);
@@ -823,7 +1038,7 @@ async function loadVideos(id, e){
         loadVideos(id, e);
       }catch(err){ toast(err.message,'bad'); }
     };
-    btns.append(play, dl, del);
+    btns.append(play, castB, dl, del);
     row.append(meta, btns);
     e.vids.appendChild(row);
   });
@@ -944,7 +1159,69 @@ async function loadSettings(){
   $('durl').value=s.doods_url||''; $('ddetector').value=s.doods_detector||'default';
   $('dconf').value=s.doods_confidence||50;
   $('dauth').placeholder=s.doods_auth_key_set?'ustawiony — pozostaw puste, żeby nie zmieniać':'pozostaw puste, jeśli bez autoryzacji';
+  $('pubhost').value=s.public_host||'';
+  $('pubhost').placeholder='automatycznie: '+(s.detected_ip||'127.0.0.1');
+  $('pubhint').innerHTML='Aktualny adres dla TV/kiosków: <code>http://'+(s.public_host||s.detected_ip||'127.0.0.1')+':'+(s.port||18097)+'</code>. Telewizory Android TV / Google TV / Chromecast są wykrywane automatycznie z Home Assistant (<code>media_player.*</code>).';
+  loadSettingsKiosks();
 }
+
+async function loadSettingsKiosks(){
+  const box=$('klist'); box.replaceChildren();
+  let data;
+  try{ data=await api('api/targets'); }catch(e){ return; }
+  const ks=data.kiosks||[];
+  if(!ks.length){
+    const p=document.createElement('p'); p.className='hint'; p.style.margin='0';
+    p.textContent='Brak dodanych kiosków.';
+    box.appendChild(p);
+    return;
+  }
+  ks.forEach(k=>{
+    const r=document.createElement('div'); r.className='trow';
+    const info=document.createElement('div'); info.className='tinfo';
+    info.innerHTML='<b></b><span></span>';
+    info.querySelector('b').textContent=k.name;
+    info.querySelector('span').textContent=k.host+':'+(k.port||8088);
+    const del=document.createElement('button'); del.type='button'; del.className='danger'; del.textContent='Usuń';
+    del.onclick=()=>busy(del, async()=>{
+      try{ await api('api/kiosks/'+encodeURIComponent(k.id),'DELETE'); toast('Usunięto kiosk','ok'); loadSettingsKiosks(); }
+      catch(err){ toast(err.message,'bad'); }
+    });
+    r.append(info, del);
+    box.appendChild(r);
+  });
+}
+
+$('pubsave').onclick=()=>busy($('pubsave'), async()=>{
+  try{
+    await api('api/settings','POST',{public_host:$('pubhost').value.trim()});
+    toast('Zapisano adres LAN','ok');
+    loadSettings();
+  }catch(e){ toast(e.message,'bad'); }
+});
+$('kscanbtn').onclick=()=>busy($('kscanbtn'), async()=>{
+  $('kscanres').textContent='Szukam kiosków kiosk-setup w sieci (do 10 s)…';
+  try{
+    const r=await api('api/kiosks/scan');
+    const list=r.kiosks||[];
+    if(!list.length){ $('kscanres').textContent='Nie znaleziono kiosków na porcie 8088 w lokalnej sieci.'; return; }
+    $('kscanres').replaceChildren(...list.map(k=>{
+      const d=document.createElement('div'); d.className='row'; d.style.margin='4px 0';
+      const s=document.createElement('span'); s.textContent=k.name+' ('+k.host+(k.version?' · v'+k.version:'')+')';
+      const u=document.createElement('button'); u.type='button'; u.className='speed-pill'; u.textContent='Użyj';
+      u.onclick=()=>{ $('kname').value=k.name; $('khost').value=k.host; $('ktok').focus(); toast('Wpisz token API kiosku i kliknij Dodaj kiosk','ok'); };
+      d.append(s, u); return d;
+    }));
+  }catch(err){ $('kscanres').textContent='Błąd: '+err.message; }
+});
+$('kaddbtn').onclick=()=>busy($('kaddbtn'), async()=>{
+  try{
+    await api('api/kiosks','POST',{name:$('kname').value.trim(), host:$('khost').value.trim(), token:$('ktok').value.trim()});
+    $('kname').value=''; $('khost').value=''; $('ktok').value='';
+    toast('Dodano kiosk','ok');
+    loadSettingsKiosks();
+  }catch(err){ toast(err.message,'bad'); }
+});
 $('sdirpreset').onchange=()=>{ $('sdircustomwrap').hidden = $('sdirpreset').value!=='custom'; };
 $('sdirsave').onclick=()=>busy($('sdirsave'), async()=>{
   const dir=$('sdirpreset').value==='custom' ? $('sdircustom').value.trim() : $('sdirpreset').value;

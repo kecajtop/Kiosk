@@ -1,5 +1,10 @@
 # Zmiany
 
+## 1.0.55 (2026-12-29)
+- **Wyświetlanie timelapse'ów i filmów MP4 na ekranie kiosku:**
+  - Dodano `--autoplay-policy=no-user-gesture-required` w `kiosk-layout` dla bezproblemowego automatycznego startu pełnoekranowego odtwarzacza timelapse'ów z dodatku **Timelapse RTSP 1.5.0**.
+  - Dodano obsługę parametru `video` w `/api/alert` oraz trybu `video` w `kiosk-layout` (płynne pełnoekranowe odtwarzanie wideo MP4 w pętli przez `mpv` ze sprzętowym dekodowaniem).
+
 ## 1.0.54 (2026-12-29)
 - **YouTube VOD + Live: naprawa błędu `HTTP 403 Forbidden` na zwykłych filmach i szybszy start HLS w MPD.**
   - Zwykłe filmy YouTube (`watch?v=`, `youtu.be/`, `m.youtube.com`, `music.youtube.com`) potrafiły zwracać `HTTP 403 Forbidden`, gdy `ffmpeg` pobierał je zwykłym żądaniem `GET` bez nagłówka `Range:`. Lokalny relay pobiera teraz strumień VOD sekwencyjnie w blokach 512 KB (`Range: bytes=...`, preferując strumieniowy WebM/Opus `itag 251`) i podaje do `ffmpeg` przez `pipe:0` — eliminuje to błędy `403`.

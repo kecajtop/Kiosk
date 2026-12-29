@@ -29,7 +29,7 @@ MPV_OPTS="--no-border --no-osc --no-input-default-bindings --cursor-autohide=alw
 # Dodatkowe opcje mpv z konfiguracji, np. KIOSK_MPV_EXTRA='--vo=x11'
 # (obraz widoczny w VNC kosztem większego użycia CPU).
 MPV_OPTS="$MPV_OPTS ${KIOSK_MPV_EXTRA:-}"
-CHROME_OPTS="--no-first-run --no-default-browser-check --noerrdialogs --disable-session-crashed-bubble --disable-infobars --check-for-update-interval=31536000"
+CHROME_OPTS="--no-first-run --no-default-browser-check --noerrdialogs --disable-session-crashed-bubble --disable-infobars --autoplay-policy=no-user-gesture-required --check-for-update-interval=31536000"
 # Port debugowania (tylko 127.0.0.1): pozwala panelowi WWW/API podmienić adres w już
 # działającym Chromium przez CDP, bez zabijania i restartu przeglądarki (szybsza zmiana widoku).
 DBGPORT=9222
@@ -236,6 +236,15 @@ usb)
         else
             echo "Brak $DEV — czekam na kamerę USB"
         fi
+        sleep 3
+    done
+    ;;
+video)
+    # Pełnoekranowe wideo w pętli (np. timelapse MP4 wysłany z dodatku Timelapse RTSP).
+    while true; do
+        mpv --no-border --no-osc --cursor-autohide=always --loop-file=inf --hwdec=auto \
+            --keep-open=no --stop-screensaver=no ${KIOSK_MPV_EXTRA:-} \
+            --geometry="${W}x${H}+${AX}+${AY}" "$KIOSK_URL"
         sleep 3
     done
     ;;

@@ -3711,7 +3711,7 @@ class Alert:
             body = {"camera": body}
         seconds = to_int(body.get("seconds", 30), 3, 3600, "seconds")
         cur = read_conf()
-        cam, view, url = body.get("camera"), body.get("view"), body.get("url")
+        cam, view, url, video = body.get("camera"), body.get("view"), body.get("url"), body.get("video")
         if view:
             views = read_views()
             if view not in views:
@@ -3730,12 +3730,16 @@ class Alert:
             else:
                 raise ValueError("camera: numer kamery (1, 2, …) albo adres rtsp://")
             vals = view_vals({"mode": "rtsp", "cameras": [c]})
+        elif video:
+            if not URL_RE.match(str(video)):
+                raise ValueError("video: adres http(s)://")
+            vals, what = view_vals({"mode": "video", "url": str(video)}), "wideo"
         elif url:
             if not URL_RE.match(str(url)):
                 raise ValueError("url: adres http(s)://")
             vals, what = view_vals({"mode": "web", "url": str(url)}), "strona"
         else:
-            raise ValueError("podaj camera (numer albo rtsp://), view albo url")
+            raise ValueError("podaj camera (numer albo rtsp://), view, url albo video")
         with self.lock:
             if self.timer:
                 self.timer.cancel()

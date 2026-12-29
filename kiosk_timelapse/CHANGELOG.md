@@ -1,3 +1,10 @@
+## 1.5.0
+- **Wyświetlanie timelapse'ów na ekranach kiosków (`kiosk-setup`) i telewizorów z Android TV / Google TV / Chromecast:**
+  - Przy każdym gotowym filmie (oraz wewnątrz pełnoekranowego odtwarzacza) pojawił się przycisk **„📺 Na ekran”**.
+  - **Telewizory Android TV / Chromecast:** automatycznie wykrywane z Home Assistant (`media_player.*`), wybudzane i uruchamiane jednym kliknięciem przez `media_player.play_media` (z tytułem, miniaturą, nagłówkami CORS i `Range`, oraz fallbackiem `androidtv.adb_command`) + przycisk **■ Stop**.
+  - **Ekrany kiosków (`kiosk-setup`):** obsługa listy kiosków w Ustawieniach wraz z automatycznym skanowaniem sieci LAN (`:8088/api/ping`), wysyłanie na pełny ekran z wyborem czasu (`60 s`–`1 godz.`), pętlą, regulacją prędkości i przyciskiem **„← Wróć do kiosku”** bezpośrednio na ekranie kiosku.
+  - **Tokenowane udostępnianie LAN (`/cast/<token>.mp4`, `/watch/<token>`):** krótkotrwałe (2 h) bezpieczne linki bez otwierania panelu Ingress — można też jednym kliknięciem skopiować bezpośredni adres MP4 dla VLC/Kodi/Smart TV.
+
 ## 1.4.1
 - **Nowa kolorowa ikona i logo dodatku (`icon.png` 256×256, `logo.png` 512×512)** zamiast domyślnej szarej ikony Home Assistant.
 

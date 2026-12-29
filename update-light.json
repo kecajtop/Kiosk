@@ -1,9 +1,9 @@
 {
     "package": "kiosk-setup-light",
-    "version": "1:1.0.54",
-    "url": "https://raw.githubusercontent.com/kecajtop/Kiosk/main/releases/kiosk-setup-light_1.0.54_amd64.deb",
-    "sha256": "5db613b685a0c8cb54960b5eca58eef0681ba51ab7a080408f9e74078aea5a6f",
-    "size": 481964,
+    "version": "1:1.0.55",
+    "url": "https://raw.githubusercontent.com/kecajtop/Kiosk/main/releases/kiosk-setup-light_1.0.55_amd64.deb",
+    "sha256": "c7d568aeb7dc2fc5033ef7a9a388b10794ec6d355fb8d10146f4d9c52fe7f1e0",
+    "size": 482142,
     "date": "2026-12-29",
-    "notes": "YouTube VOD + Live: naprawa HTTP 403 przez pobieranie w blokach Range do ffmpeg, rozszerzenie .mp3 i szybszy start strumieni HLS w MPD."
+    "notes": "Odtwarzanie timelapse'ow i filmow MP4 na ekranie kiosku: autoplay w Chromium + pelnoekranowy tryb wideo mpv w /api/alert (wspolpracuje z Timelapse RTSP 1.5.0)."
 }

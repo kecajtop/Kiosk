@@ -17,6 +17,8 @@ wymuszać przechwycenie/render od ręki oraz przeglądać/pobierać/usuwać goto
 """
 import base64
 import datetime
+import html as html_lib
+import http.client
 import json
 import os
 import queue
@@ -24,11 +26,15 @@ import re
 import secrets
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.parse
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = int(os.environ.get("TL_PORT", "18097"))   # = ingress_port w config.yaml
@@ -48,7 +54,7 @@ ID_RE = re.compile(r"^[a-z0-9]{1,20}$")
 TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 FILE_RE = re.compile(r"^[A-Za-z0-9_.-]{1,120}$")
 CAPTURE_WINDOWS = ("always", "time_range", "night", "day")
-ADDON_VERSION = "1.4.1"          # = version w config.yaml
+ADDON_VERSION = "1.5.0"          # = version w config.yaml
 
 NICE_BIN = shutil.which("nice")
 SUPERVISOR_TOKEN = os.environ.get("SUPERVISOR_TOKEN") or os.environ.get("HASSIO_TOKEN")
@@ -103,6 +109,8 @@ def load():
     c.setdefault("doods_detector", "default")
     c.setdefault("doods_auth_key", "")
     c.setdefault("doods_confidence", 50)
+    c.setdefault("public_host", "")
+    c.setdefault("kiosks", [])
     return c
 
 
@@ -963,6 +971,309 @@ def reconcile():
                 WORKERS[tid] = Worker(t)
 
 
+# --------------------------------------------------- wyświetlanie na kioskach i Android TV (Cast)
+
+CAST_TOKENS = {}   # token -> {"path", "tid", "file", "title", "kiosk", "exp"}
+CAST_LOCK = threading.Lock()
+CAST_TTL_SEC = 2 * 3600
+HOST_RE = re.compile(r"^[A-Za-z0-9.\-:\[\]]{1,253}$")
+
+
+def detect_lan_ip():
+    """Wykrywa lokalny adres IP hosta Home Assistant (dodatek działa z host_network: true)."""
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.connect(("1.1.1.1", 80))
+            ip = s.getsockname()[0]
+            if ip and not ip.startswith("127."):
+                return ip
+        finally:
+            s.close()
+    except Exception:
+        pass
+    if SUPERVISOR_TOKEN:
+        try:
+            req = urllib.request.Request(
+                "http://supervisor/network/info",
+                headers={"Authorization": "Bearer " + SUPERVISOR_TOKEN},
+            )
+            with urllib.request.urlopen(req, timeout=5) as r:
+                d = json.loads(r.read())
+            for iface in (d.get("data", {}).get("interfaces") or []):
+                for addr in ((iface.get("ipv4") or {}).get("address") or []):
+                    ip = str(addr).split("/", 1)[0]
+                    if ip and not ip.startswith(("127.", "172.30.")):
+                        return ip
+        except Exception:
+            pass
+    return "127.0.0.1"
+
+
+def effective_public_host():
+    h = (load().get("public_host") or "").strip()
+    return h if h else detect_lan_ip()
+
+
+def create_cast_token(tid, filename, title="", kiosk=None):
+    p = os.path.join(videos_root(), tid, filename)
+    if not os.path.isfile(p):
+        raise KeyError(filename)
+    tok = secrets.token_hex(12)
+    now = time.time()
+    with CAST_LOCK:
+        for k in [k for k, v in CAST_TOKENS.items() if v["exp"] < now]:
+            CAST_TOKENS.pop(k, None)
+        if len(CAST_TOKENS) >= 64:
+            oldest = sorted(CAST_TOKENS.items(), key=lambda kv: kv[1]["exp"])[:16]
+            for k, _ in oldest:
+                CAST_TOKENS.pop(k, None)
+        CAST_TOKENS[tok] = {
+            "path": p,
+            "tid": tid,
+            "file": filename,
+            "title": title or filename,
+            "kiosk": dict(kiosk) if isinstance(kiosk, dict) else None,
+            "exp": now + CAST_TTL_SEC,
+        }
+    return tok
+
+
+def get_cast_entry(token):
+    if not re.match(r"^[a-f0-9]{16,48}$", token or ""):
+        return None
+    now = time.time()
+    with CAST_LOCK:
+        e = CAST_TOKENS.get(token)
+        if not e or e["exp"] < now:
+            CAST_TOKENS.pop(token, None)
+            return None
+        return dict(e)
+
+
+def _ha_api(method, path, payload=None, timeout=12):
+    if not SUPERVISOR_TOKEN:
+        raise RuntimeError("brak SUPERVISOR_TOKEN — zrestartuj dodatek w Home Assistant")
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    headers = {"Authorization": "Bearer " + SUPERVISOR_TOKEN}
+    if data is not None:
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request("http://supervisor/core/api" + path, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            raw = r.read()
+            return json.loads(raw) if raw else {}
+    except urllib.error.HTTPError as e:
+        err_body = e.read().decode("utf-8", "replace")[:200]
+        raise RuntimeError("HA API %d: %s" % (e.code, err_body or e.reason))
+
+
+def discover_ha_tvs():
+    """Pobiera z Home Assistant listę telewizorów Android TV / Google TV / Chromecast / odtwarzaczy wideo."""
+    if not SUPERVISOR_TOKEN:
+        return [], False, "Brak dostępu do API Home Assistant (zrestartuj dodatek)."
+    try:
+        states = _ha_api("GET", "/states", timeout=10)
+    except Exception as e:
+        return [], False, str(e)
+    out = []
+    for st in states if isinstance(states, list) else []:
+        eid = str(st.get("entity_id") or "")
+        if not eid.startswith("media_player."):
+            continue
+        attrs = st.get("attributes") or {}
+        name = str(attrs.get("friendly_name") or eid)
+        state = str(st.get("state") or "unknown")
+        dev_cls = str(attrs.get("device_class") or "").lower()
+        feats = int(attrs.get("supported_features") or 0)
+        supports_play = bool(feats & 512)  # MediaPlayerEntityFeature.PLAY_MEDIA = 512
+        low = (eid + " " + name + " " + str(attrs.get("app_id") or "") + " " + str(attrs.get("app_name") or "")).lower()
+        # Pomijamy czysto dźwiękowe encje (np. głośniki MPD kiosku), chyba że to TV/Cast
+        is_tv_like = (
+            dev_cls == "tv"
+            or any(k in low for k in ("tv", "android", "shield", "chromecast", "cast", "bravia", "philips",
+                                      "tcl", "xiaomi", "mi box", "mibox", "fire", "kodi", "google tv", "telewizor", "salon"))
+        )
+        is_audio_only = (dev_cls == "speaker" and not is_tv_like) or ("mpd" in low and "tv" not in low)
+        if is_audio_only:
+            continue
+        if any(k in low for k in ("android", "shield", "google tv", "mibox", "mi box", "bravia", "tcl")):
+            kind = "Android TV"
+            prio = 0
+        elif "cast" in low or "chromecast" in low:
+            kind = "Chromecast"
+            prio = 1
+        elif dev_cls == "tv" or "tv" in low or "telewizor" in low:
+            kind = "TV"
+            prio = 2
+        else:
+            kind = "Media Player"
+            prio = 3
+        out.append({
+            "entity_id": eid,
+            "name": name,
+            "state": state,
+            "kind": kind,
+            "supports_play": supports_play,
+            "prio": prio,
+        })
+    out.sort(key=lambda x: (x["prio"], 0 if x["state"] not in ("unavailable", "unknown") else 1, x["name"].lower()))
+    return out, True, ""
+
+
+def cast_to_ha_tv(entity_id, mp4_url, thumb_url, title):
+    if not re.match(r"^media_player\.[a-z0-9_]{1,120}$", entity_id or ""):
+        raise ValueError("nieprawidłowy identyfikator media_player")
+    # Najpierw spróbuj wybudzić TV (best-effort)
+    try:
+        _ha_api("POST", "/services/media_player/turn_on", {"entity_id": entity_id}, timeout=6)
+    except Exception:
+        pass
+    payload = {
+        "entity_id": entity_id,
+        "media_content_id": mp4_url,
+        "media_content_type": "video/mp4",
+        "extra": {
+            "title": title,
+            "thumb": thumb_url,
+            "metadata": {
+                "metadataType": 0,
+                "title": title,
+                "images": [{"url": thumb_url}],
+            },
+        },
+    }
+    try:
+        _ha_api("POST", "/services/media_player/play_media", payload, timeout=15)
+        return "Wysłano na " + entity_id
+    except Exception as first_err:
+        # Fallback dla integracji Android TV Debug Bridge (ADB), gdy play_media nie jest wspierane
+        try:
+            cmd = 'am start -a android.intent.action.VIEW -d "%s" -t "video/mp4"' % mp4_url
+            _ha_api("POST", "/services/androidtv/adb_command", {"entity_id": entity_id, "command": cmd}, timeout=12)
+            return "Uruchomiono przez Android TV ADB na " + entity_id
+        except Exception:
+            raise first_err
+
+
+def stop_ha_tv(entity_id):
+    if not re.match(r"^media_player\.[a-z0-9_]{1,120}$", entity_id or ""):
+        raise ValueError("nieprawidłowy identyfikator media_player")
+    _ha_api("POST", "/services/media_player/media_stop", {"entity_id": entity_id}, timeout=10)
+    return "Zatrzymano na " + entity_id
+
+
+def scan_lan_kiosks():
+    """Skanuje lokalną podsieć /24 w poszukiwaniu kiosków kiosk-setup (port 8088, /api/ping)."""
+    ip = detect_lan_ip()
+    parts = ip.split(".")
+    if len(parts) != 4:
+        return []
+    prefix = ".".join(parts[:3]) + "."
+    hosts = [prefix + str(i) for i in range(1, 255)]
+    found = []
+    lock = threading.Lock()
+
+    def probe(h):
+        try:
+            s = socket.create_connection((h, 8088), timeout=0.45)
+            s.close()
+            with urllib.request.urlopen("http://%s:8088/api/ping" % h, timeout=2.0) as r:
+                d = json.loads(r.read().decode("utf-8", "replace"))
+            if d.get("kecaj"):
+                with lock:
+                    found.append({
+                        "host": h,
+                        "port": 8088,
+                        "name": d.get("name") or d.get("hostname") or h,
+                        "version": d.get("version") or "",
+                    })
+        except Exception:
+            pass
+
+    with ThreadPoolExecutor(max_workers=48) as ex:
+        list(ex.map(probe, hosts))
+    found.sort(key=lambda x: [int(p) for p in x["host"].split(".")])
+    return found
+
+
+def kiosk_api_call(kiosk, path, payload):
+    host = kiosk["host"]
+    port = int(kiosk.get("port") or 8088)
+    token = kiosk.get("token") or ""
+    conn = http.client.HTTPConnection(host, port, timeout=12)
+    try:
+        body = json.dumps(payload).encode("utf-8")
+        headers = {"Content-Type": "application/json", "Authorization": "Bearer " + token}
+        conn.request("POST", path, body=body, headers=headers)
+        resp = conn.getresponse()
+        raw = resp.read()
+        try:
+            j = json.loads(raw or b"{}")
+        except ValueError:
+            j = {"error": "kiosk odpowiedział HTTP %d" % resp.status}
+        if resp.status >= 400:
+            raise RuntimeError(j.get("error") or ("kiosk HTTP %d" % resp.status))
+        return j
+    finally:
+        conn.close()
+
+
+WATCH_PLAYER_HTML = r"""<!doctype html>
+<html lang="pl"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>__TITLE__</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:100%;height:100%;background:#000;color:#eef2f6;overflow:hidden;
+  font:14px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;user-select:none}
+video{width:100%;height:100%;object-fit:contain;display:block;background:#000}
+.bar{position:fixed;left:0;right:0;top:0;display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:12px 18px;background:linear-gradient(to bottom,rgba(0,0,0,.85),rgba(0,0,0,0));
+  transition:opacity .35s;z-index:10}
+.bar.hide{opacity:0;pointer-events:none}
+.ttl b{display:block;font-size:17px;color:#f5b400}
+.ttl span{font-size:12px;color:#b8c4d0}
+.ctl{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+button{min-height:40px;padding:7px 14px;border-radius:8px;border:1px solid rgba(255,255,255,.22);
+  background:rgba(15,18,22,.85);color:#fff;font:600 13px inherit;cursor:pointer}
+button.on{border-color:#f5b400;color:#f5b400;background:rgba(245,180,0,.15)}
+button.back{background:#231e0c;border-color:#7a5e12;color:#f5b400}
+</style></head><body>
+<div class="bar" id="bar">
+  <div class="ttl"><b>🎞️ __TITLE__</b><span>__FILE__</span></div>
+  <div class="ctl">
+    <button type="button" data-r="0.5">0.5×</button>
+    <button type="button" data-r="1" class="on">1×</button>
+    <button type="button" data-r="2">2×</button>
+    <button type="button" data-r="4">4×</button>
+    <button type="button" id="bloop" class="on">↻ Pętla</button>
+    __BACK_BTN__
+  </div>
+</div>
+<video id="v" src="__MP4__" autoplay muted loop playsinline controls></video>
+<script>
+const v=document.getElementById('v'), bar=document.getElementById('bar');
+let hideT=0;
+function showBar(){ bar.classList.remove('hide'); clearTimeout(hideT); hideT=setTimeout(()=>bar.classList.add('hide'), 4500); }
+document.addEventListener('pointermove', showBar);
+document.addEventListener('pointerdown', showBar);
+showBar();
+document.querySelectorAll('[data-r]').forEach(b=>{
+  b.onclick=e=>{ e.stopPropagation(); const r=parseFloat(b.dataset.r); v.playbackRate=r;
+    document.querySelectorAll('[data-r]').forEach(x=>x.classList.toggle('on', x===b)); showBar(); };
+});
+const bl=document.getElementById('bloop');
+bl.onclick=e=>{ e.stopPropagation(); v.loop=!v.loop; bl.classList.toggle('on', v.loop); showBar(); };
+const bb=document.getElementById('bback');
+if(bb){ bb.onclick=async e=>{ e.stopPropagation(); bb.disabled=true; bb.textContent='Wracam…';
+  try{ await fetch('__STOP__', {method:'POST'}); }catch(err){} }; }
+v.play().catch(()=>{});
+</script></body></html>
+"""
+
+
 # ---------------------------------------------------------------------------- panel (Ingress)
 
 class Handler(BaseHTTPRequestHandler):
@@ -1036,7 +1347,7 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             raise ValueError("błędny JSON")
 
-    def _serve_video(self, path_on_disk, download=False):
+    def _serve_video(self, path_on_disk, download=False, cors=False):
         try:
             size = os.path.getsize(path_on_disk)
         except OSError:
@@ -1058,6 +1369,8 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_response(416)
                     self.send_header("Content-Range", "bytes */%d" % size)
                     self.send_header("Content-Length", "0")
+                    if cors:
+                        self.send_header("Access-Control-Allow-Origin", "*")
                     self.end_headers()
                     return
                 status = 206
@@ -1071,6 +1384,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(length))
         if status == 206:
             self.send_header("Content-Range", "bytes %d-%d/%d" % (start, end, size))
+        if cors:
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges")
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         if self.command == "HEAD" or length == 0:
@@ -1100,11 +1416,78 @@ class Handler(BaseHTTPRequestHandler):
             self.send(500, {"error": str(e)})
 
     def _route(self):
-        if not self.allowed():
-            return self.send(403, {"error": "tylko przez Home Assistant (Ingress)"})
         parts = self.path.split("?", 1)
         path = parts[0]
         qs = urllib.parse.parse_qs(parts[1]) if len(parts) > 1 else {}
+
+        # Publiczne endpointy LAN chronione losowym, krótkotrwałym tokenem (2 h) —
+        # potrzebne, żeby telewizory Android TV / Chromecast i ekrany kiosków mogły
+        # pobrać film MP4 albo otworzyć pełnoekranowy odtwarzacz bez logowania do HA Ingress.
+        if self.command == "OPTIONS" and path.startswith(("/cast/", "/cast-thumb/")):
+            self.send_response(204)
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Range, Content-Type")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+
+        mc_mp4 = re.match(r"^/cast/([a-f0-9]{16,48})\.mp4$", path)
+        if self.command in ("GET", "HEAD") and mc_mp4:
+            e = get_cast_entry(mc_mp4.group(1))
+            if not e:
+                raise KeyError(path)
+            return self._serve_video(e["path"], download=False, cors=True)
+
+        mc_th = re.match(r"^/cast-thumb/([a-f0-9]{16,48})\.jpg$", path)
+        if self.command in ("GET", "HEAD") and mc_th:
+            e = get_cast_entry(mc_th.group(1))
+            if not e:
+                raise KeyError(path)
+            fdir = os.path.join(frames_root(), e["tid"])
+            try:
+                names = sorted(n for n in os.listdir(fdir) if n.endswith(".jpg"))
+            except OSError:
+                names = []
+            if not names:
+                raise KeyError(path)
+            with open(os.path.join(fdir, names[-1]), "rb") as f:
+                data = f.read()
+            self.send_response(200)
+            self.send_header("Content-Type", "image/jpeg")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(data)
+            return
+
+        mw_stop = re.match(r"^/watch/([a-f0-9]{16,48})/stop$", path)
+        if self.command == "POST" and mw_stop:
+            e = get_cast_entry(mw_stop.group(1))
+            if not e or not e.get("kiosk"):
+                raise KeyError(path)
+            kiosk_api_call(e["kiosk"], "/api/alert/stop", {})
+            return self.send(200, {"ok": True})
+
+        mw = re.match(r"^/watch/([a-f0-9]{16,48})$", path)
+        if self.command == "GET" and mw:
+            tok = mw.group(1)
+            e = get_cast_entry(tok)
+            if not e:
+                return self.send(404, "<html><body style='background:#000;color:#fff;font-family:sans-serif;padding:40px'>Link wygasł.</body></html>", "text/html; charset=utf-8")
+            back_btn = '<button type="button" id="bback" class="back">← Wróć do kiosku</button>' if e.get("kiosk") else ""
+            page = (WATCH_PLAYER_HTML
+                    .replace("__TITLE__", html_lib.escape(e["title"]))
+                    .replace("__FILE__", html_lib.escape(e["file"]))
+                    .replace("__MP4__", "/cast/%s.mp4" % tok)
+                    .replace("__STOP__", "/watch/%s/stop" % tok)
+                    .replace("__BACK_BTN__", back_btn))
+            return self.send(200, page, "text/html; charset=utf-8")
+
+        if not self.allowed():
+            return self.send(403, {"error": "tylko przez Home Assistant (Ingress)"})
 
         if self.command == "GET" and path in ("/", "/index.html"):
             with open(os.path.join(APP_DIR, "index.html"), "rb") as f:
@@ -1124,6 +1507,9 @@ class Handler(BaseHTTPRequestHandler):
                 "doods_detector": c.get("doods_detector", "default"),
                 "doods_auth_key_set": bool(c.get("doods_auth_key")),
                 "doods_confidence": c.get("doods_confidence", 50),
+                "public_host": c.get("public_host", ""),
+                "detected_ip": detect_lan_ip(),
+                "port": PORT,
             })
 
         if self.command == "POST" and path == "/api/settings":
@@ -1143,8 +1529,124 @@ class Handler(BaseHTTPRequestHandler):
                     c["doods_auth_key"] = str(b["doods_auth_key"]).strip()
                 if "doods_confidence" in b:
                     c["doods_confidence"] = to_int(b.get("doods_confidence"), 1, 99, 50)
+                if "public_host" in b:
+                    ph = str(b["public_host"]).strip()
+                    if ph and not HOST_RE.match(ph):
+                        raise ValueError("nieprawidłowy adres IP / host")
+                    c["public_host"] = ph
                 save(c)
-            return self.send(200, {"ok": True, "storage_dir": c["storage_dir"]})
+            return self.send(200, {"ok": True, "storage_dir": c["storage_dir"], "public_host": c.get("public_host", "")})
+
+        if self.command == "GET" and path == "/api/targets":
+            c = load()
+            kiosks = [{"id": k["id"], "name": k["name"], "host": k["host"], "port": k.get("port", 8088),
+                       "has_token": bool(k.get("token"))} for k in (c.get("kiosks") or [])]
+            tvs, ha_ok, ha_err = discover_ha_tvs()
+            return self.send(200, {
+                "public_host": effective_public_host(),
+                "detected_ip": detect_lan_ip(),
+                "port": PORT,
+                "kiosks": kiosks,
+                "tvs": tvs,
+                "ha_ok": ha_ok,
+                "ha_error": ha_err,
+            })
+
+        if self.command == "GET" and path == "/api/kiosks/scan":
+            return self.send(200, {"kiosks": scan_lan_kiosks()})
+
+        if self.command == "POST" and path == "/api/kiosks":
+            b = self.body_json()
+            host = str(b.get("host") or "").strip()
+            if not host or not HOST_RE.match(host):
+                raise ValueError("podaj poprawny adres IP lub host kiosku")
+            port = to_int(b.get("port"), 1, 65535, 8088)
+            token = str(b.get("token") or "").strip()
+            if not token:
+                raise ValueError("podaj token API kiosku (na kiosku: sudo kiosk-mode api-token)")
+            name = str(b.get("name") or "").strip()[:50] or host
+            with CONF_LOCK:
+                c = load()
+                kiosks = [k for k in (c.get("kiosks") or []) if not (k.get("host") == host and int(k.get("port", 8088)) == port)]
+                kid = secrets.token_hex(4)
+                kiosks.append({"id": kid, "name": name, "host": host, "port": port, "token": token})
+                c["kiosks"] = kiosks
+                save(c)
+            return self.send(200, {"ok": True, "id": kid})
+
+        mk_del = re.match(r"^/api/kiosks/([a-z0-9]{1,20})$", path)
+        if self.command == "DELETE" and mk_del:
+            with CONF_LOCK:
+                c = load()
+                before = len(c.get("kiosks") or [])
+                c["kiosks"] = [k for k in (c.get("kiosks") or []) if k.get("id") != mk_del.group(1)]
+                if len(c["kiosks"]) == before:
+                    raise KeyError(mk_del.group(1))
+                save(c)
+            return self.send(200, {"ok": True})
+
+        if self.command == "POST" and path == "/api/cast/link":
+            b = self.body_json()
+            tid, fn = str(b.get("tid") or ""), str(b.get("file") or "")
+            if not ID_RE.match(tid) or not FILE_RE.match(fn):
+                raise ValueError("nieprawidłowy plik")
+            t = next((x for x in load()["timelapses"] if x["id"] == tid), None)
+            title = (t["name"] + " — " + fn) if t else fn
+            tok = create_cast_token(tid, fn, title=title)
+            base = "http://%s:%d" % (effective_public_host(), PORT)
+            return self.send(200, {"ok": True, "mp4_url": base + "/cast/%s.mp4" % tok,
+                                   "watch_url": base + "/watch/%s" % tok})
+
+        if self.command == "POST" and path == "/api/cast/kiosk":
+            b = self.body_json()
+            tid, fn, kid = str(b.get("tid") or ""), str(b.get("file") or ""), str(b.get("kiosk_id") or "")
+            seconds = to_int(b.get("seconds"), 10, 3600, 180)
+            mode = str(b.get("mode") or "web")
+            if not ID_RE.match(tid) or not FILE_RE.match(fn):
+                raise ValueError("nieprawidłowy plik")
+            c = load()
+            kiosk = next((k for k in (c.get("kiosks") or []) if k.get("id") == kid), None)
+            if not kiosk:
+                raise ValueError("nie znaleziono wybranego kiosku")
+            t = next((x for x in c["timelapses"] if x["id"] == tid), None)
+            title = (t["name"] + " — " + fn) if t else fn
+            tok = create_cast_token(tid, fn, title=title, kiosk=kiosk)
+            base = "http://%s:%d" % (effective_public_host(), PORT)
+            mp4_url = base + "/cast/%s.mp4" % tok
+            watch_url = base + "/watch/%s" % tok
+            payload = {"video": mp4_url, "seconds": seconds, "chime": False} if mode == "mpv" else {
+                "url": watch_url, "seconds": seconds, "chime": False}
+            res = kiosk_api_call(kiosk, "/api/alert", payload)
+            return self.send(200, {"ok": True, "output": res.get("output") or ("Wyświetlono na " + kiosk["name"]),
+                                   "watch_url": watch_url, "mp4_url": mp4_url})
+
+        if self.command == "POST" and path == "/api/cast/kiosk/stop":
+            b = self.body_json()
+            kid = str(b.get("kiosk_id") or "")
+            kiosk = next((k for k in (load().get("kiosks") or []) if k.get("id") == kid), None)
+            if not kiosk:
+                raise ValueError("nie znaleziono wybranego kiosku")
+            res = kiosk_api_call(kiosk, "/api/alert/stop", {})
+            return self.send(200, {"ok": True, "output": res.get("output") or ("Zatrzymano na " + kiosk["name"])})
+
+        if self.command == "POST" and path == "/api/cast/tv":
+            b = self.body_json()
+            tid, fn, eid = str(b.get("tid") or ""), str(b.get("file") or ""), str(b.get("entity_id") or "")
+            if not ID_RE.match(tid) or not FILE_RE.match(fn):
+                raise ValueError("nieprawidłowy plik")
+            t = next((x for x in load()["timelapses"] if x["id"] == tid), None)
+            title = (t["name"] + " — " + fn) if t else fn
+            tok = create_cast_token(tid, fn, title=title)
+            base = "http://%s:%d" % (effective_public_host(), PORT)
+            mp4_url = base + "/cast/%s.mp4" % tok
+            thumb_url = base + "/cast-thumb/%s.jpg" % tok
+            msg = cast_to_ha_tv(eid, mp4_url, thumb_url, title)
+            return self.send(200, {"ok": True, "output": msg, "mp4_url": mp4_url})
+
+        if self.command == "POST" and path == "/api/cast/tv/stop":
+            b = self.body_json()
+            msg = stop_ha_tv(str(b.get("entity_id") or ""))
+            return self.send(200, {"ok": True, "output": msg})
 
         if self.command == "GET" and path == "/api/diskspace":
             with DISK_LOCK:
@@ -1340,7 +1842,7 @@ class Handler(BaseHTTPRequestHandler):
 
         return self.send(404, {"error": "nie znaleziono"})
 
-    do_GET = do_POST = do_PUT = do_DELETE = do_HEAD = route
+    do_GET = do_POST = do_PUT = do_DELETE = do_HEAD = do_OPTIONS = route
 
 
 class _QuietHTTPServer(ThreadingHTTPServer):
